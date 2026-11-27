@@ -17,7 +17,7 @@ def main() -> int:
     # dialog implementation everywhere instead of mixing light and dark windows.
     QApplication.setAttribute(Qt.ApplicationAttribute.AA_DontUseNativeDialogs, True)
     app = QApplication(sys.argv)
-    theme.apply(app)
+    theme.apply(app, theme.saved_mode())
     app.setApplicationName("frame2x")
     app.setApplicationVersion(__version__)
     app.setOrganizationName("frame2x")

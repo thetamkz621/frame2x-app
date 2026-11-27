@@ -29,6 +29,13 @@ def app():
     return instance
 
 
+@pytest.fixture(autouse=True)
+def reset_theme(app):
+    theme.apply(app, "dark")
+    yield
+    theme.apply(app, "dark")
+
+
 def test_window_builds_demo(app):
     window = MainWindow()
     try:
@@ -90,6 +97,39 @@ def test_dark_theme_uses_light_text_on_dark_fields(app):
         assert browse.height() == edit.height()
         assert browse.width() >= browse.sizeHint().width()
     finally:
+        close_window(window)
+
+
+def test_theme_switch_updates_palette_and_canvas(app, monkeypatch):
+    monkeypatch.setattr(theme, "save_mode", lambda mode: None)
+    window = MainWindow()
+    try:
+        assert theme.current_mode() == "dark"
+        assert window.action_theme_dark.isChecked()
+        assert not window.action_theme_light.isChecked()
+
+        source = next(
+            n for n in window.canvas.graph.nodes.values() if n.type == "video_source"
+        )
+        old_item = window.canvas.node_items[source.id]
+
+        window.set_theme("light")
+        assert theme.current_mode() == "light"
+        assert window.action_theme_light.isChecked()
+        assert not window.action_theme_dark.isChecked()
+        light = app.palette()
+        assert light.color(QPalette.ColorRole.Window).lightness() > 200
+        assert light.color(QPalette.ColorRole.WindowText).lightness() < 80
+        assert theme.NODE_BODY == "#ffffff"
+        assert window.canvas.node_items[source.id] is not old_item
+        assert window.canvas.node_items[source.id]._info_panel is not None
+
+        window.set_theme("dark")
+        assert theme.current_mode() == "dark"
+        assert window.action_theme_dark.isChecked()
+        assert app.palette().color(QPalette.ColorRole.Window).lightness() < 70
+    finally:
+        theme.apply(app, "dark")
         close_window(window)
 
 

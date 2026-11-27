@@ -1,142 +1,251 @@
-"""Dark theme shared by the editor widgets."""
+"""Dark and light themes shared by the editor widgets."""
 
 from __future__ import annotations
 
+from PySide6.QtCore import QSettings
 from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import QApplication
 
-BACKGROUND = "#1b1c1f"
-GRID_MINOR = "#232529"
-GRID_MAJOR = "#2b2e33"
-PANEL = "#202226"
-NODE_BODY = "#26282c"
-NODE_BORDER = "#3a3d42"
-NODE_SELECTED = "#d8a657"
-TEXT = "#e6e7e9"
-TEXT_MUTED = "#9aa1a9"
-INFO_BG = "#1d2025"
-INFO_BORDER = "#30353c"
-ERROR = "#e06c75"
+MODES = ("dark", "light")
+DEFAULT_MODE = "dark"
+MODE_LABELS = {"dark": "深色", "light": "浅色"}
 
-FIELD_BG = "#1e2023"
-FIELD_BORDER = "#34373c"
-SELECTION_BG = "#3a4a5a"
-SELECTION_TEXT = "#ffffff"
-DISABLED_TEXT = "#6b7078"
+_SETTINGS_ORG = "frame2x"
+_SETTINGS_APP = "frame2x"
+_SETTINGS_KEY = "appearance/mode"
 
-VIDEO_COLOR = "#c58bd8"
-FRAME_COLOR = "#5fc4b4"
-AUDIO_COLOR = "#e5c07b"
-PORT_COLORS = {"video": VIDEO_COLOR, "frame_sequence": FRAME_COLOR, "audio": AUDIO_COLOR}
-
-STATUS_COLORS = {
-    "idle": "#6b7280",
-    "queued": "#5b8bd0",
-    "running": "#e0a34a",
-    "succeeded": "#57b37a",
-    "failed": "#d9534f",
-    "cancelled": "#8a8f98",
-    "blocked": "#a05a5a",
-    "stale": "#c9a227",
+_THEMES: dict[str, dict] = {
+    "dark": {
+        "colors": {
+            "background": "#1b1c1f",
+            "grid_minor": "#232529",
+            "grid_major": "#2b2e33",
+            "panel": "#202226",
+            "surface": "#202226",
+            "surface_hover": "#2d3035",
+            "surface_pressed": "#363a40",
+            "node_body": "#26282c",
+            "node_border": "#3a3d42",
+            "node_selected": "#d8a657",
+            "text": "#e6e7e9",
+            "text_muted": "#9aa1a9",
+            "text_soft": "#cfd3d8",
+            "info_bg": "#1d2025",
+            "info_border": "#30353c",
+            "error": "#e06c75",
+            "border": "#34373c",
+            "field_bg": "#1e2023",
+            "field_border": "#34373c",
+            "selection_bg": "#3a4a5a",
+            "selection_text": "#ffffff",
+            "disabled_text": "#6b7078",
+            "focus_border": "#5b7f9f",
+            "button_bg": "#2c3036",
+            "button_border": "#3a3e44",
+            "button_hover": "#363b42",
+            "button_pressed": "#3f454d",
+            "log_bg": "#161719",
+            "log_text": "#cfd3d8",
+            "alternate_base": "#232529",
+            "header_bg": "#26282c",
+            "scroll_handle": "#3a3e44",
+            "tooltip_bg": "#2b2f35",
+            "tooltip_border": "#3a3e44",
+            "progress_bg": "#26282c",
+            "progress_track": "#3a3e44",
+            "progress_chunk": "#4f9a78",
+            "header_text": "#f4f4f5",
+            "port_ring": "#101113",
+            "port_label": "#b9c0c7",
+            "light": "#3d4147",
+            "midlight": "#34373c",
+            "mid": "#2b2e33",
+            "dark": "#161719",
+            "shadow": "#101113",
+        },
+        "ports": {
+            "video": "#c58bd8",
+            "frame_sequence": "#5fc4b4",
+            "audio": "#e5c07b",
+        },
+        "status": {
+            "idle": "#6b7280",
+            "queued": "#5b8bd0",
+            "running": "#e0a34a",
+            "succeeded": "#57b37a",
+            "failed": "#d9534f",
+            "cancelled": "#8a8f98",
+            "blocked": "#a05a5a",
+            "stale": "#c9a227",
+        },
+    },
+    "light": {
+        "colors": {
+            "background": "#f2f3f5",
+            "grid_minor": "#e8ebef",
+            "grid_major": "#dbe0e6",
+            "panel": "#eceef2",
+            "surface": "#eceef2",
+            "surface_hover": "#e0e4e9",
+            "surface_pressed": "#d4d9e0",
+            "node_body": "#ffffff",
+            "node_border": "#c6cbd3",
+            "node_selected": "#b45309",
+            "text": "#1f2328",
+            "text_muted": "#5f6670",
+            "text_soft": "#3b4149",
+            "info_bg": "#f7f8fa",
+            "info_border": "#d3d8df",
+            "error": "#c0392b",
+            "border": "#d3d8df",
+            "field_bg": "#ffffff",
+            "field_border": "#c4cad2",
+            "selection_bg": "#cfe2f5",
+            "selection_text": "#10233a",
+            "disabled_text": "#9aa0a6",
+            "focus_border": "#4a7fb5",
+            "button_bg": "#ffffff",
+            "button_border": "#c4cad2",
+            "button_hover": "#f0f2f5",
+            "button_pressed": "#e4e8ed",
+            "log_bg": "#fbfbfc",
+            "log_text": "#2b3037",
+            "alternate_base": "#f3f5f8",
+            "header_bg": "#eceef2",
+            "scroll_handle": "#c1c7d0",
+            "tooltip_bg": "#ffffff",
+            "tooltip_border": "#c4cad2",
+            "progress_bg": "#e4e8ed",
+            "progress_track": "#d8dce2",
+            "progress_chunk": "#3f8f68",
+            "header_text": "#ffffff",
+            "port_ring": "#7a828c",
+            "port_label": "#4a515b",
+            "light": "#ffffff",
+            "midlight": "#eef1f5",
+            "mid": "#d7dce3",
+            "dark": "#b3bac4",
+            "shadow": "#98a1ac",
+        },
+        "ports": {
+            "video": "#8e44ad",
+            "frame_sequence": "#0f8a7a",
+            "audio": "#a86b00",
+        },
+        "status": {
+            "idle": "#8a919b",
+            "queued": "#2f6fb0",
+            "running": "#b46a00",
+            "succeeded": "#2f7d4f",
+            "failed": "#b3382f",
+            "cancelled": "#7a828c",
+            "blocked": "#96403a",
+            "stale": "#a07800",
+        },
+    },
 }
 
-STYLESHEET = """
-QMainWindow, QDialog, QMessageBox { background: #1b1c1f; }
-QWidget { color: #e6e7e9; font-size: 13px; }
-QWidget:disabled { color: #6b7078; }
-QMenuBar { background: #202226; padding: 2px; }
+_STYLE_TEMPLATE = """
+QMainWindow, QDialog, QMessageBox { background: @background; }
+QWidget { color: @text; font-size: 13px; }
+QWidget:disabled { color: @disabled_text; }
+QMenuBar { background: @surface; padding: 2px; }
 QMenuBar::item { padding: 6px 10px; background: transparent; border-radius: 4px; }
-QMenuBar::item:selected { background: #2d3035; }
-QMenu { background: #202226; border: 1px solid #34373c; padding: 4px; }
-QMenu::item { padding: 6px 28px 6px 20px; border-radius: 4px; color: #e6e7e9; }
-QMenu::item:selected { background: #3a4a5a; color: #ffffff; }
-QMenu::item:disabled { color: #6b7078; }
-QMenu::separator { height: 1px; background: #2f3237; margin: 4px 8px; }
-QToolBar { background: #202226; border: none; border-bottom: 1px solid #2e3035; padding: 4px; spacing: 4px; }
-QToolBar::separator { width: 1px; background: #33363b; margin: 4px 6px; }
-QToolButton { padding: 5px 10px; border-radius: 4px; background: transparent; color: #e6e7e9; }
-QToolButton:hover { background: #2d3035; }
-QToolButton:pressed { background: #363a40; }
-QToolButton:disabled { color: #6b7078; }
-QPlainTextEdit { background: #161719; color: #cfd3d8; border: 1px solid #2b2e33; font-family: "JetBrains Mono", "Cascadia Mono", monospace; font-size: 12px; }
+QMenuBar::item:selected { background: @surface_hover; }
+QMenu { background: @surface; border: 1px solid @border; padding: 4px; }
+QMenu::item { padding: 6px 28px 6px 20px; border-radius: 4px; color: @text; }
+QMenu::item:selected { background: @selection_bg; color: @selection_text; }
+QMenu::item:disabled { color: @disabled_text; }
+QMenu::separator { height: 1px; background: @border; margin: 4px 8px; }
+QToolBar { background: @surface; border: none; border-bottom: 1px solid @border; padding: 4px; spacing: 4px; }
+QToolBar::separator { width: 1px; background: @border; margin: 4px 6px; }
+QToolButton { padding: 5px 10px; border-radius: 4px; background: transparent; color: @text; }
+QToolButton:hover { background: @surface_hover; }
+QToolButton:pressed { background: @surface_pressed; }
+QToolButton:disabled { color: @disabled_text; }
+QPlainTextEdit { background: @log_bg; color: @log_text; border: 1px solid @border; font-family: "JetBrains Mono", "Cascadia Mono", monospace; font-size: 12px; }
 /* Spin boxes are deliberately left to the Fusion style: a border/background
    rule on QSpinBox makes its step arrows disappear inside QGraphicsProxyWidget. */
 QLineEdit, QComboBox {
-    background: #1e2023; color: #e6e7e9; border: 1px solid #34373c; border-radius: 3px;
-    padding: 3px 5px; selection-background-color: #3a4a5a; selection-color: #ffffff;
+    background: @field_bg; color: @text; border: 1px solid @field_border; border-radius: 3px;
+    padding: 3px 5px; selection-background-color: @selection_bg; selection-color: @selection_text;
 }
-QLineEdit:disabled, QComboBox:disabled { color: #6b7078; background: #202226; }
-QLineEdit:focus, QComboBox:focus { border-color: #5b7f9f; }
+QLineEdit:disabled, QComboBox:disabled { color: @disabled_text; background: @panel; }
+QLineEdit:focus, QComboBox:focus { border-color: @focus_border; }
 QComboBox QAbstractItemView {
-    background: #1e2023; color: #e6e7e9; border: 1px solid #34373c; outline: 0;
-    selection-background-color: #3a4a5a; selection-color: #ffffff;
+    background: @field_bg; color: @text; border: 1px solid @field_border; outline: 0;
+    selection-background-color: @selection_bg; selection-color: @selection_text;
 }
-QComboBox QAbstractItemView::item { min-height: 22px; padding: 2px 6px; color: #e6e7e9; }
-QComboBox QAbstractItemView::item:selected { background: #3a4a5a; color: #ffffff; }
+QComboBox QAbstractItemView::item { min-height: 22px; padding: 2px 6px; color: @text; }
+QComboBox QAbstractItemView::item:selected { background: @selection_bg; color: @selection_text; }
 QAbstractItemView {
-    background: #1e2023; color: #e6e7e9; border: 1px solid #2b2e33;
-    selection-background-color: #3a4a5a; selection-color: #ffffff;
-    alternate-background-color: #232529;
+    background: @field_bg; color: @text; border: 1px solid @border;
+    selection-background-color: @selection_bg; selection-color: @selection_text;
+    alternate-background-color: @alternate_base;
 }
 QAbstractItemView::item { padding: 2px 4px; }
-QAbstractItemView::item:selected { background: #3a4a5a; color: #ffffff; }
+QAbstractItemView::item:selected { background: @selection_bg; color: @selection_text; }
 QHeaderView::section {
-    background: #26282c; color: #cfd3d8; border: 0; border-right: 1px solid #34373c;
-    border-bottom: 1px solid #34373c; padding: 4px 6px;
+    background: @header_bg; color: @text_soft; border: 0; border-right: 1px solid @border;
+    border-bottom: 1px solid @border; padding: 4px 6px;
 }
-QCheckBox { spacing: 6px; color: #e6e7e9; }
-QPushButton { background: #2c3036; border: 1px solid #3a3e44; border-radius: 4px; padding: 5px 10px; color: #e6e7e9; }
-QPushButton:hover { background: #363b42; }
-QPushButton:pressed { background: #3f454d; }
-QPushButton:disabled { color: #6b7078; background: #26282c; border-color: #34373c; }
+QCheckBox { spacing: 6px; color: @text; }
+QPushButton { background: @button_bg; border: 1px solid @button_border; border-radius: 4px; padding: 5px 10px; color: @text; }
+QPushButton:hover { background: @button_hover; }
+QPushButton:pressed { background: @button_pressed; }
+QPushButton:disabled { color: @disabled_text; background: @panel; border-color: @border; }
 QPushButton#pathBrowse { padding: 0; font-size: 15px; }
-QStatusBar { background: #202226; border-top: 1px solid #2e3035; }
+QStatusBar { background: @surface; border-top: 1px solid @border; }
 QStatusBar::item { border: none; }
-QProgressBar { background: #26282c; border: 1px solid #34373c; border-radius: 3px; text-align: center; color: #e6e7e9; }
-QProgressBar::chunk { background: #4f9a78; border-radius: 2px; }
-QDockWidget { color: #cfd3d8; }
-QDockWidget::title { background: #202226; padding: 6px; }
+QProgressBar { background: @progress_bg; border: 1px solid @border; border-radius: 3px; text-align: center; color: @text; }
+QProgressBar::chunk { background: @progress_chunk; border-radius: 2px; }
+QDockWidget { color: @text_soft; }
+QDockWidget::title { background: @surface; padding: 6px; }
 QLabel { background: transparent; }
-QScrollBar:vertical { background: #1b1c1f; width: 12px; margin: 0; }
-QScrollBar::handle:vertical { background: #3a3e44; min-height: 24px; border-radius: 6px; }
-QScrollBar:horizontal { background: #1b1c1f; height: 12px; margin: 0; }
-QScrollBar::handle:horizontal { background: #3a3e44; min-width: 24px; border-radius: 6px; }
+QLabel#workspaceLabel { color: @text_muted; }
+QScrollBar:vertical { background: @background; width: 12px; margin: 0; }
+QScrollBar::handle:vertical { background: @scroll_handle; min-height: 24px; border-radius: 6px; }
+QScrollBar:horizontal { background: @background; height: 12px; margin: 0; }
+QScrollBar::handle:horizontal { background: @scroll_handle; min-width: 24px; border-radius: 6px; }
 QScrollBar::add-line, QScrollBar::sub-line { width: 0; height: 0; }
-QToolTip { background: #2b2f35; color: #e6e7e9; border: 1px solid #3a3e44; padding: 4px; }
+QToolTip { background: @tooltip_bg; color: @text; border: 1px solid @tooltip_border; padding: 4px; }
 """
 
 
-def dark_palette() -> QPalette:
-    """Return a palette that keeps widget-drawn parts dark.
+def _stylesheet(colors: dict) -> str:
+    text = _STYLE_TEMPLATE
+    for token, value in sorted(
+        ((f"@{key}", value) for key, value in colors.items()),
+        key=lambda item: len(item[0]),
+        reverse=True,
+    ):
+        text = text.replace(token, value)
+    return text
 
-    A style sheet alone does not cover everything: the Fusion style still
-    draws arrows, check indicators, item-view backgrounds and drop-down
-    popups from the palette.  The default palette is light, which showed up
-    as dark text in fields and light combo popups.
-    """
 
+def _palette(theme: dict) -> QPalette:
+    colors = theme["colors"]
     palette = QPalette()
-    palette.setColor(QPalette.ColorRole.Window, QColor(BACKGROUND))
-    palette.setColor(QPalette.ColorRole.WindowText, QColor(TEXT))
-    palette.setColor(QPalette.ColorRole.Base, QColor(FIELD_BG))
-    palette.setColor(QPalette.ColorRole.AlternateBase, QColor("#232529"))
-    palette.setColor(QPalette.ColorRole.Text, QColor(TEXT))
-    palette.setColor(QPalette.ColorRole.Button, QColor("#2c3036"))
-    palette.setColor(QPalette.ColorRole.ButtonText, QColor(TEXT))
+    palette.setColor(QPalette.ColorRole.Window, QColor(colors["background"]))
+    palette.setColor(QPalette.ColorRole.WindowText, QColor(colors["text"]))
+    palette.setColor(QPalette.ColorRole.Base, QColor(colors["field_bg"]))
+    palette.setColor(QPalette.ColorRole.AlternateBase, QColor(colors["alternate_base"]))
+    palette.setColor(QPalette.ColorRole.Text, QColor(colors["text"]))
+    palette.setColor(QPalette.ColorRole.Button, QColor(colors["button_bg"]))
+    palette.setColor(QPalette.ColorRole.ButtonText, QColor(colors["text"]))
     palette.setColor(QPalette.ColorRole.BrightText, QColor("#ffffff"))
-    palette.setColor(QPalette.ColorRole.ToolTipBase, QColor("#2b2f35"))
-    palette.setColor(QPalette.ColorRole.ToolTipText, QColor(TEXT))
-    palette.setColor(QPalette.ColorRole.Highlight, QColor(SELECTION_BG))
-    palette.setColor(QPalette.ColorRole.HighlightedText, QColor(SELECTION_TEXT))
-    palette.setColor(QPalette.ColorRole.PlaceholderText, QColor(TEXT_MUTED))
-    palette.setColor(QPalette.ColorRole.Link, QColor("#6fa8dc"))
-    # Fusion uses these for frames and bevels; the defaults are light grays
-    # that would outline spin boxes and view frames in near-white.
-    palette.setColor(QPalette.ColorRole.Light, QColor("#3d4147"))
-    palette.setColor(QPalette.ColorRole.Midlight, QColor("#34373c"))
-    palette.setColor(QPalette.ColorRole.Mid, QColor("#2b2e33"))
-    palette.setColor(QPalette.ColorRole.Dark, QColor("#161719"))
-    palette.setColor(QPalette.ColorRole.Shadow, QColor("#101113"))
+    palette.setColor(QPalette.ColorRole.ToolTipBase, QColor(colors["tooltip_bg"]))
+    palette.setColor(QPalette.ColorRole.ToolTipText, QColor(colors["text"]))
+    palette.setColor(QPalette.ColorRole.Highlight, QColor(colors["selection_bg"]))
+    palette.setColor(QPalette.ColorRole.HighlightedText, QColor(colors["selection_text"]))
+    palette.setColor(QPalette.ColorRole.PlaceholderText, QColor(colors["text_muted"]))
+    palette.setColor(QPalette.ColorRole.Link, QColor(colors["focus_border"]))
+    # Fusion uses these for frames and bevels.
+    palette.setColor(QPalette.ColorRole.Light, QColor(colors["light"]))
+    palette.setColor(QPalette.ColorRole.Midlight, QColor(colors["midlight"]))
+    palette.setColor(QPalette.ColorRole.Mid, QColor(colors["mid"]))
+    palette.setColor(QPalette.ColorRole.Dark, QColor(colors["dark"]))
+    palette.setColor(QPalette.ColorRole.Shadow, QColor(colors["shadow"]))
 
     disabled = QPalette.ColorGroup.Disabled
     for role in (
@@ -144,17 +253,50 @@ def dark_palette() -> QPalette:
         QPalette.ColorRole.Text,
         QPalette.ColorRole.ButtonText,
     ):
-        palette.setColor(disabled, role, QColor(DISABLED_TEXT))
-    palette.setColor(disabled, QPalette.ColorRole.Base, QColor(PANEL))
-    palette.setColor(disabled, QPalette.ColorRole.Button, QColor("#26282c"))
-    palette.setColor(disabled, QPalette.ColorRole.Highlight, QColor("#33373c"))
-    palette.setColor(disabled, QPalette.ColorRole.HighlightedText, QColor("#8a8f98"))
+        palette.setColor(disabled, role, QColor(colors["disabled_text"]))
+    palette.setColor(disabled, QPalette.ColorRole.Base, QColor(colors["panel"]))
+    palette.setColor(disabled, QPalette.ColorRole.Button, QColor(colors["panel"]))
+    palette.setColor(disabled, QPalette.ColorRole.Highlight, QColor(colors["border"]))
+    palette.setColor(disabled, QPalette.ColorRole.HighlightedText, QColor(colors["text_muted"]))
     return palette
 
 
-def apply(app: QApplication) -> None:
-    """Apply the dark palette and style sheet to the whole application."""
+def _install_globals(theme: dict) -> None:
+    global PORT_COLORS, STATUS_COLORS
+    for key, value in theme["colors"].items():
+        globals()[key.upper()] = value
+    PORT_COLORS = dict(theme["ports"])
+    STATUS_COLORS = dict(theme["status"])
 
+
+_MODE = DEFAULT_MODE
+_install_globals(_THEMES[_MODE])
+STYLESHEET = _stylesheet(_THEMES[_MODE]["colors"])
+
+
+def current_mode() -> str:
+    return _MODE
+
+
+def saved_mode() -> str:
+    value = QSettings(_SETTINGS_ORG, _SETTINGS_APP).value(_SETTINGS_KEY, DEFAULT_MODE)
+    return value if value in MODES else DEFAULT_MODE
+
+
+def save_mode(mode: str) -> None:
+    if mode in MODES:
+        QSettings(_SETTINGS_ORG, _SETTINGS_APP).setValue(_SETTINGS_KEY, mode)
+
+
+def apply(app: QApplication, mode: str | None = None) -> None:
+    """Apply a palette and style sheet to the whole application."""
+
+    global _MODE, STYLESHEET
+    selected = mode if mode in MODES else _MODE
+    _MODE = selected
+    theme = _THEMES[selected]
+    _install_globals(theme)
+    STYLESHEET = _stylesheet(theme["colors"])
     app.setStyle("Fusion")
-    app.setPalette(dark_palette())
+    app.setPalette(_palette(theme))
     app.setStyleSheet(STYLESHEET)

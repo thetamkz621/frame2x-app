@@ -23,8 +23,6 @@ from . import theme
 from .edge_item import EdgeItem
 from .node_item import NodeItem
 
-TEMP_LINK_COLOR = "#d8a657"
-
 
 class NodeCanvas(QGraphicsView):
     graph_changed = Signal()
@@ -77,6 +75,11 @@ class NodeCanvas(QGraphicsView):
     @property
     def graph(self) -> WorkflowGraph:
         return self._graph
+
+    def refresh_theme(self) -> None:
+        self.setBackgroundBrush(QColor(theme.BACKGROUND))
+        self.rebuild()
+        self.viewport().update()
 
     def set_graph(self, graph: WorkflowGraph) -> None:
         self._graph = graph
@@ -272,7 +275,7 @@ class NodeCanvas(QGraphicsView):
         self._link_start = start
         self._link_item = QGraphicsPathItem()
         self._link_item.setZValue(5.0)
-        color = QColor(theme.PORT_COLORS.get(port.type, TEMP_LINK_COLOR))
+        color = QColor(theme.PORT_COLORS.get(port.type, theme.NODE_SELECTED))
         pen = QPen(color, 2.0, Qt.PenStyle.DashLine)
         self._link_item.setPen(pen)
         self._scene.addItem(self._link_item)

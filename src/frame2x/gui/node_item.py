@@ -184,7 +184,9 @@ class NodeItem(QGraphicsObject):
                 continue
 
             label = QLabel(param.label)
-            label.setStyleSheet("color:#9aa1a9; font-size:11px; background:transparent;")
+            label.setStyleSheet(
+                f"color:{theme.TEXT_MUTED}; font-size:11px; background:transparent;"
+            )
             layout.addWidget(label)
             editor = self._make_editor(param, value)
             if editor is not None:
@@ -356,7 +358,7 @@ class NodeItem(QGraphicsObject):
         title_font.setPointSizeF(10.0)
         title_font.setBold(True)
         painter.setFont(title_font)
-        painter.setPen(QColor("#f4f4f5"))
+        painter.setPen(QColor(theme.HEADER_TEXT))
         painter.drawText(
             QRectF(12.0, 0.0, self.WIDTH - 42.0, self.HEADER_H),
             int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft),
@@ -393,7 +395,7 @@ class NodeItem(QGraphicsObject):
                 center = QPointF(x, y)
                 hovering = self._hover_port == (port.id, is_input)
                 color = QColor(theme.PORT_COLORS.get(port.type, "#9aa1a9"))
-                painter.setPen(QPen(QColor("#101113"), 1.0))
+                painter.setPen(QPen(QColor(theme.PORT_RING), 1.0))
                 painter.setBrush(QColor(theme.NODE_BODY))
                 painter.drawEllipse(center, 6.5 if hovering else 5.5, 6.5 if hovering else 5.5)
                 if port.optional:
@@ -403,7 +405,7 @@ class NodeItem(QGraphicsObject):
                     painter.setBrush(color.lighter(110) if hovering else color)
                     painter.setPen(QPen(color, 1.0))
                 painter.drawEllipse(center, 3.6 if hovering else 3.0, 3.6 if hovering else 3.0)
-                painter.setPen(QColor("#b9c0c7"))
+                painter.setPen(QColor(theme.PORT_LABEL))
                 if is_input:
                     painter.drawText(
                         QRectF(12.0, y - 9.0, self.WIDTH - 24.0, 18.0),
@@ -442,7 +444,7 @@ class NodeItem(QGraphicsObject):
         if self._status == "running":
             bar_rect = QRectF(11.0, self._height - 9.0, self.WIDTH - 22.0, 3.5)
             painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor("#3a3e44"))
+            painter.setBrush(QColor(theme.PROGRESS_TRACK))
             painter.drawRoundedRect(bar_rect, 1.5, 1.5)
             value = self._progress
             if value is None:

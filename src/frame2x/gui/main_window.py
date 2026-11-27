@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 
 from PySide6.QtCore import QObject, Qt, Signal
-from PySide6.QtGui import QAction, QKeySequence
+from PySide6.QtGui import QAction, QActionGroup, QKeySequence
 from PySide6.QtWidgets import (
     QApplication,
     QDockWidget,
@@ -112,6 +112,34 @@ class MainWindow(QMainWindow):
         self.action_open_workspace = self._action("打开工作区", self.open_workspace)
         self.action_cleanup = self._action("清理中间产物…", self.cleanup_runs)
 
+        self.action_theme_dark = QAction("深色模式", self)
+        self.action_theme_dark.setCheckable(True)
+        self.action_theme_dark.triggered.connect(lambda: self.set_theme("dark"))
+        self.action_theme_light = QAction("浅色模式", self)
+        self.action_theme_light.setCheckable(True)
+        self.action_theme_light.triggered.connect(lambda: self.set_theme("light"))
+        self.theme_group = QActionGroup(self)
+        self.theme_group.setExclusive(True)
+        self.theme_group.addAction(self.action_theme_dark)
+        self.theme_group.addAction(self.action_theme_light)
+        self._sync_theme_actions()
+
+    def _sync_theme_actions(self) -> None:
+        light = theme.current_mode() == "light"
+        self.action_theme_light.setChecked(light)
+        self.action_theme_dark.setChecked(not light)
+
+    def set_theme(self, mode: str) -> None:
+        if mode not in theme.MODES or mode == theme.current_mode():
+            self._sync_theme_actions()
+            return
+        theme.apply(QApplication.instance(), mode)
+        theme.save_mode(mode)
+        self.canvas.refresh_theme()
+        self._sync_theme_actions()
+        self._append_log("界面", f"已切换到{theme.MODE_LABELS[mode]}模式")
+        self._show_hint(f"已切换到{theme.MODE_LABELS[mode]}模式")
+
     def _create_menus(self) -> None:
         bar = self.menuBar()
         file_menu = bar.addMenu("文件")
@@ -135,6 +163,10 @@ class MainWindow(QMainWindow):
         self.view_menu.addAction(self.action_fit)
         self.view_menu.addAction(self.action_zoom_in)
         self.view_menu.addAction(self.action_zoom_out)
+        self.view_menu.addSeparator()
+        appearance_menu = self.view_menu.addMenu("外观")
+        appearance_menu.addAction(self.action_theme_dark)
+        appearance_menu.addAction(self.action_theme_light)
 
         run_menu = bar.addMenu("运行")
         run_menu.addAction(self.action_run)
@@ -210,7 +242,7 @@ class MainWindow(QMainWindow):
         self.progress_bar.setTextVisible(True)
         self.progress_bar.hide()
         self.workspace_label = QLabel(f"工作区: {self.workspace}")
-        self.workspace_label.setStyleSheet("color:#9aa1a9;")
+        self.workspace_label.setObjectName("workspaceLabel")
         self.workspace_label.setToolTip(str(self.workspace))
         self.workspace_label.setMaximumWidth(520)
         bar = self.statusBar()
