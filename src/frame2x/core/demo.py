@@ -10,14 +10,12 @@ from .registry import REGISTRY
 
 def demo_graph() -> WorkflowGraph:
     graph = WorkflowGraph()
-    # RIFE / Real-CUGAN sit lower so the audio bypass edge is visible above them.
     chain = [
         ("video_source", 0.0, 0.0),
         ("frame_extract", 300.0, 0.0),
         ("rife", 600.0, 0.0),
         ("realcugan", 900.0, 0.0),
         ("encode_video", 1200.0, 0.0),
-        ("video_output", 1500.0, 0.0),
     ]
     created: list[str] = []
     for node_type, x, y in chain:

@@ -29,7 +29,6 @@ def build_workflow(source: str, output: str) -> WorkflowGraph:
         "rife",
         "realcugan",
         "encode_video",
-        "video_output",
     ]
     overrides = {
         "video_source": {"path": source},
@@ -39,7 +38,6 @@ def build_workflow(source: str, output: str) -> WorkflowGraph:
             "preset": "veryfast",
             "crf": 24,
         },
-        "video_output": {"path": str(output)},
     }
     with_audio = []
     for index, node_type in enumerate(order):
@@ -66,7 +64,7 @@ def test_full_pipeline(tmp_path):
     ffmpeg = tools.require_binary("ffmpeg", "FFmpeg")
     source = tmp_path / "source.mp4"
     _make_source(ffmpeg, source)
-    output = tmp_path / "final.mp4"
+    output = tmp_path / "encoded.mp4"
     graph = build_workflow(str(source), str(output))
     assert graph.validate(REGISTRY) == []
 
