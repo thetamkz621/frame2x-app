@@ -35,6 +35,13 @@ def test_window_builds_demo(app):
         assert [port.type for port in split_def.outputs] == ["frame_sequence", "audio"]
         encode_def = window.registry.require("encode_video")
         assert encode_def.input_port("audio").type == "audio"
+        encode = next(n for n in window.canvas.graph.nodes.values() if n.type == "encode_video")
+        encode_item = window.canvas.node_items[encode.id]
+        video_layout = encode_item._section_layout["video"]
+        audio_layout = encode_item._section_layout["audio"]
+        audio_port_y = encode_item.port_center("audio", True).y()
+        assert video_layout["param_y"] + video_layout["param_height"] < audio_port_y
+        assert audio_layout["param_y"] > audio_port_y
     finally:
         close_window(window)
 

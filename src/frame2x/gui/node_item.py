@@ -58,27 +58,11 @@ class NodeItem(QGraphicsObject):
         if tooltip:
             self.setToolTip(tooltip)
 
-        self._param_widget = self._build_parameters()
-        self._port_rows = max(1, len(definition.inputs), len(definition.outputs))
-        self._ports_height = self._port_rows * self.PORT_ROW + 4.0
-        self._param_height = 0.0
-        if self._param_widget is not None:
-            layout = self._param_widget.layout()
-            if layout is not None:
-                layout.activate()
-            self._param_height = float(self._param_widget.sizeHint().height())
-        self._height = (
-            self.HEADER_H
-            + self._ports_height
-            + (self._param_height + 6.0 if self._param_height else 0.0)
-            + self.FOOTER_H
-            + 4.0
-        )
-
-        if self._param_widget is not None:
-            self._proxy = QGraphicsProxyWidget(self)
-            self._proxy.setWidget(self._param_widget)
-            self._proxy.setPos(10.0, self.HEADER_H + self._ports_height + 3.0)
+        self._sections = definition.sections or ("main",)
+        self._section_layout: dict[str, dict] = {}
+        self._param_proxies: list[QGraphicsProxyWidget] = []
+        self._build_section_layout()
+        self._param_widget = self._section_layout[self._sections[0]].get("widget")
         self.setPos(QPointF(*node.position))
 
     # ------------------------------------------------------------ parameters
@@ -100,8 +84,52 @@ class NodeItem(QGraphicsObject):
             return str(value).strip().lower() in {"1", "true", "yes", "on"}
         return "" if value is None else str(value)
 
-    def _build_parameters(self) -> QWidget | None:
-        if not self.definition.params:
+    def _section_for(self, section: str) -> str:
+        return section if section in self._sections else self._sections[0]
+
+    def _build_section_layout(self) -> None:
+        y = self.HEADER_H
+        for section in self._sections:
+            inputs = tuple(
+                port for port in self.definition.inputs if self._section_for(port.section) == section
+            )
+            outputs = tuple(
+                port for port in self.definition.outputs if self._section_for(port.section) == section
+            )
+            rows = max(1, len(inputs), len(outputs))
+            ports_height = rows * self.PORT_ROW + 4.0
+            params = tuple(
+                param for param in self.definition.params if self._section_for(param.section) == section
+            )
+            widget = self._build_parameters(params)
+            param_height = 0.0
+            param_y: float | None = None
+            if widget is not None:
+                layout = widget.layout()
+                if layout is not None:
+                    layout.activate()
+                param_height = float(widget.sizeHint().height())
+                param_y = y + ports_height + 3.0
+                proxy = QGraphicsProxyWidget(self)
+                proxy.setWidget(widget)
+                proxy.setPos(10.0, param_y)
+                self._param_proxies.append(proxy)
+            self._section_layout[section] = {
+                "inputs": inputs,
+                "outputs": outputs,
+                "rows": rows,
+                "section_y": y,
+                "param_y": param_y,
+                "param_height": param_height,
+                "widget": widget,
+            }
+            y += ports_height
+            if widget is not None:
+                y += param_height + 6.0
+        self._height = y + self.FOOTER_H + 4.0
+
+    def _build_parameters(self, params: tuple[ParamDef, ...]) -> QWidget | None:
+        if not params:
             return None
         container = QWidget()
         container.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
@@ -111,7 +139,7 @@ class NodeItem(QGraphicsObject):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(3)
 
-        for param in self.definition.params:
+        for param in params:
             value = self._value(param)
             if param.kind == "bool":
                 checkbox = QCheckBox(param.label)
@@ -218,29 +246,37 @@ class NodeItem(QGraphicsObject):
     def shape(self) -> QPainterPath:
         path = QPainterPath()
         path.addRoundedRect(QRectF(0.0, 0.0, self.WIDTH, self._height), 8.0, 8.0)
-        for is_input, ports in ((True, self.definition.inputs), (False, self.definition.outputs)):
-            for index, port in enumerate(ports):
-                center = self.port_center(port.id, is_input)
-                if center is not None:
-                    path.addEllipse(center, 13.0, 13.0)
+        for section in self._sections:
+            layout = self._section_layout[section]
+            for is_input in (True, False):
+                ports = layout["inputs"] if is_input else layout["outputs"]
+                for port in ports:
+                    center = self.port_center(port.id, is_input)
+                    if center is not None:
+                        path.addEllipse(center, 13.0, 13.0)
         return path
 
     def port_center(self, port_id: str, is_input: bool) -> QPointF | None:
-        ports = self.definition.inputs if is_input else self.definition.outputs
-        for index, port in enumerate(ports):
-            if port.id == port_id:
-                y = self.HEADER_H + 12.0 + index * self.PORT_ROW
-                x = 0.0 if is_input else self.WIDTH
-                return QPointF(x, y)
+        for section in self._sections:
+            layout = self._section_layout[section]
+            ports = layout["inputs"] if is_input else layout["outputs"]
+            for index, port in enumerate(ports):
+                if port.id == port_id:
+                    y = layout["section_y"] + 12.0 + index * self.PORT_ROW
+                    x = 0.0 if is_input else self.WIDTH
+                    return QPointF(x, y)
         return None
 
     def port_at(self, pos: QPointF) -> tuple[str, bool] | None:
-        for is_input, ports in ((True, self.definition.inputs), (False, self.definition.outputs)):
-            for index, port in enumerate(ports):
-                y = self.HEADER_H + 12.0 + index * self.PORT_ROW
-                x = 0.0 if is_input else self.WIDTH
-                if math.hypot(pos.x() - x, pos.y() - y) <= 12.0:
-                    return port.id, is_input
+        for section in self._sections:
+            layout = self._section_layout[section]
+            for is_input in (True, False):
+                ports = layout["inputs"] if is_input else layout["outputs"]
+                for index, port in enumerate(ports):
+                    y = layout["section_y"] + 12.0 + index * self.PORT_ROW
+                    x = 0.0 if is_input else self.WIDTH
+                    if math.hypot(pos.x() - x, pos.y() - y) <= 12.0:
+                        return port.id, is_input
         return None
 
     # ------------------------------------------------------------------- paint
@@ -281,13 +317,27 @@ class NodeItem(QGraphicsObject):
         painter.setBrush(status_color)
         painter.drawEllipse(QPointF(self.WIDTH - 17.0, self.HEADER_H / 2.0), 4.5, 4.5)
 
+        # section separators
+        for section in self._sections[1:]:
+            section_y = self._section_layout[section]["section_y"]
+            painter.setPen(QPen(QColor(theme.NODE_BORDER), 1.0))
+            painter.drawLine(
+                QPointF(8.0, section_y + 1.0),
+                QPointF(self.WIDTH - 8.0, section_y + 1.0),
+            )
+
         # ports
         label_font = QFont()
         label_font.setPointSizeF(8.5)
         painter.setFont(label_font)
-        for is_input, ports in ((True, self.definition.inputs), (False, self.definition.outputs)):
+        port_groups = []
+        for section in self._sections:
+            layout = self._section_layout[section]
+            port_groups.append((True, layout["inputs"], layout["section_y"]))
+            port_groups.append((False, layout["outputs"], layout["section_y"]))
+        for is_input, ports, section_y in port_groups:
             for index, port in enumerate(ports):
-                y = self.HEADER_H + 12.0 + index * self.PORT_ROW
+                y = section_y + 12.0 + index * self.PORT_ROW
                 x = 0.0 if is_input else self.WIDTH
                 center = QPointF(x, y)
                 hovering = self._hover_port == (port.id, is_input)

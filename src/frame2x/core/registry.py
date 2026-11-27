@@ -23,6 +23,7 @@ class PortDef:
     label: str
     type: str
     optional: bool = False
+    section: str = ""
 
 
 @dataclass(frozen=True)
@@ -39,6 +40,7 @@ class ParamDef:
     path_mode: str = "open_file"  # open_file | save_file | directory
     file_filter: str = ""
     help: str = ""
+    section: str = ""
 
 
 @dataclass(frozen=True)
@@ -50,6 +52,7 @@ class NodeDefinition:
     inputs: tuple[PortDef, ...] = ()
     outputs: tuple[PortDef, ...] = ()
     params: tuple[ParamDef, ...] = ()
+    sections: tuple[str, ...] = ()
     executor: type | None = None
     lifetime: str = "temporary"  # temporary | persistent | manual
     color: str = "#3f6f8f"

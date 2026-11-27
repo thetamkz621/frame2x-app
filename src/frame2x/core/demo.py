@@ -14,8 +14,8 @@ def demo_graph() -> WorkflowGraph:
     chain = [
         ("video_source", 0.0, 0.0),
         ("frame_extract", 300.0, 0.0),
-        ("rife", 600.0, 150.0),
-        ("realcugan", 900.0, 150.0),
+        ("rife", 600.0, 0.0),
+        ("realcugan", 900.0, 0.0),
         ("encode_video", 1200.0, 0.0),
         ("video_output", 1500.0, 0.0),
     ]

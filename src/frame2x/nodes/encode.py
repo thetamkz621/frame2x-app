@@ -154,9 +154,10 @@ REGISTRY.register(
         description="把帧序列编码为视频；可选音频输入默认直接复制音轨（copy）。",
         inputs=(
             PortDef("frames", "帧序列", FRAME_SEQUENCE),
-            PortDef("audio", "音频输入", AUDIO, optional=True),
+            PortDef("audio", "音频输入", AUDIO, optional=True, section="audio"),
         ),
         outputs=(PortDef("video", "视频", VIDEO),),
+        sections=("video", "audio"),
         params=(
             ParamDef(
                 id="output",
@@ -196,6 +197,7 @@ REGISTRY.register(
                 kind="choice",
                 default="copy",
                 choices=choice_pairs([("复制音轨 (copy)", "copy"), ("AAC 重编码", "aac")]),
+                section="audio",
             ),
             ParamDef(id="fps", label="帧率覆盖 (0=自动)", kind="float", default=0.0, minimum=0.0, step=0.001),
             ParamDef(id="extra_args", label="额外参数", kind="text", default="", placeholder="例如 -tune animation"),
