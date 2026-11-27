@@ -166,7 +166,6 @@ class NodeItem(QGraphicsObject):
             return None
         container = QWidget()
         container.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
-        container.setStyleSheet("background: transparent;")
         container.setFixedWidth(int(self.WIDTH) - 20)
         layout = QVBoxLayout(container)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -229,7 +228,7 @@ class NodeItem(QGraphicsObject):
 
         if param.kind == "path":
             row = QWidget()
-            row.setStyleSheet("background: transparent;")
+            row.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
             layout = QHBoxLayout(row)
             layout.setContentsMargins(0, 0, 0, 0)
             layout.setSpacing(4)
@@ -237,21 +236,33 @@ class NodeItem(QGraphicsObject):
             edit.setPlaceholderText(param.placeholder)
             edit.setMinimumWidth(0)
             button = QPushButton("…")
-            button.setFixedWidth(28)
+            button.setObjectName("pathBrowse")
+            button.setFixedSize(28, edit.sizeHint().height())
             button.setToolTip("浏览文件")
 
             def browse(_checked=False, edit=edit, param=param) -> None:
                 current = edit.text().strip()
                 start = str(Path(current).expanduser()) if current else str(Path.home())
+                options = QFileDialog.Option.DontUseNativeDialog
                 if param.path_mode == "directory":
-                    selected = QFileDialog.getExistingDirectory(self.canvas, param.label, start)
+                    selected = QFileDialog.getExistingDirectory(
+                        self.canvas, param.label, start, options=options
+                    )
                 elif param.path_mode == "save_file":
                     selected, _ = QFileDialog.getSaveFileName(
-                        self.canvas, param.label, start, param.file_filter or "所有文件 (*)"
+                        self.canvas,
+                        param.label,
+                        start,
+                        param.file_filter or "所有文件 (*)",
+                        options=options,
                     )
                 else:
                     selected, _ = QFileDialog.getOpenFileName(
-                        self.canvas, param.label, start, param.file_filter or "所有文件 (*)"
+                        self.canvas,
+                        param.label,
+                        start,
+                        param.file_filter or "所有文件 (*)",
+                        options=options,
                     )
                 if selected:
                     edit.setText(selected)

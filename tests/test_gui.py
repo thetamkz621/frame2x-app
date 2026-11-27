@@ -4,13 +4,14 @@ import pytest
 
 pytest.importorskip("PySide6")
 
+from PySide6.QtGui import QPalette
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QComboBox, QLineEdit, QPushButton
 
 from frame2x import nodes  # noqa: F401
 from frame2x.core.data import VideoData
 from frame2x.core.graph import WorkflowGraph
-from frame2x.gui import node_info
+from frame2x.gui import node_info, theme
 from frame2x.gui.main_window import MainWindow
 
 
@@ -58,6 +59,36 @@ def test_add_and_delete_node(app):
         assert len(window.canvas.node_items) == before + 1
         window.canvas.delete_nodes([node_id])
         assert len(window.canvas.node_items) == before
+    finally:
+        close_window(window)
+
+
+def test_dark_theme_uses_light_text_on_dark_fields(app):
+    window = MainWindow()
+    try:
+        palette = app.palette()
+        assert palette.color(QPalette.ColorRole.Window).lightness() < 70
+        assert palette.color(QPalette.ColorRole.Base).lightness() < 70
+        assert palette.color(QPalette.ColorRole.WindowText).lightness() > 170
+        assert palette.color(QPalette.ColorRole.Text).lightness() > 170
+        assert palette.color(QPalette.ColorRole.ButtonText).lightness() > 170
+        assert app.styleSheet() == theme.STYLESHEET
+        encode = next(
+            n for n in window.canvas.graph.nodes.values() if n.type == "encode_video"
+        )
+        combo = window.canvas.node_items[encode.id]._param_widget.findChild(QComboBox)
+        assert combo is not None
+        assert combo.palette().color(QPalette.ColorRole.Text).lightness() > 170
+
+        source = next(
+            n for n in window.canvas.graph.nodes.values() if n.type == "video_source"
+        )
+        source_widget = window.canvas.node_items[source.id]._param_widget
+        edit = source_widget.findChild(QLineEdit)
+        browse = source_widget.findChild(QPushButton)
+        assert edit is not None and browse is not None
+        assert browse.height() == edit.height()
+        assert browse.width() >= browse.sizeHint().width()
     finally:
         close_window(window)
 

@@ -10,6 +10,7 @@ from pathlib import Path
 from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import (
+    QApplication,
     QDockWidget,
     QFileDialog,
     QLabel,
@@ -57,7 +58,7 @@ class MainWindow(QMainWindow):
         self._node_done = 0
         self._node_states: dict[str, str] = {}
 
-        self.setStyleSheet(theme.STYLESHEET)
+        theme.apply(QApplication.instance())
         self.resize(1520, 940)
 
         self.canvas = NodeCanvas(demo_graph(), self.registry, workspace=self.workspace)
@@ -418,7 +419,11 @@ class MainWindow(QMainWindow):
         if not self._maybe_save():
             return
         filename, _ = QFileDialog.getOpenFileName(
-            self, "打开工作流", str(Path.home()), "frame2x 工作流 (*.json);;所有文件 (*)"
+            self,
+            "打开工作流",
+            str(Path.home()),
+            "frame2x 工作流 (*.json);;所有文件 (*)",
+            options=QFileDialog.Option.DontUseNativeDialog,
         )
         if not filename:
             return
@@ -450,7 +455,11 @@ class MainWindow(QMainWindow):
 
     def save_workflow_as(self) -> bool:
         filename, _ = QFileDialog.getSaveFileName(
-            self, "另存为", str(Path.home() / "workflow.json"), "frame2x 工作流 (*.json)"
+            self,
+            "另存为",
+            str(Path.home() / "workflow.json"),
+            "frame2x 工作流 (*.json)",
+            options=QFileDialog.Option.DontUseNativeDialog,
         )
         if not filename:
             return False
