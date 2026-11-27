@@ -1,0 +1,512 @@
+"""Free-form node canvas (QGraphicsView based)."""
+
+from __future__ import annotations
+
+import math
+
+from PySide6.QtCore import QLineF, QPointF, QRectF, Qt, QUrl, Signal
+from PySide6.QtGui import (
+    QColor,
+    QDesktopServices,
+    QPainter,
+    QPainterPath,
+    QPen,
+    QTransform,
+)
+from PySide6.QtWidgets import QFrame, QGraphicsPathItem, QGraphicsView, QMenu
+
+from ..core.data import FrameSequence, VideoData
+from ..core.graph import Edge, WorkflowGraph, check_connection
+from ..core.registry import REGISTRY, NodeRegistry
+from . import theme
+from .edge_item import EdgeItem
+from .node_item import NodeItem
+
+TEMP_LINK_COLOR = "#d8a657"
+
+
+class NodeCanvas(QGraphicsView):
+    graph_changed = Signal()
+    status_message = Signal(str)
+    run_node_requested = Signal(str)
+
+    def __init__(self, graph: WorkflowGraph, registry: NodeRegistry = REGISTRY, parent=None) -> None:
+        super().__init__(parent)
+        self._graph = graph
+        self._registry = registry
+        self.node_items: dict[str, NodeItem] = {}
+        self.edge_items: list[EdgeItem] = []
+        self.node_states: dict[str, tuple[str, str]] = {}
+        self.node_progress: dict[str, float | None] = {}
+        self.node_outputs: dict[str, dict] = {}
+        self._link: dict | None = None
+        self._link_item: QGraphicsPathItem | None = None
+        self._link_start = QPointF()
+        self._panning = False
+        self._pan_origin = QPointF()
+
+        from PySide6.QtWidgets import QGraphicsScene
+
+        self._scene = QGraphicsScene(self)
+        self._scene.setSceneRect(-20000.0, -20000.0, 40000.0, 40000.0)
+        self.setScene(self._scene)
+        self.setRenderHints(
+            QPainter.RenderHint.Antialiasing
+            | QPainter.RenderHint.TextAntialiasing
+            | QPainter.RenderHint.SmoothPixmapTransform
+        )
+        self.setDragMode(QGraphicsView.DragMode.RubberBandDrag)
+        self.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorUnderMouse)
+        self.setResizeAnchor(QGraphicsView.ViewportAnchor.AnchorViewCenter)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        self.setBackgroundBrush(QColor(theme.BACKGROUND))
+        self.rebuild()
+
+    # ------------------------------------------------------------------ graph
+    @property
+    def graph(self) -> WorkflowGraph:
+        return self._graph
+
+    def set_graph(self, graph: WorkflowGraph) -> None:
+        self._graph = graph
+        self.node_states.clear()
+        self.node_progress.clear()
+        self.node_outputs.clear()
+        self.rebuild()
+        self.fit_view()
+
+    def rebuild(self) -> None:
+        self.cancel_link()
+        self.node_items.clear()
+        self.edge_items.clear()
+        self._scene.clear()
+        for node in self._graph.nodes.values():
+            definition = self._registry.get(node.type)
+            if definition is None:
+                continue
+            item = NodeItem(node, definition, self)
+            item.setPos(QPointF(*node.position))
+            self._scene.addItem(item)
+            self.node_items[node.id] = item
+            state = self.node_states.get(node.id)
+            if state is not None:
+                item.set_status(state[0], state[1])
+        self._rebuild_edges()
+
+    def add_node(self, node_type: str) -> str | None:
+        definition = self._registry.get(node_type)
+        if definition is None:
+            self.status_message.emit(f"未知的节点类型: {node_type}")
+            return None
+        center = self.mapToScene(self.viewport().rect().center())
+        offset = (len(self.node_items) % 6) * 24.0
+        position = (center.x() - NodeItem.WIDTH / 2 + offset, center.y() - 80.0 + offset)
+        node = self._graph.add_node(
+            node_type,
+            position=position,
+            parameters=self._registry.default_parameters(definition),
+        )
+        item = NodeItem(node, definition, self)
+        item.setPos(QPointF(*position))
+        self._scene.addItem(item)
+        self.node_items[node.id] = item
+        for existing in self._scene.selectedItems():
+            existing.setSelected(False)
+        item.setSelected(True)
+        self.centerOn(item)
+        self.on_graph_changed()
+        return node.id
+
+    def delete_nodes(self, node_ids: list[str]) -> None:
+        changed = False
+        for node_id in node_ids:
+            if node_id in self._graph.nodes:
+                self._graph.remove_node(node_id)
+                changed = True
+        if not changed:
+            return
+        for node_id in node_ids:
+            self.node_states.pop(node_id, None)
+            self.node_progress.pop(node_id, None)
+            self.node_outputs.pop(node_id, None)
+        self.rebuild()
+        self.on_graph_changed()
+
+    def delete_selected(self) -> None:
+        node_ids = [
+            item.node.id for item in self._scene.selectedItems() if isinstance(item, NodeItem)
+        ]
+        edges = [item.edge for item in self._scene.selectedItems() if isinstance(item, EdgeItem)]
+        if not node_ids and not edges:
+            return
+        for edge in edges:
+            self._graph.disconnect(edge)
+        for node_id in node_ids:
+            self._graph.remove_node(node_id)
+        if edges and not node_ids:
+            self._rebuild_edges()
+        else:
+            for node_id in node_ids:
+                self.node_states.pop(node_id, None)
+                self.node_progress.pop(node_id, None)
+                self.node_outputs.pop(node_id, None)
+            self.rebuild()
+        self.on_graph_changed()
+
+    def connect_ports(
+        self,
+        source_node: str,
+        source_port: str,
+        target_node: str,
+        target_port: str,
+    ) -> str | None:
+        error = check_connection(
+            self._graph, self._registry, source_node, source_port, target_node, target_port
+        )
+        if error:
+            self.status_message.emit(error)
+            return error
+        self._graph.connect(source_node, source_port, target_node, target_port)
+        self._rebuild_edges()
+        self.on_graph_changed()
+        return None
+
+    def on_node_parameters_changed(self, node_id: str) -> None:
+        current = self.node_states.get(node_id)
+        if current is not None and current[0] in {"succeeded", "failed", "cancelled"}:
+            self.node_states[node_id] = ("stale", "参数已修改，需重新运行")
+            item = self.node_items.get(node_id)
+            if item is not None:
+                item.set_status("stale", "参数已修改，需重新运行")
+        self.on_graph_changed()
+
+    def on_graph_changed(self) -> None:
+        self.graph_changed.emit()
+
+    # ------------------------------------------------------------------ edges
+    def _rebuild_edges(self) -> None:
+        for item in self.edge_items:
+            self._scene.removeItem(item)
+        self.edge_items.clear()
+        for edge in self._graph.edges:
+            source_item = self.node_items.get(edge.source_node)
+            target_item = self.node_items.get(edge.target_node)
+            if source_item is None or target_item is None:
+                continue
+            color = self._edge_color(edge)
+            item = EdgeItem(edge, color)
+            self._scene.addItem(item)
+            start = source_item.mapToScene(source_item.port_center(edge.source_port, False))
+            end = target_item.mapToScene(target_item.port_center(edge.target_port, True))
+            item.set_endpoints(start, end)
+            self.edge_items.append(item)
+
+    def _edge_color(self, edge: Edge) -> str:
+        node = self._graph.nodes.get(edge.source_node)
+        if node is None:
+            return theme.TEXT_MUTED
+        definition = self._registry.get(node.type)
+        if definition is None:
+            return theme.TEXT_MUTED
+        port = definition.output_port(edge.source_port)
+        if port is None:
+            return theme.TEXT_MUTED
+        return theme.PORT_COLORS.get(port.type, theme.TEXT_MUTED)
+
+    def update_edges(self) -> None:
+        for item in self.edge_items:
+            edge = item.edge
+            source_item = self.node_items.get(edge.source_node)
+            target_item = self.node_items.get(edge.target_node)
+            if source_item is None or target_item is None:
+                continue
+            start = source_item.mapToScene(source_item.port_center(edge.source_port, False))
+            end = target_item.mapToScene(target_item.port_center(edge.target_port, True))
+            item.set_endpoints(start, end)
+
+    # ------------------------------------------------------------------- link
+    @property
+    def link_active(self) -> bool:
+        return self._link is not None
+
+    def begin_link(self, item: NodeItem, port_id: str, is_input: bool) -> None:
+        self.cancel_link()
+        if is_input:
+            existing = next(
+                (
+                    edge
+                    for edge in self._graph.edges
+                    if edge.target_node == item.node.id and edge.target_port == port_id
+                ),
+                None,
+            )
+            if existing is not None:
+                self._graph.disconnect(existing)
+                self._rebuild_edges()
+                self.on_graph_changed()
+                item = self.node_items.get(existing.source_node, item)
+                port_id = existing.source_port
+                is_input = False
+        definition = item.definition
+        port = definition.input_port(port_id) if is_input else definition.output_port(port_id)
+        if port is None:
+            return
+        self._link = {
+            "item": item,
+            "port": port_id,
+            "is_input": is_input,
+            "type": port.type,
+        }
+        start = item.mapToScene(item.port_center(port_id, is_input))
+        self._link_start = start
+        self._link_item = QGraphicsPathItem()
+        self._link_item.setZValue(5.0)
+        color = QColor(theme.PORT_COLORS.get(port.type, TEMP_LINK_COLOR))
+        pen = QPen(color, 2.0, Qt.PenStyle.DashLine)
+        self._link_item.setPen(pen)
+        self._scene.addItem(self._link_item)
+        self._update_link_path(start)
+        self.viewport().setCursor(Qt.CursorShape.CrossCursor)
+
+    def _update_link_path(self, end: QPointF) -> None:
+        if self._link_item is None:
+            return
+        path = QPainterPath(self._link_start)
+        dx = abs(end.x() - self._link_start.x())
+        offset = max(50.0, dx * 0.5)
+        path.cubicTo(
+            self._link_start + QPointF(offset, 0.0),
+            end - QPointF(offset, 0.0),
+            end,
+        )
+        self._link_item.setPath(path)
+
+    def update_link(self, scene_pos: QPointF) -> None:
+        if self._link is None:
+            return
+        self._update_link_path(scene_pos)
+        target = self._find_port(scene_pos)
+        if target is None:
+            return
+        item, port_id, is_input = target
+        if is_input == self._link["is_input"]:
+            return
+        definition = item.definition
+        port = definition.input_port(port_id) if is_input else definition.output_port(port_id)
+        if port is not None and port.type == self._link["type"]:
+            self.status_message.emit("松开以连接")
+
+    def _find_port(self, scene_pos: QPointF) -> tuple[NodeItem, str, bool] | None:
+        for item in self.node_items.values():
+            local = item.mapFromScene(scene_pos)
+            hit = item.port_at(local)
+            if hit is not None:
+                return item, hit[0], hit[1]
+        return None
+
+    def finish_link(self, scene_pos: QPointF) -> None:
+        link = self._link
+        if link is None:
+            return
+        target = self._find_port(scene_pos)
+        if target is None:
+            self.cancel_link()
+            return
+        item, port_id, is_input = target
+        if is_input == link["is_input"]:
+            self.cancel_link()
+            self.status_message.emit("请连接一个输出端口到一个输入端口")
+            return
+        if link["is_input"]:
+            source_node, source_port = item.node.id, port_id
+            target_node, target_port = link["item"].node.id, link["port"]
+        else:
+            source_node, source_port = link["item"].node.id, link["port"]
+            target_node, target_port = item.node.id, port_id
+        self.cancel_link()
+        self.connect_ports(source_node, source_port, target_node, target_port)
+
+    def cancel_link(self) -> None:
+        if self._link_item is not None:
+            self._scene.removeItem(self._link_item)
+            self._link_item = None
+        self._link = None
+        self.viewport().setCursor(Qt.CursorShape.ArrowCursor)
+
+    # --------------------------------------------------------------- statuses
+    def reset_states(self) -> None:
+        self.node_states.clear()
+        self.node_progress.clear()
+        for item in self.node_items.values():
+            item.set_status("idle", "")
+
+    def set_node_state(self, node_id: str, state: str, message: str = "") -> None:
+        self.node_states[node_id] = (state, message)
+        item = self.node_items.get(node_id)
+        if item is not None:
+            item.set_status(state, message)
+
+    def set_node_progress(self, node_id: str, value: float | None) -> None:
+        self.node_progress[node_id] = value
+        item = self.node_items.get(node_id)
+        if item is not None:
+            item.set_progress(value)
+
+    def set_outputs(self, outputs: dict[str, dict]) -> None:
+        self.node_outputs = dict(outputs)
+
+    def open_output(self, node_id: str) -> None:
+        outputs = self.node_outputs.get(node_id)
+        if not outputs:
+            self.status_message.emit("该节点还没有可打开的输出")
+            return
+        for value in outputs.values():
+            if isinstance(value, FrameSequence):
+                QDesktopServices.openUrl(QUrl.fromLocalFile(str(value.directory)))
+                return
+            if isinstance(value, VideoData):
+                QDesktopServices.openUrl(QUrl.fromLocalFile(str(value.path)))
+                return
+        self.status_message.emit("该节点的输出无法直接打开")
+
+    def request_run_node(self, node_id: str) -> None:
+        self.run_node_requested.emit(node_id)
+
+    # ------------------------------------------------------------------ view
+    def fit_view(self) -> None:
+        rect = self._scene.itemsBoundingRect()
+        if rect.isEmpty():
+            return
+        self.fitInView(rect.adjusted(-90.0, -90.0, 90.0, 90.0), Qt.AspectRatioMode.KeepAspectRatio)
+        if self.transform().m11() > 1.0:
+            self.setTransform(QTransform())
+            self.centerOn(rect.center())
+
+    def zoom_in(self) -> None:
+        self.scale(1.2, 1.2)
+
+    def zoom_out(self) -> None:
+        self.scale(1 / 1.2, 1 / 1.2)
+
+    def wheelEvent(self, event) -> None:
+        factor = 1.0015 ** event.angleDelta().y()
+        new_scale = self.transform().m11() * factor
+        if new_scale < 0.15 or new_scale > 3.5:
+            return
+        self.scale(factor, factor)
+
+    def mousePressEvent(self, event) -> None:
+        self.setFocus(Qt.FocusReason.MouseFocusReason)
+        if event.button() == Qt.MouseButton.MiddleButton:
+            self._panning = True
+            self._pan_origin = event.position().toPoint()
+            self.viewport().setCursor(Qt.CursorShape.ClosedHandCursor)
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event) -> None:
+        if self._panning:
+            delta = event.position().toPoint() - self._pan_origin
+            self._pan_origin = event.position().toPoint()
+            self.horizontalScrollBar().setValue(self.horizontalScrollBar().value() - delta.x())
+            self.verticalScrollBar().setValue(self.verticalScrollBar().value() - delta.y())
+            event.accept()
+            return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.MiddleButton and self._panning:
+            self._panning = False
+            self.viewport().setCursor(Qt.CursorShape.ArrowCursor)
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
+    def keyPressEvent(self, event) -> None:
+        if event.key() == Qt.Key.Key_Escape:
+            self.cancel_link()
+            event.accept()
+            return
+        if event.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
+            self.delete_selected()
+            event.accept()
+            return
+        if event.key() == Qt.Key.Key_0 and event.modifiers() & Qt.KeyboardModifier.ControlModifier:
+            self.fit_view()
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+    def drawBackground(self, painter: QPainter, rect: QRectF) -> None:
+        painter.fillRect(rect, QColor(theme.BACKGROUND))
+        scale = self.transform().m11()
+        step = 20.0
+        if scale < 0.4:
+            step = 100.0
+        elif scale < 0.75:
+            step = 50.0
+        left = math.floor(rect.left() / step) * step
+        top = math.floor(rect.top() / step) * step
+        minor_lines: list[QLineF] = []
+        major_lines: list[QLineF] = []
+        x = left
+        while x < rect.right():
+            line = QLineF(x, rect.top(), x, rect.bottom())
+            if round(x / step) % 5 == 0:
+                major_lines.append(line)
+            else:
+                minor_lines.append(line)
+            x += step
+        y = top
+        while y < rect.bottom():
+            line = QLineF(rect.left(), y, rect.right(), y)
+            if round(y / step) % 5 == 0:
+                major_lines.append(line)
+            else:
+                minor_lines.append(line)
+            y += step
+        if minor_lines:
+            painter.setPen(QPen(QColor(theme.GRID_MINOR), 1.0))
+            painter.drawLines(minor_lines)
+        if major_lines:
+            painter.setPen(QPen(QColor(theme.GRID_MAJOR), 1.0))
+            painter.drawLines(major_lines)
+
+    # ------------------------------------------------------------------ menus
+    def _build_add_menu(self, menu: QMenu) -> None:
+        for category, definitions in self._registry.by_category().items():
+            submenu = menu.addMenu(category)
+            for definition in definitions:
+                action = submenu.addAction(definition.label)
+                action.setToolTip(definition.description)
+                action.triggered.connect(
+                    lambda _checked=False, node_type=definition.type: self.add_node(node_type)
+                )
+
+    def contextMenuEvent(self, event) -> None:
+        item = self.itemAt(event.pos())
+        if isinstance(item, NodeItem):
+            # NodeItem handles its own menu; this path is rarely reached.
+            super().contextMenuEvent(event)
+            return
+        if isinstance(item, EdgeItem):
+            menu = QMenu(self)
+            action = menu.addAction("删除连线")
+            action.triggered.connect(lambda: self._delete_edge(item.edge))
+            menu.exec(event.globalPos())
+            return
+        menu = QMenu(self)
+        self._build_add_menu(menu)
+        menu.addSeparator()
+        fit = menu.addAction("适应视图")
+        fit.triggered.connect(self.fit_view)
+        menu.exec(event.globalPos())
+
+    def _delete_edge(self, edge: Edge) -> None:
+        self._graph.disconnect(edge)
+        self._rebuild_edges()
+        self.on_graph_changed()

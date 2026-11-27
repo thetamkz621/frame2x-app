@@ -1,0 +1,14 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.docs/
+.tmp/
+.venv/
+.pytest_cache/
+
+# Default workspace when created inside the repo
+workspaces/
+outputs/

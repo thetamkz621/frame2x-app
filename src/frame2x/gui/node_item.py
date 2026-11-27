@@ -1,0 +1,435 @@
+"""Canvas item that renders one node instance and its inline parameters."""
+
+from __future__ import annotations
+
+import math
+from pathlib import Path
+
+from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
+    QDoubleSpinBox,
+    QFileDialog,
+    QGraphicsItem,
+    QGraphicsObject,
+    QGraphicsProxyWidget,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QPushButton,
+    QSpinBox,
+    QVBoxLayout,
+    QWidget,
+)
+
+from ..core.graph import NodeInstance
+from ..core.registry import NodeDefinition, NodeRegistry, ParamDef
+from . import theme
+
+
+class NodeItem(QGraphicsObject):
+    WIDTH = 264.0
+    HEADER_H = 30.0
+    PORT_ROW = 21.0
+    FOOTER_H = 26.0
+
+    def __init__(self, node: NodeInstance, definition: NodeDefinition, canvas) -> None:
+        super().__init__()
+        self.node = node
+        self.definition = definition
+        self.canvas = canvas
+        self._status = "idle"
+        self._message = ""
+        self._progress: float | None = None
+        self._hover_port: tuple[str, bool] | None = None
+        self._press_pos: QPointF | None = None
+        self._defaults = NodeRegistry.default_parameters(definition)
+
+        self.setFlags(
+            QGraphicsItem.GraphicsItemFlag.ItemIsMovable
+            | QGraphicsItem.GraphicsItemFlag.ItemIsSelectable
+            | QGraphicsItem.GraphicsItemFlag.ItemSendsGeometryChanges
+        )
+        self.setAcceptHoverEvents(True)
+        self.setZValue(1.0)
+        tooltip = definition.description
+        if tooltip:
+            self.setToolTip(tooltip)
+
+        self._param_widget = self._build_parameters()
+        self._port_rows = max(1, len(definition.inputs), len(definition.outputs))
+        self._ports_height = self._port_rows * self.PORT_ROW + 4.0
+        self._param_height = 0.0
+        if self._param_widget is not None:
+            layout = self._param_widget.layout()
+            if layout is not None:
+                layout.activate()
+            self._param_height = float(self._param_widget.sizeHint().height())
+        self._height = (
+            self.HEADER_H
+            + self._ports_height
+            + (self._param_height + 6.0 if self._param_height else 0.0)
+            + self.FOOTER_H
+            + 4.0
+        )
+
+        if self._param_widget is not None:
+            self._proxy = QGraphicsProxyWidget(self)
+            self._proxy.setWidget(self._param_widget)
+            self._proxy.setPos(10.0, self.HEADER_H + self._ports_height + 3.0)
+        self.setPos(QPointF(*node.position))
+
+    # ------------------------------------------------------------ parameters
+    def _value(self, param: ParamDef):
+        value = self.node.parameters.get(param.id, self._defaults.get(param.id, param.default))
+        if param.kind == "int":
+            try:
+                return int(float(str(value)))
+            except (TypeError, ValueError):
+                return int(param.default or 0)
+        if param.kind == "float":
+            try:
+                return float(str(value))
+            except (TypeError, ValueError):
+                return float(param.default or 0.0)
+        if param.kind == "bool":
+            if isinstance(value, bool):
+                return value
+            return str(value).strip().lower() in {"1", "true", "yes", "on"}
+        return "" if value is None else str(value)
+
+    def _build_parameters(self) -> QWidget | None:
+        if not self.definition.params:
+            return None
+        container = QWidget()
+        container.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        container.setStyleSheet("background: transparent;")
+        container.setFixedWidth(int(self.WIDTH) - 20)
+        layout = QVBoxLayout(container)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(3)
+
+        for param in self.definition.params:
+            value = self._value(param)
+            if param.kind == "bool":
+                checkbox = QCheckBox(param.label)
+                checkbox.setChecked(bool(value))
+                checkbox.toggled.connect(
+                    lambda checked, pid=param.id: self._set_param(pid, bool(checked))
+                )
+                layout.addWidget(checkbox)
+                continue
+
+            label = QLabel(param.label)
+            label.setStyleSheet("color:#9aa1a9; font-size:11px; background:transparent;")
+            layout.addWidget(label)
+            editor = self._make_editor(param, value)
+            if editor is not None:
+                layout.addWidget(editor)
+        layout.addStretch(1)
+        return container
+
+    def _make_editor(self, param: ParamDef, value) -> QWidget | None:
+        if param.kind == "choice":
+            combo = QComboBox()
+            for label, stored in param.choices:
+                combo.addItem(label, stored)
+            index = combo.findData(value)
+            index = max(index, 0)
+            combo.setCurrentIndex(index)
+            combo.currentIndexChanged.connect(
+                lambda _index, cb=combo, pid=param.id: self._set_param(pid, cb.currentData())
+            )
+            return combo
+
+        if param.kind == "int":
+            spin = QSpinBox()
+            spin.setRange(int(param.minimum) if param.minimum is not None else -1_000_000, int(param.maximum) if param.maximum is not None else 1_000_000)
+            spin.setSingleStep(int(param.step) if param.step else 1)
+            spin.setValue(int(value))
+            spin.valueChanged.connect(lambda v, pid=param.id: self._set_param(pid, int(v)))
+            return spin
+
+        if param.kind == "float":
+            spin = QDoubleSpinBox()
+            spin.setDecimals(3)
+            spin.setRange(
+                float(param.minimum) if param.minimum is not None else -1_000_000.0,
+                float(param.maximum) if param.maximum is not None else 1_000_000.0,
+            )
+            spin.setSingleStep(float(param.step) if param.step else 0.1)
+            spin.setValue(float(value))
+            spin.valueChanged.connect(lambda v, pid=param.id: self._set_param(pid, float(v)))
+            return spin
+
+        if param.kind == "path":
+            row = QWidget()
+            row.setStyleSheet("background: transparent;")
+            layout = QHBoxLayout(row)
+            layout.setContentsMargins(0, 0, 0, 0)
+            layout.setSpacing(4)
+            edit = QLineEdit(str(value))
+            edit.setPlaceholderText(param.placeholder)
+            edit.setMinimumWidth(0)
+            button = QPushButton("…")
+            button.setFixedWidth(28)
+            button.setToolTip("浏览文件")
+
+            def browse(_checked=False, edit=edit, param=param) -> None:
+                current = edit.text().strip()
+                start = str(Path(current).expanduser()) if current else str(Path.home())
+                if param.path_mode == "directory":
+                    selected = QFileDialog.getExistingDirectory(self.canvas, param.label, start)
+                elif param.path_mode == "save_file":
+                    selected, _ = QFileDialog.getSaveFileName(
+                        self.canvas, param.label, start, param.file_filter or "所有文件 (*)"
+                    )
+                else:
+                    selected, _ = QFileDialog.getOpenFileName(
+                        self.canvas, param.label, start, param.file_filter or "所有文件 (*)"
+                    )
+                if selected:
+                    edit.setText(selected)
+
+            button.clicked.connect(browse)
+            edit.textChanged.connect(lambda text, pid=param.id: self._set_param(pid, text))
+            layout.addWidget(edit, 1)
+            layout.addWidget(button, 0)
+            return row
+
+        edit = QLineEdit(str(value))
+        edit.setPlaceholderText(param.placeholder)
+        edit.textChanged.connect(lambda text, pid=param.id: self._set_param(pid, text))
+        return edit
+
+    def _set_param(self, param_id: str, value) -> None:
+        if self.node.parameters.get(param_id) == value:
+            return
+        self.node.parameters[param_id] = value
+        self.canvas.on_node_parameters_changed(self.node.id)
+
+    # ---------------------------------------------------------------- geometry
+    def boundingRect(self) -> QRectF:
+        margin = 14.0
+        return QRectF(-margin, -margin, self.WIDTH + margin * 2, self._height + margin * 2)
+
+    def shape(self) -> QPainterPath:
+        path = QPainterPath()
+        path.addRoundedRect(QRectF(0.0, 0.0, self.WIDTH, self._height), 8.0, 8.0)
+        for is_input, ports in ((True, self.definition.inputs), (False, self.definition.outputs)):
+            for index, port in enumerate(ports):
+                center = self.port_center(port.id, is_input)
+                if center is not None:
+                    path.addEllipse(center, 13.0, 13.0)
+        return path
+
+    def port_center(self, port_id: str, is_input: bool) -> QPointF | None:
+        ports = self.definition.inputs if is_input else self.definition.outputs
+        for index, port in enumerate(ports):
+            if port.id == port_id:
+                y = self.HEADER_H + 12.0 + index * self.PORT_ROW
+                x = 0.0 if is_input else self.WIDTH
+                return QPointF(x, y)
+        return None
+
+    def port_at(self, pos: QPointF) -> tuple[str, bool] | None:
+        for is_input, ports in ((True, self.definition.inputs), (False, self.definition.outputs)):
+            for index, port in enumerate(ports):
+                y = self.HEADER_H + 12.0 + index * self.PORT_ROW
+                x = 0.0 if is_input else self.WIDTH
+                if math.hypot(pos.x() - x, pos.y() - y) <= 12.0:
+                    return port.id, is_input
+        return None
+
+    # ------------------------------------------------------------------- paint
+    def paint(self, painter: QPainter, option, widget=None) -> None:
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        rect = QRectF(0.5, 0.5, self.WIDTH - 1.0, self._height - 1.0)
+        body = QPainterPath()
+        body.addRoundedRect(rect, 8.0, 8.0)
+        painter.fillPath(body, QColor(theme.NODE_BODY))
+
+        painter.save()
+        painter.setClipPath(body)
+        painter.fillRect(QRectF(0.0, 0.0, self.WIDTH, self.HEADER_H), QColor(self.definition.color))
+        painter.restore()
+
+        selected = self.isSelected()
+        border = QColor(theme.NODE_SELECTED) if selected else QColor(theme.NODE_BORDER)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.setPen(QPen(border, 2.0 if selected else 1.0))
+        painter.drawPath(body)
+
+        painter.setPen(QPen(QColor(0, 0, 0, 70), 1.0))
+        painter.drawLine(QPointF(0, self.HEADER_H), QPointF(self.WIDTH, self.HEADER_H))
+
+        title_font = QFont()
+        title_font.setPointSizeF(10.0)
+        title_font.setBold(True)
+        painter.setFont(title_font)
+        painter.setPen(QColor("#f4f4f5"))
+        painter.drawText(
+            QRectF(12.0, 0.0, self.WIDTH - 42.0, self.HEADER_H),
+            int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft),
+            self.definition.label,
+        )
+
+        status_color = QColor(theme.STATUS_COLORS.get(self._status, "#6b7280"))
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(status_color)
+        painter.drawEllipse(QPointF(self.WIDTH - 17.0, self.HEADER_H / 2.0), 4.5, 4.5)
+
+        # ports
+        label_font = QFont()
+        label_font.setPointSizeF(8.5)
+        painter.setFont(label_font)
+        for is_input, ports in ((True, self.definition.inputs), (False, self.definition.outputs)):
+            for index, port in enumerate(ports):
+                y = self.HEADER_H + 12.0 + index * self.PORT_ROW
+                x = 0.0 if is_input else self.WIDTH
+                center = QPointF(x, y)
+                hovering = self._hover_port == (port.id, is_input)
+                color = QColor(theme.PORT_COLORS.get(port.type, "#9aa1a9"))
+                painter.setPen(QPen(QColor("#101113"), 1.0))
+                painter.setBrush(QColor(theme.NODE_BODY))
+                painter.drawEllipse(center, 6.5 if hovering else 5.5, 6.5 if hovering else 5.5)
+                if port.optional:
+                    painter.setBrush(Qt.BrushStyle.NoBrush)
+                    painter.setPen(QPen(color, 1.8))
+                else:
+                    painter.setBrush(color.lighter(110) if hovering else color)
+                    painter.setPen(QPen(color, 1.0))
+                painter.drawEllipse(center, 3.6 if hovering else 3.0, 3.6 if hovering else 3.0)
+                painter.setPen(QColor("#b9c0c7"))
+                if is_input:
+                    painter.drawText(
+                        QRectF(12.0, y - 9.0, self.WIDTH - 24.0, 18.0),
+                        int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft),
+                        port.label,
+                    )
+                else:
+                    painter.drawText(
+                        QRectF(12.0, y - 9.0, self.WIDTH - 24.0, 18.0),
+                        int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight),
+                        port.label,
+                    )
+
+        # footer status
+        footer_font = QFont()
+        footer_font.setPointSizeF(8.0)
+        painter.setFont(footer_font)
+        painter.setPen(QColor(theme.TEXT_MUTED))
+        metrics = QFontMetrics(footer_font)
+        message = self._message or {
+            "idle": "就绪",
+            "queued": "等待执行",
+            "running": "执行中…",
+            "succeeded": "完成",
+            "failed": "失败",
+            "cancelled": "已取消",
+            "blocked": "已阻断",
+        }.get(self._status, "")
+        message = metrics.elidedText(message, Qt.TextElideMode.ElideRight, int(self.WIDTH) - 22)
+        painter.drawText(
+            QRectF(11.0, self._height - self.FOOTER_H + 2.0, self.WIDTH - 22.0, 14.0),
+            int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft),
+            message,
+        )
+
+        if self._status == "running":
+            bar_rect = QRectF(11.0, self._height - 9.0, self.WIDTH - 22.0, 3.5)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor("#3a3e44"))
+            painter.drawRoundedRect(bar_rect, 1.5, 1.5)
+            value = self._progress
+            if value is None:
+                value = 0.35
+            fill = QRectF(bar_rect)
+            fill.setWidth(max(3.0, bar_rect.width() * max(0.0, min(1.0, value))))
+            painter.setBrush(QColor(theme.STATUS_COLORS["running"]))
+            painter.drawRoundedRect(fill, 1.5, 1.5)
+
+    # ------------------------------------------------------------------ status
+    def set_status(self, state: str, message: str = "") -> None:
+        self._status = state
+        self._message = message
+        if state != "running":
+            self._progress = None
+        self.update()
+
+    def set_progress(self, value: float | None) -> None:
+        self._progress = value
+        self.update()
+
+    # ------------------------------------------------------------------ events
+    def hoverMoveEvent(self, event) -> None:
+        hit = self.port_at(event.pos())
+        if hit != self._hover_port:
+            self._hover_port = hit
+            self.update()
+        super().hoverMoveEvent(event)
+
+    def hoverLeaveEvent(self, event) -> None:
+        self._hover_port = None
+        self.update()
+        super().hoverLeaveEvent(event)
+
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            hit = self.port_at(event.pos())
+            if hit is not None:
+                self.canvas.begin_link(self, hit[0], hit[1])
+                event.accept()
+                return
+            self._press_pos = self.pos()
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event) -> None:
+        if self.canvas.link_active:
+            self.canvas.update_link(event.scenePos())
+            event.accept()
+            return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:
+        if self.canvas.link_active:
+            self.canvas.finish_link(event.scenePos())
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+        if self._press_pos is not None and self.pos() != self._press_pos:
+            self.canvas.on_graph_changed()
+        self._press_pos = None
+
+    def itemChange(self, change, value):
+        if change == QGraphicsItem.GraphicsItemChange.ItemPositionHasChanged:
+            self.node.position = (float(self.pos().x()), float(self.pos().y()))
+            if self.scene() is not None:
+                self.canvas.update_edges()
+        return super().itemChange(change, value)
+
+    def mouseDoubleClickEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.canvas.open_output(self.node.id)
+            event.accept()
+            return
+        super().mouseDoubleClickEvent(event)
+
+    def contextMenuEvent(self, event) -> None:
+        from PySide6.QtWidgets import QMenu
+
+        menu = QMenu()
+        action_run = menu.addAction("运行到此节点")
+        action_open = menu.addAction("打开输出")
+        menu.addSeparator()
+        action_delete = menu.addAction("删除节点")
+        chosen = menu.exec(event.screenPos())
+        if chosen is action_run:
+            self.canvas.request_run_node(self.node.id)
+        elif chosen is action_open:
+            self.canvas.open_output(self.node.id)
+        elif chosen is action_delete:
+            self.canvas.delete_nodes([self.node.id])
+        event.accept()

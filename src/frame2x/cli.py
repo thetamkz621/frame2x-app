@@ -1,0 +1,66 @@
+"""Headless runner: useful for smoke tests and batch execution."""
+
+from __future__ import annotations
+
+import argparse
+import sys
+import time
+from pathlib import Path
+
+from . import __version__, nodes  # noqa: F401  (registers built-in nodes)
+from .core.graph import GraphError, WorkflowGraph
+from .core.registry import REGISTRY
+from .core.scheduler import Scheduler, SchedulerHooks
+from .paths import default_workspace
+
+
+def _log(node_id: str, label: str, message: str) -> None:
+    stamp = time.strftime("%H:%M:%S")
+    prefix = f"[{stamp}] [{label}]" if label else f"[{stamp}]"
+    print(f"{prefix} {message}", file=sys.stderr, flush=True)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="frame2x-run", description="Run a frame2x workflow headlessly")
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
+    parser.add_argument("workflow", type=Path, help="workflow .json file")
+    parser.add_argument("--target", action="append", default=None, help="node id to run (repeatable)")
+    parser.add_argument("--workspace", type=Path, default=None, help="workspace directory")
+    parser.add_argument("--workers", type=int, default=3, help="maximum concurrent nodes")
+    parser.add_argument("--quiet", action="store_true", help="only print the final summary")
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    try:
+        graph = WorkflowGraph.load(args.workflow)
+    except (OSError, GraphError, ValueError) as exc:
+        print(f"无法读取工作流: {exc}", file=sys.stderr)
+        return 2
+
+    hooks = SchedulerHooks(log=None if args.quiet else _log)
+    scheduler = Scheduler(
+        registry=REGISTRY,
+        workspace=args.workspace or default_workspace(),
+        hooks=hooks,
+        max_workers=args.workers,
+    )
+    try:
+        report = scheduler.run(graph, targets=args.target)
+    except GraphError as exc:
+        print(f"工作流无效:\n{exc}", file=sys.stderr)
+        return 2
+
+    print(f"运行 {report.run_id}: {report.state} ({report.elapsed:.1f}s)")
+    for record in report.records.values():
+        line = f"  {record.label:<14} {record.state.value:<10} {record.message}"
+        print(line.rstrip())
+        if record.error and record.error != record.message:
+            print("    " + record.error.replace("\n", "\n    "))
+    print(f"运行目录: {report.run_dir}")
+    return 0 if report.state == "succeeded" else 1
+
+
+if __name__ == "__main__":  # pragma: no cover
+    raise SystemExit(main())

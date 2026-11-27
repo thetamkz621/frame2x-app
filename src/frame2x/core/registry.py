@@ -1,0 +1,126 @@
+"""Node definitions and the process-wide registry.
+
+A definition describes what a node *is* (ports, parameters, presentation);
+an executor referenced by the definition performs the actual work. Editing the
+canvas never mutates definitions.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from dataclasses import dataclass
+from typing import Any
+
+# Port types. Only exact matches are connectable in the first version.
+VIDEO = "video"
+FRAME_SEQUENCE = "frame_sequence"
+
+
+@dataclass(frozen=True)
+class PortDef:
+    id: str
+    label: str
+    type: str
+    optional: bool = False
+
+
+@dataclass(frozen=True)
+class ParamDef:
+    id: str
+    label: str
+    kind: str = "text"  # text | path | int | float | choice | bool
+    default: Any = ""
+    choices: tuple[tuple[str, str], ...] = ()
+    minimum: float | None = None
+    maximum: float | None = None
+    step: float | None = None
+    placeholder: str = ""
+    path_mode: str = "open_file"  # open_file | save_file | directory
+    file_filter: str = ""
+    help: str = ""
+
+
+@dataclass(frozen=True)
+class NodeDefinition:
+    type: str
+    label: str
+    category: str = "通用"
+    description: str = ""
+    inputs: tuple[PortDef, ...] = ()
+    outputs: tuple[PortDef, ...] = ()
+    params: tuple[ParamDef, ...] = ()
+    executor: type | None = None
+    lifetime: str = "temporary"  # temporary | persistent | manual
+    color: str = "#3f6f8f"
+
+    def input_port(self, port_id: str) -> PortDef | None:
+        return next((p for p in self.inputs if p.id == port_id), None)
+
+    def output_port(self, port_id: str) -> PortDef | None:
+        return next((p for p in self.outputs if p.id == port_id), None)
+
+    def param(self, param_id: str) -> ParamDef | None:
+        return next((p for p in self.params if p.id == param_id), None)
+
+
+def choice_pairs(items: Iterable[Any]) -> tuple[tuple[str, str], ...]:
+    """Build (label, value) pairs from plain values or pairs."""
+    pairs: list[tuple[str, str]] = []
+    for item in items:
+        if isinstance(item, (tuple, list)) and len(item) == 2:
+            pairs.append((str(item[0]), str(item[1])))
+        else:
+            pairs.append((str(item), str(item)))
+    return tuple(pairs)
+
+
+class NodeRegistry:
+    def __init__(self) -> None:
+        self._definitions: dict[str, NodeDefinition] = {}
+
+    def register(self, definition: NodeDefinition) -> NodeDefinition:
+        if definition.type in self._definitions:
+            raise ValueError(f"节点类型重复注册: {definition.type}")
+        self._definitions[definition.type] = definition
+        return definition
+
+    def get(self, node_type: str) -> NodeDefinition | None:
+        return self._definitions.get(node_type)
+
+    def require(self, node_type: str) -> NodeDefinition:
+        definition = self.get(node_type)
+        if definition is None:
+            raise KeyError(f"未知的节点类型: {node_type}")
+        return definition
+
+    def all(self) -> list[NodeDefinition]:
+        return sorted(self._definitions.values(), key=lambda d: (d.category, d.label))
+
+    def by_category(self) -> dict[str, list[NodeDefinition]]:
+        grouped: dict[str, list[NodeDefinition]] = {}
+        for definition in self.all():
+            grouped.setdefault(definition.category, []).append(definition)
+        return grouped
+
+    @staticmethod
+    def default_parameters(definition: NodeDefinition) -> dict[str, Any]:
+        values: dict[str, Any] = {}
+        for param in definition.params:
+            value = param.default
+            if param.kind == "choice" and param.choices:
+                allowed = [v for _, v in param.choices]
+                if value not in allowed:
+                    value = allowed[0]
+            values[param.id] = value
+        return values
+
+    @classmethod
+    def effective_parameters(cls, definition: NodeDefinition, stored: dict[str, Any]) -> dict[str, Any]:
+        values = cls.default_parameters(definition)
+        for param in definition.params:
+            if param.id in stored:
+                values[param.id] = stored[param.id]
+        return values
+
+
+REGISTRY = NodeRegistry()

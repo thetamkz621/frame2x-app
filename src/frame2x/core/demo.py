@@ -1,0 +1,37 @@
+"""The starter workflow shown when the application opens."""
+
+from __future__ import annotations
+
+from itertools import pairwise
+
+from .graph import Edge, WorkflowGraph
+from .registry import REGISTRY
+
+
+def demo_graph() -> WorkflowGraph:
+    graph = WorkflowGraph()
+    chain = [
+        ("video_source", 0.0),
+        ("frame_extract", 300.0),
+        ("rife", 600.0),
+        ("realcugan", 900.0),
+        ("encode_video", 1200.0),
+        ("video_output", 1500.0),
+    ]
+    created: list[str] = []
+    for node_type, x in chain:
+        definition = REGISTRY.get(node_type)
+        if definition is None:
+            continue
+        parameters = REGISTRY.default_parameters(definition)
+        node = graph.add_node(node_type, position=(x, 0.0), parameters=parameters)
+        created.append(node.id)
+    for source, target in pairwise(created):
+        source_type = graph.nodes[source].type
+        target_type = graph.nodes[target].type
+        output_port = REGISTRY.require(source_type).outputs[0]
+        target_def = REGISTRY.require(target_type)
+        input_port = target_def.inputs[0]
+        if output_port.type == input_port.type:
+            graph.edges.append(Edge(source, output_port.id, target, input_port.id))
+    return graph

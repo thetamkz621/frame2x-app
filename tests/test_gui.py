@@ -1,0 +1,105 @@
+from __future__ import annotations
+
+import pytest
+
+pytest.importorskip("PySide6")
+
+from PySide6.QtWidgets import QApplication
+
+from frame2x import nodes  # noqa: F401
+from frame2x.core.graph import WorkflowGraph
+from frame2x.gui.main_window import MainWindow
+
+
+def close_window(window) -> None:
+    # avoid the "unsaved changes" modal dialog in a headless test run
+    window._dirty = False
+    window.close()
+
+
+@pytest.fixture(scope="module")
+def app():
+    instance = QApplication.instance()
+    if instance is None:
+        instance = QApplication([])
+    return instance
+
+
+def test_window_builds_demo(app):
+    window = MainWindow()
+    try:
+        assert len(window.canvas.node_items) == 6
+        assert len(window.canvas.edge_items) == 5
+        assert window.canvas.graph.validate(window.registry) == []
+    finally:
+        close_window(window)
+
+
+def test_add_and_delete_node(app):
+    window = MainWindow()
+    try:
+        before = len(window.canvas.node_items)
+        node_id = window.canvas.add_node("realcugan")
+        assert node_id is not None
+        assert len(window.canvas.node_items) == before + 1
+        window.canvas.delete_nodes([node_id])
+        assert len(window.canvas.node_items) == before
+    finally:
+        close_window(window)
+
+
+def test_invalid_connection_is_rejected(app):
+    window = MainWindow()
+    try:
+        graph = window.canvas.graph
+        source = next(n for n in graph.nodes.values() if n.type == "video_source")
+        encode = next(n for n in graph.nodes.values() if n.type == "encode_video")
+        error = window.canvas.connect_ports(source.id, "video", encode.id, "frames")
+        assert error is not None
+        assert "类型" in error
+        edge = next(e for e in graph.edges if e.target_node == encode.id and e.target_port == "frames")
+        assert edge.source_node != source.id
+    finally:
+        close_window(window)
+
+
+def test_parameter_edit_marks_node_stale(app):
+    window = MainWindow()
+    try:
+        graph = window.canvas.graph
+        rife = next(n for n in graph.nodes.values() if n.type == "rife")
+        item = window.canvas.node_items[rife.id]
+        window.canvas.set_node_state(rife.id, "succeeded", "done")
+        item._set_param("multiplier", "4")
+        assert rife.parameters["multiplier"] == "4"
+        assert window.canvas.node_states[rife.id][0] == "stale"
+    finally:
+        close_window(window)
+
+
+def test_load_replaces_canvas(app, tmp_path):
+    window = MainWindow()
+    try:
+        graph = WorkflowGraph()
+        graph.add_node("video_source", position=(10, 20))
+        path = graph.save(tmp_path / "one.json")
+        window.canvas.set_graph(WorkflowGraph.load(path))
+        assert len(window.canvas.node_items) == 1
+        assert len(window.canvas.edge_items) == 0
+    finally:
+        close_window(window)
+
+
+def test_status_and_progress_rendering(app):
+    window = MainWindow()
+    try:
+        window.show()
+        app.processEvents()
+        node_id = next(iter(window.canvas.node_items))
+        window.canvas.set_node_state(node_id, "running", "执行中")
+        window.canvas.set_node_progress(node_id, 0.4)
+        window.canvas.set_node_state(node_id, "succeeded", "6 帧 · 128x96 · 8 fps")
+        app.processEvents()
+        assert window.canvas.node_states[node_id][0] == "succeeded"
+    finally:
+        close_window(window)

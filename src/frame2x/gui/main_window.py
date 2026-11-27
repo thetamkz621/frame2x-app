@@ -1,0 +1,546 @@
+"""Main application window."""
+
+from __future__ import annotations
+
+import shutil
+import threading
+import time
+from pathlib import Path
+
+from PySide6.QtCore import QObject, Qt, Signal
+from PySide6.QtGui import QAction, QKeySequence
+from PySide6.QtWidgets import (
+    QDockWidget,
+    QFileDialog,
+    QLabel,
+    QMainWindow,
+    QMenu,
+    QMessageBox,
+    QPlainTextEdit,
+    QProgressBar,
+    QStyle,
+    QToolBar,
+    QToolButton,
+)
+
+from .. import __version__, tools
+from ..core.demo import demo_graph
+from ..core.graph import GraphError, WorkflowGraph
+from ..core.registry import REGISTRY
+from ..core.scheduler import Scheduler, SchedulerHooks
+from ..paths import default_workspace
+from . import theme
+from .canvas import NodeCanvas
+
+APP_TITLE = "frame2x"
+
+
+class RunBridge(QObject):
+    node_state = Signal(str, str, str)
+    node_progress = Signal(str, object)
+    log = Signal(str, str, str)
+    finished = Signal(object)
+
+
+class MainWindow(QMainWindow):
+    def __init__(self) -> None:
+        super().__init__()
+        self.registry = REGISTRY
+        self.workspace = default_workspace()
+        self._current_path: Path | None = None
+        self._dirty = False
+        self._running = False
+        self._scheduler: Scheduler | None = None
+        self._thread: threading.Thread | None = None
+        self._run_started = 0.0
+        self._node_total = 0
+        self._node_done = 0
+        self._node_states: dict[str, str] = {}
+
+        self.setStyleSheet(theme.STYLESHEET)
+        self.resize(1520, 940)
+
+        self.canvas = NodeCanvas(demo_graph(), self.registry)
+        self.setCentralWidget(self.canvas)
+        self.canvas.graph_changed.connect(self._on_graph_changed)
+        self.canvas.status_message.connect(self._show_hint)
+        self.canvas.run_node_requested.connect(self._run_node)
+
+        self._bridge = RunBridge()
+        self._bridge.node_state.connect(self._on_node_state)
+        self._bridge.node_progress.connect(self._on_node_progress)
+        self._bridge.log.connect(self._on_log)
+        self._bridge.finished.connect(self._on_run_finished)
+
+        self._create_actions()
+        self._create_menus()
+        self._create_toolbar()
+        self._create_log_dock()
+        self._create_status_bar()
+        self._update_title()
+        self._print_environment()
+        self._show_hint("右键画布添加节点 · 中键拖动平移 · 滚轮缩放 · F5 运行")
+
+    # ------------------------------------------------------------------ setup
+    def _action(self, text: str, slot, shortcut: str | None = None, icon=None) -> QAction:
+        action = QAction(text, self)
+        if icon is not None:
+            action.setIcon(self.style().standardIcon(icon))
+        if shortcut:
+            action.setShortcut(QKeySequence(shortcut))
+        action.triggered.connect(slot)
+        return action
+
+    def _create_actions(self) -> None:
+        style = QStyle.StandardPixmap
+        self.action_new = self._action("新建", self.new_workflow, "Ctrl+N", style.SP_FileIcon)
+        self.action_open = self._action("打开…", self.open_workflow, "Ctrl+O", style.SP_DialogOpenButton)
+        self.action_demo = self._action("载入示例工作流", self.load_demo)
+        self.action_save = self._action("保存", self.save_workflow, "Ctrl+S", style.SP_DialogSaveButton)
+        self.action_save_as = self._action("另存为…", self.save_workflow_as, "Ctrl+Shift+S")
+        self.action_quit = self._action("退出", self.close, "Ctrl+Q")
+
+        self.action_run = self._action("运行全部", self.run_all, "F5", style.SP_MediaPlay)
+        self.action_run_selected = self._action("运行选中节点", self.run_selected, "Shift+F5")
+        self.action_cancel = self._action("取消运行", self.cancel_run, "Ctrl+.", style.SP_MediaStop)
+        self.action_cancel.setEnabled(False)
+
+        self.action_fit = self._action("适应视图", self.canvas.fit_view, "Ctrl+0")
+        self.action_zoom_in = self._action("放大", self.canvas.zoom_in, "Ctrl+=")
+        self.action_zoom_out = self._action("缩小", self.canvas.zoom_out, "Ctrl+-")
+        self.action_open_workspace = self._action("打开工作区", self.open_workspace)
+        self.action_cleanup = self._action("清理中间产物…", self.cleanup_runs)
+
+    def _create_menus(self) -> None:
+        bar = self.menuBar()
+        file_menu = bar.addMenu("文件")
+        file_menu.addAction(self.action_new)
+        file_menu.addAction(self.action_open)
+        file_menu.addAction(self.action_demo)
+        file_menu.addSeparator()
+        file_menu.addAction(self.action_save)
+        file_menu.addAction(self.action_save_as)
+        file_menu.addSeparator()
+        file_menu.addAction(self.action_open_workspace)
+        file_menu.addAction(self.action_cleanup)
+        file_menu.addSeparator()
+        file_menu.addAction(self.action_quit)
+
+        edit_menu = bar.addMenu("编辑")
+        delete_action = edit_menu.addAction("删除选中")
+        delete_action.triggered.connect(self.canvas.delete_selected)
+
+        self.view_menu = bar.addMenu("视图")
+        self.view_menu.addAction(self.action_fit)
+        self.view_menu.addAction(self.action_zoom_in)
+        self.view_menu.addAction(self.action_zoom_out)
+
+        run_menu = bar.addMenu("运行")
+        run_menu.addAction(self.action_run)
+        run_menu.addAction(self.action_run_selected)
+        run_menu.addAction(self.action_cancel)
+
+        help_menu = bar.addMenu("帮助")
+        about = help_menu.addAction("关于 frame2x")
+        about.triggered.connect(self._show_about)
+
+    def _create_toolbar(self) -> None:
+        toolbar = QToolBar("主工具栏", self)
+        toolbar.setObjectName("main_toolbar")
+        toolbar.setMovable(False)
+        toolbar.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.addToolBar(toolbar)
+
+        toolbar.addAction(self.action_new)
+        toolbar.addAction(self.action_open)
+        toolbar.addAction(self.action_save)
+        toolbar.addSeparator()
+
+        add_button = QToolButton()
+        add_button.setText("＋ 添加节点")
+        add_button.setMenu(self._build_add_menu())
+        add_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        toolbar.addWidget(add_button)
+
+        toolbar.addAction(self.action_fit)
+        toolbar.addSeparator()
+        toolbar.addAction(self.action_run)
+        toolbar.addAction(self.action_run_selected)
+        toolbar.addAction(self.action_cancel)
+
+    def _build_add_menu(self) -> QMenu:
+        menu = QMenu(self)
+        for category, definitions in self.registry.by_category().items():
+            submenu = menu.addMenu(category)
+            for definition in definitions:
+                action = submenu.addAction(definition.label)
+                action.setToolTip(definition.description)
+                action.triggered.connect(
+                    lambda _checked=False, node_type=definition.type: self.canvas.add_node(node_type)
+                )
+        return menu
+
+    def _create_log_dock(self) -> None:
+        self.log_view = QPlainTextEdit()
+        self.log_view.setReadOnly(True)
+        self.log_view.setMaximumBlockCount(6000)
+        self.log_view.setPlaceholderText("运行日志会显示在这里")
+        self.log_dock = QDockWidget("运行日志", self)
+        self.log_dock.setObjectName("log_dock")
+        self.log_dock.setWidget(self.log_view)
+        self.log_dock.setFeatures(
+            QDockWidget.DockWidgetFeature.DockWidgetMovable
+            | QDockWidget.DockWidgetFeature.DockWidgetFloatable
+            | QDockWidget.DockWidgetFeature.DockWidgetClosable
+        )
+        self.addDockWidget(Qt.DockWidgetArea.BottomDockWidgetArea, self.log_dock)
+        self.log_dock.resize(self.log_dock.width(), 160)
+        toggle = self.log_dock.toggleViewAction()
+        toggle.setText("运行日志")
+        self.view_menu.addSeparator()
+        self.view_menu.addAction(toggle)
+
+    def _create_status_bar(self) -> None:
+        self.status_label = QLabel("就绪")
+        self.status_label.setMinimumWidth(260)
+        self.progress_bar = QProgressBar()
+        self.progress_bar.setFixedWidth(190)
+        self.progress_bar.setFixedHeight(14)
+        self.progress_bar.setTextVisible(True)
+        self.progress_bar.hide()
+        self.workspace_label = QLabel(f"工作区: {self.workspace}")
+        self.workspace_label.setStyleSheet("color:#9aa1a9;")
+        self.workspace_label.setToolTip(str(self.workspace))
+        self.workspace_label.setMaximumWidth(520)
+        bar = self.statusBar()
+        bar.addWidget(self.status_label, 0)
+        bar.addWidget(self.progress_bar, 0)
+        bar.addPermanentWidget(self.workspace_label, 1)
+
+    # ------------------------------------------------------------------ logging
+    def _append_log(self, label: str, message: str) -> None:
+        stamp = time.strftime("%H:%M:%S")
+        prefix = f"[{stamp}]"
+        if label:
+            prefix += f" [{label}]"
+        self.log_view.appendPlainText(f"{prefix} {message}")
+        scrollbar = self.log_view.verticalScrollBar()
+        scrollbar.setValue(scrollbar.maximum())
+
+    def _on_log(self, node_id: str, label: str, message: str) -> None:
+        self._append_log(label, message)
+
+    def _show_hint(self, message: str) -> None:
+        if not self._running:
+            self.status_label.setText(message)
+        else:
+            self.status_label.setToolTip(message)
+
+    def _print_environment(self) -> None:
+        for key, label in (("ffmpeg", "FFmpeg"), ("rife", "RIFE"), ("realcugan", "Real-CUGAN")):
+            path = tools.binary_path(key)
+            if path:
+                self._append_log("环境", f"{label}: {path}")
+            else:
+                self._append_log("环境", f"警告: 未找到 {label}")
+        self._append_log("环境", f"工作区: {self.workspace}")
+
+    # ------------------------------------------------------------------ run
+    def run_all(self) -> None:
+        self._start_run(None)
+
+    def run_selected(self) -> None:
+        selected = [
+            item.node.id
+            for item in self.canvas.scene().selectedItems()
+            if hasattr(item, "node")
+        ]
+        if not selected:
+            self._show_hint("没有选中的节点")
+            return
+        self._start_run(selected)
+
+    def _run_node(self, node_id: str) -> None:
+        self._start_run([node_id])
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        if not getattr(self, "_first_show", False):
+            self._first_show = True
+            from PySide6.QtCore import QTimer
+
+            QTimer.singleShot(0, self.canvas.fit_view)
+
+    def _start_run(self, targets: list[str] | None) -> None:
+        if self._running:
+            self._show_hint("已有运行在进行中")
+            return
+        if targets is None:
+            targets = self.canvas.graph.terminal_nodes()
+        if not targets:
+            self._show_hint("工作流中没有可运行的节点")
+            return
+        snapshot = WorkflowGraph.from_dict(self.canvas.graph.to_dict())
+        plan = snapshot.ancestors(targets)
+        self.canvas.reset_states()
+        self._node_states.clear()
+        self._running = True
+        self._node_total = len(plan)
+        self._node_done = 0
+        self._run_started = time.monotonic()
+        self._run_targets = list(targets)
+        self.progress_bar.setRange(0, max(1, self._node_total))
+        self.progress_bar.setValue(0)
+        self.progress_bar.setFormat(f"%v / {self._node_total}")
+        self.progress_bar.show()
+        self.action_run.setEnabled(False)
+        self.action_run_selected.setEnabled(False)
+        self.action_cancel.setEnabled(True)
+        self.status_label.setText(f"运行中 0/{self._node_total}")
+        mode = "DAG" if len(plan) > 1 else "单节点"
+        self._append_log("运行", f"开始运行 {self._node_total} 个节点（{mode}）")
+
+        hooks = SchedulerHooks(
+            node_state=lambda node_id, state, message: self._bridge.node_state.emit(node_id, state, message),
+            node_progress=lambda node_id, value: self._bridge.node_progress.emit(node_id, value),
+            log=lambda node_id, label, message: self._bridge.log.emit(node_id, label, message),
+        )
+        self._scheduler = Scheduler(workspace=self.workspace, hooks=hooks, max_workers=3)
+        self._thread = threading.Thread(
+            target=self._run_worker,
+            args=(snapshot, list(targets)),
+            name="frame2x-run",
+            daemon=True,
+        )
+        self._thread.start()
+
+    def _run_worker(self, graph: WorkflowGraph, targets: list[str]) -> None:
+        scheduler = self._scheduler
+        assert scheduler is not None
+        try:
+            report = scheduler.run(graph, targets=targets)
+            payload = {"report": report, "state": report.state, "error": report.error}
+        except Exception as exc:  # noqa: BLE001 - GraphError or an unexpected engine failure
+            self._bridge.log.emit("", "运行", f"运行失败: {exc}")
+            payload = {"report": None, "state": "failed", "error": str(exc)}
+        self._bridge.finished.emit(payload)
+
+    def cancel_run(self) -> None:
+        if not self._running or self._scheduler is None:
+            return
+        self.action_cancel.setEnabled(False)
+        self.status_label.setText("正在取消…")
+        self._append_log("运行", "已请求取消")
+        self._scheduler.cancel()
+
+    def _on_node_state(self, node_id: str, state: str, message: str) -> None:
+        self.canvas.set_node_state(node_id, state, message)
+        previous = self._node_states.get(node_id)
+        self._node_states[node_id] = state
+        if state in {"succeeded", "failed", "cancelled", "blocked"} and previous not in {
+            "succeeded",
+            "failed",
+            "cancelled",
+            "blocked",
+        }:
+            self._node_done += 1
+            self.progress_bar.setValue(min(self._node_done, self._node_total))
+            if self._running:
+                self.status_label.setText(f"运行中 {self._node_done}/{self._node_total}")
+
+    def _on_node_progress(self, node_id: str, value) -> None:
+        self.canvas.set_node_progress(node_id, value)
+
+    def _on_run_finished(self, payload: dict) -> None:
+        self._running = False
+        self.action_run.setEnabled(True)
+        self.action_run_selected.setEnabled(True)
+        self.action_cancel.setEnabled(False)
+        self.progress_bar.hide()
+        report = payload.get("report")
+        state = payload.get("state", "failed")
+        error = payload.get("error", "")
+        elapsed = report.elapsed if report is not None else 0.0
+        if report is not None:
+            self.canvas.set_outputs(report.outputs)
+            for node_id, record in report.records.items():
+                self.canvas.set_node_state(node_id, record.state.value, record.message)
+        if state == "succeeded":
+            self.status_label.setText(f"运行成功 · {elapsed:.1f}s")
+            self._append_log("运行", f"完成，用时 {elapsed:.1f}s")
+        elif state == "cancelled":
+            self.status_label.setText("已取消")
+            self._append_log("运行", "运行已取消")
+        else:
+            self.status_label.setText(f"运行失败 · {elapsed:.1f}s")
+            self.status_label.setToolTip(error)
+            self._append_log("运行", f"失败: {error}")
+        self._scheduler = None
+        self._thread = None
+        self.canvas.setFocus()
+
+    # ------------------------------------------------------------------ files
+    def _on_graph_changed(self) -> None:
+        if not self._dirty:
+            self._dirty = True
+            self._update_title()
+
+    def _update_title(self) -> None:
+        name = self._current_path.name if self._current_path else "未命名工作流"
+        marker = " *" if self._dirty else ""
+        self.setWindowTitle(f"{name}{marker} — {APP_TITLE}")
+
+    def _maybe_save(self) -> bool:
+        if not self._dirty:
+            return True
+        reply = QMessageBox.question(
+            self,
+            "未保存的更改",
+            "当前工作流有未保存的更改，是否保存？",
+            QMessageBox.StandardButton.Save
+            | QMessageBox.StandardButton.Discard
+            | QMessageBox.StandardButton.Cancel,
+        )
+        if reply == QMessageBox.StandardButton.Save:
+            return self.save_workflow()
+        return reply == QMessageBox.StandardButton.Discard
+
+    def new_workflow(self) -> None:
+        if not self._maybe_save():
+            return
+        self.canvas.set_graph(WorkflowGraph())
+        self._current_path = None
+        self._dirty = False
+        self._update_title()
+        self._show_hint("已新建空白工作流")
+
+    def open_workflow(self) -> None:
+        if not self._maybe_save():
+            return
+        filename, _ = QFileDialog.getOpenFileName(
+            self, "打开工作流", str(Path.home()), "frame2x 工作流 (*.json);;所有文件 (*)"
+        )
+        if not filename:
+            return
+        try:
+            graph = WorkflowGraph.load(filename)
+        except (OSError, GraphError, ValueError) as exc:
+            QMessageBox.critical(self, "无法打开", str(exc))
+            return
+        self.canvas.set_graph(graph)
+        self._current_path = Path(filename)
+        self._dirty = False
+        self._update_title()
+        self._append_log("文件", f"已打开 {filename}")
+        self._show_hint(f"已打开 {Path(filename).name}")
+
+    def save_workflow(self) -> bool:
+        if self._current_path is None:
+            return self.save_workflow_as()
+        try:
+            self.canvas.graph.save(self._current_path)
+        except OSError as exc:
+            QMessageBox.critical(self, "保存失败", str(exc))
+            return False
+        self._dirty = False
+        self._update_title()
+        self._append_log("文件", f"已保存 {self._current_path}")
+        self._show_hint("已保存")
+        return True
+
+    def save_workflow_as(self) -> bool:
+        filename, _ = QFileDialog.getSaveFileName(
+            self, "另存为", str(Path.home() / "workflow.json"), "frame2x 工作流 (*.json)"
+        )
+        if not filename:
+            return False
+        path = Path(filename)
+        if path.suffix.lower() != ".json":
+            path = path.with_suffix(".json")
+        try:
+            self.canvas.graph.save(path)
+        except OSError as exc:
+            QMessageBox.critical(self, "保存失败", str(exc))
+            return False
+        self._current_path = path
+        self._dirty = False
+        self._update_title()
+        self._append_log("文件", f"已保存 {path}")
+        return True
+
+    def open_workspace(self) -> None:
+        from PySide6.QtCore import QUrl
+        from PySide6.QtGui import QDesktopServices
+
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.workspace)))
+
+    def load_demo(self) -> None:
+        if not self._maybe_save():
+            return
+        self.canvas.set_graph(demo_graph())
+        self._current_path = None
+        self._dirty = False
+        self._update_title()
+        self._append_log("文件", "已载入示例工作流")
+        self._show_hint("已载入示例工作流")
+
+    def cleanup_runs(self) -> None:
+        if self._running:
+            self._show_hint("运行期间不能清理中间产物")
+            return
+        runs_dir = self.workspace / "runs"
+        if not runs_dir.is_dir() or not any(runs_dir.iterdir()):
+            self._show_hint("没有需要清理的中间产物")
+            return
+        reply = QMessageBox.question(
+            self,
+            "清理中间产物",
+            f"将删除以下目录中的全部中间帧和临时视频：\n{runs_dir}\n\n"
+            "已输出的最终视频不会被删除。确定继续？",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+        failures = 0
+        for child in list(runs_dir.iterdir()):
+            try:
+                if child.is_dir():
+                    shutil.rmtree(child)
+                else:
+                    child.unlink()
+            except OSError:
+                failures += 1
+        self._append_log(
+            "工作区",
+            "已清理中间产物" + (f"（{failures} 项失败）" if failures else ""),
+        )
+        self._show_hint("中间产物已清理")
+
+    # ------------------------------------------------------------------ misc
+    def _show_about(self) -> None:
+        QMessageBox.about(
+            self,
+            "关于 frame2x",
+            f"frame2x {__version__}\n\n节点式视频拆帧 / 插帧 / 超分 / 编码工作台。\n"
+            "FFmpeg · RIFE (ncnn-vulkan) · Real-CUGAN (ncnn-vulkan)",
+        )
+
+    def closeEvent(self, event) -> None:
+        if self._running:
+            reply = QMessageBox.question(
+                self,
+                "运行中",
+                "任务仍在运行，退出将取消当前任务。确定退出？",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            )
+            if reply != QMessageBox.StandardButton.Yes:
+                event.ignore()
+                return
+            if self._scheduler is not None:
+                self._scheduler.cancel()
+            if self._thread is not None:
+                self._thread.join(timeout=3.0)
+        if not self._maybe_save():
+            event.ignore()
+            return
+        event.accept()

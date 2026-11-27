@@ -1,0 +1,11 @@
+# Fully pinned development dependency set for frame2x.
+# Installs the runtime lock plus test/lint tools:
+#   .venv/bin/python -m pip install -r requirements-dev.lock
+# Regenerate after changing [project.optional-dependencies].dev in pyproject.toml.
+-r requirements.lock
+iniconfig==2.3.1
+packaging==26.4
+pluggy==1.7.0
+Pygments==2.21.0
+pytest==9.2.0
+ruff==0.17.6

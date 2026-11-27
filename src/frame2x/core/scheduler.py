@@ -1,0 +1,345 @@
+"""DAG scheduler.
+
+Every run builds an execution plan from the target nodes (terminal nodes by
+default), executes independent nodes concurrently and reports state changes
+through plain callbacks so the GUI stays decoupled from the engine.
+
+Node parameters and upstream outputs are snapshotted on the scheduler thread
+before a node is submitted, so editing the graph while a run is in progress can
+never change the inputs of a running node.
+"""
+
+from __future__ import annotations
+
+import threading
+import time
+import traceback
+import uuid
+from collections.abc import Callable
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
+from dataclasses import dataclass, field
+from enum import Enum
+from pathlib import Path
+
+from .data import FrameSequence, VideoData
+from .executor import ExecutionContext, ExecutionError, NodeCancelled
+from .graph import GraphError, WorkflowGraph
+from .registry import REGISTRY, NodeRegistry
+
+NodeStateCallback = Callable[[str, str, str], None]
+NodeProgressCallback = Callable[[str, float | None], None]
+LogCallback = Callable[[str, str, str], None]
+
+
+class NodeState(str, Enum):
+    IDLE = "idle"
+    QUEUED = "queued"
+    RUNNING = "running"
+    SUCCEEDED = "succeeded"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+    BLOCKED = "blocked"
+
+
+@dataclass
+class NodeRecord:
+    node_id: str
+    label: str
+    state: NodeState = NodeState.IDLE
+    message: str = ""
+    error: str = ""
+    outputs: dict = field(default_factory=dict)
+    started_at: float | None = None
+    ended_at: float | None = None
+
+    @property
+    def elapsed(self) -> float:
+        if self.started_at is None:
+            return 0.0
+        end = self.ended_at if self.ended_at is not None else time.monotonic()
+        return end - self.started_at
+
+
+@dataclass
+class RunReport:
+    run_id: str
+    state: str
+    records: dict[str, NodeRecord]
+    outputs: dict[str, dict]
+    run_dir: Path
+    error: str = ""
+    started_at: float = 0.0
+    ended_at: float = 0.0
+
+    @property
+    def elapsed(self) -> float:
+        return max(0.0, self.ended_at - self.started_at)
+
+
+@dataclass
+class SchedulerHooks:
+    node_state: NodeStateCallback | None = None
+    node_progress: NodeProgressCallback | None = None
+    log: LogCallback | None = None
+
+    def state(self, node_id: str, state: NodeState, message: str = "") -> None:
+        if self.node_state:
+            self.node_state(node_id, state.value, message)
+
+    def progress(self, node_id: str, value: float | None) -> None:
+        if self.node_progress:
+            self.node_progress(node_id, value)
+
+    def emit_log(self, node_id: str, label: str, message: str) -> None:
+        if self.log:
+            self.log(node_id, label, message)
+
+
+def summarize_outputs(outputs: dict) -> str:
+    parts: list[str] = []
+    for value in outputs.values():
+        if isinstance(value, (FrameSequence, VideoData)):
+            parts.append(value.summary())
+    return " · ".join(parts)
+
+
+class Scheduler:
+    """Executes a workflow graph. One Scheduler instance per run."""
+
+    def __init__(
+        self,
+        registry: NodeRegistry = REGISTRY,
+        workspace: str | Path | None = None,
+        hooks: SchedulerHooks | None = None,
+        max_workers: int = 3,
+        gpu_slots: int = 1,
+    ) -> None:
+        self.registry = registry
+        self.workspace = Path(workspace) if workspace else None
+        self.hooks = hooks or SchedulerHooks()
+        self.max_workers = max(1, int(max_workers))
+        self.gpu_semaphore = threading.BoundedSemaphore(max(1, int(gpu_slots)))
+        self._cancel = threading.Event()
+        self._run_id = ""
+
+    # ------------------------------------------------------------------ control
+    def cancel(self) -> None:
+        self._cancel.set()
+
+    @property
+    def cancelled(self) -> bool:
+        return self._cancel.is_set()
+
+    # ------------------------------------------------------------------ main
+    def run(self, graph: WorkflowGraph, targets: list[str] | None = None) -> RunReport:
+        from ..paths import default_workspace
+
+        started = time.monotonic()
+        self._run_id = time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:4]
+        workspace = (self.workspace or default_workspace()).resolve()
+        run_dir = workspace / "runs" / self._run_id
+        run_dir.mkdir(parents=True, exist_ok=True)
+
+        targets = list(targets or graph.terminal_nodes())
+        if not targets:
+            raise GraphError("工作流中没有可执行的节点")
+        for node_id in targets:
+            if node_id not in graph.nodes:
+                raise GraphError(f"运行目标不存在: {node_id}")
+        for edge in graph.edges:
+            if edge.source_node not in graph.nodes or edge.target_node not in graph.nodes:
+                raise GraphError("工作流包含指向不存在节点的连接")
+
+        selected = graph.ancestors(targets)
+        subset = WorkflowGraph(
+            nodes={node_id: graph.nodes[node_id] for node_id in selected},
+            edges=[
+                edge
+                for edge in graph.edges
+                if edge.source_node in selected and edge.target_node in selected
+            ],
+        )
+        subset.check(self.registry)
+        order = subset.topological_order()
+
+        records: dict[str, NodeRecord] = {}
+        for node_id in order:
+            node = graph.nodes[node_id]
+            definition = self.registry.require(node.type)
+            records[node_id] = NodeRecord(node_id=node_id, label=definition.label)
+            self.hooks.state(node_id, NodeState.QUEUED, "等待执行")
+
+        deps: dict[str, set[str]] = {node_id: set() for node_id in selected}
+        dependents: dict[str, list[str]] = {node_id: [] for node_id in selected}
+        for edge in subset.edges:
+            deps[edge.target_node].add(edge.source_node)
+            dependents[edge.source_node].append(edge.target_node)
+
+        pending: set[str] = set(selected)
+        running: dict[Future, str] = {}
+        outputs: dict[str, dict] = {}
+        failures: dict[str, str] = {}
+        cancelled_nodes: set[str] = set()
+
+        def mark_cancelled(node_id: str) -> None:
+            record = records[node_id]
+            record.state = NodeState.CANCELLED
+            record.message = "已取消"
+            cancelled_nodes.add(node_id)
+            self.hooks.state(node_id, NodeState.CANCELLED, "已取消")
+
+        def propagate_blocked(failed_id: str) -> None:
+            stack = [failed_id]
+            seen: set[str] = set()
+            while stack:
+                current = stack.pop()
+                for child in dependents.get(current, []):
+                    if child in seen or child not in pending:
+                        continue
+                    seen.add(child)
+                    pending.discard(child)
+                    record = records[child]
+                    record.state = NodeState.BLOCKED
+                    record.message = "上游失败，已阻断"
+                    self.hooks.state(child, NodeState.BLOCKED, "上游失败，已阻断")
+                    stack.append(child)
+
+        with ThreadPoolExecutor(max_workers=self.max_workers, thread_name_prefix="frame2x") as pool:
+            while pending or running:
+                if self._cancel.is_set() and pending:
+                    for node_id in sorted(pending):
+                        mark_cancelled(node_id)
+                    pending.clear()
+
+                ready = [
+                    node_id
+                    for node_id in order
+                    if node_id in pending
+                    and all(records[dep].state == NodeState.SUCCEEDED for dep in deps[node_id])
+                ]
+                while ready and len(running) < self.max_workers and not self._cancel.is_set():
+                    node_id = ready.pop(0)
+                    if node_id not in pending:
+                        continue
+                    pending.discard(node_id)
+                    record = records[node_id]
+                    node = graph.nodes[node_id]
+                    definition = self.registry.require(node.type)
+                    parameters = self.registry.effective_parameters(definition, node.parameters)
+                    inputs: dict = {}
+                    snapshot_error = ""
+                    for edge in subset.edges:
+                        if edge.target_node != node_id:
+                            continue
+                        upstream = outputs.get(edge.source_node)
+                        if upstream is None or edge.source_port not in upstream:
+                            snapshot_error = f"上游节点 {records[edge.source_node].label} 没有可用输出"
+                            break
+                        inputs[edge.target_port] = upstream[edge.source_port]
+                    if snapshot_error:
+                        record.state = NodeState.BLOCKED
+                        record.message = snapshot_error
+                        self.hooks.state(node_id, NodeState.BLOCKED, snapshot_error)
+                        propagate_blocked(node_id)
+                        continue
+                    record.state = NodeState.RUNNING
+                    record.started_at = time.monotonic()
+                    record.message = "执行中"
+                    self.hooks.state(node_id, NodeState.RUNNING, "执行中")
+                    self.hooks.progress(node_id, 0.0)
+                    future = pool.submit(
+                        self._execute_node,
+                        node,
+                        definition,
+                        parameters,
+                        inputs,
+                        run_dir,
+                        workspace,
+                    )
+                    running[future] = node_id
+
+                if not running:
+                    if pending:
+                        for node_id in sorted(pending):
+                            record = records[node_id]
+                            record.state = NodeState.BLOCKED
+                            record.message = "依赖未满足"
+                            self.hooks.state(node_id, NodeState.BLOCKED, "依赖未满足")
+                        pending.clear()
+                    break
+
+                done, _ = wait(list(running.keys()), timeout=0.2, return_when=FIRST_COMPLETED)
+                for future in done:
+                    node_id = running.pop(future)
+                    record = records[node_id]
+                    record.ended_at = time.monotonic()
+                    try:
+                        result = future.result()
+                    except NodeCancelled:
+                        mark_cancelled(node_id)
+                    except ExecutionError as exc:
+                        record.state = NodeState.FAILED
+                        record.error = str(exc)
+                        record.message = str(exc).splitlines()[0][:160]
+                        failures[node_id] = record.message
+                        self.hooks.emit_log(node_id, record.label, f"失败: {exc}")
+                        self.hooks.state(node_id, NodeState.FAILED, record.message)
+                        propagate_blocked(node_id)
+                    except Exception as exc:  # noqa: BLE001 - unexpected executor bugs fail the node, not the run
+                        record.state = NodeState.FAILED
+                        record.error = traceback.format_exc()
+                        record.message = f"内部错误: {exc}"
+                        failures[node_id] = record.message
+                        self.hooks.emit_log(node_id, record.label, record.error)
+                        self.hooks.state(node_id, NodeState.FAILED, record.message)
+                        propagate_blocked(node_id)
+                    else:
+                        record.outputs = result or {}
+                        outputs[node_id] = record.outputs
+                        record.state = NodeState.SUCCEEDED
+                        record.message = summarize_outputs(record.outputs) or "完成"
+                        self.hooks.progress(node_id, 1.0)
+                        self.hooks.state(node_id, NodeState.SUCCEEDED, record.message)
+
+        ended = time.monotonic()
+        if failures:
+            state = "failed"
+            error = "; ".join(f"{records[n].label}: {msg}" for n, msg in failures.items())
+        elif self._cancel.is_set() or cancelled_nodes:
+            state = "cancelled"
+            error = "运行已取消"
+        elif any(r.state == NodeState.BLOCKED for r in records.values()):
+            state = "failed"
+            error = "部分节点因依赖未满足而未能执行"
+        else:
+            state = "succeeded"
+            error = ""
+        return RunReport(
+            run_id=self._run_id,
+            state=state,
+            records=records,
+            outputs=outputs,
+            run_dir=run_dir,
+            error=error,
+            started_at=started,
+            ended_at=ended,
+        )
+
+    # ------------------------------------------------------------------ node
+    def _execute_node(self, node, definition, parameters, inputs, run_dir, workspace) -> dict:
+        if definition.executor is None:
+            raise ExecutionError(f"节点 {definition.label} 没有执行器")
+        ctx = ExecutionContext(
+            node_id=node.id,
+            label=definition.label,
+            work_dir=run_dir / node.id,
+            workspace=workspace,
+            cancel_event=self._cancel,
+            log=lambda message: self.hooks.emit_log(node.id, definition.label, message),
+            progress=lambda value: self.hooks.progress(node.id, value),
+        )
+        executor = definition.executor()
+        if getattr(executor, "gpu", False):
+            with self.gpu_semaphore:
+                return executor.run(node, parameters, inputs, ctx)
+        return executor.run(node, parameters, inputs, ctx)

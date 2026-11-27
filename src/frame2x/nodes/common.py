@@ -1,0 +1,76 @@
+"""Small helpers shared by built-in executors."""
+
+from __future__ import annotations
+
+import shutil
+from pathlib import Path
+
+from ..core.executor import ExecutionContext, ExecutionError
+
+
+def as_str(value, default: str = "") -> str:
+    if value is None:
+        return default
+    text = str(value).strip()
+    return text if text else default
+
+
+def as_int(value, default: int = 0) -> int:
+    try:
+        return int(float(str(value)))
+    except (TypeError, ValueError):
+        return default
+
+
+def as_float(value, default: float = 0.0) -> float:
+    try:
+        return float(str(value))
+    except (TypeError, ValueError):
+        return default
+
+
+def as_bool(value) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return value != 0
+    return str(value).strip().lower() in {"1", "true", "yes", "on"}
+
+
+def gpu_args(value) -> list[str]:
+    """Translate the GPU parameter into ncnn-vulkan command line flags."""
+    text = as_str(value, "auto").lower()
+    if text in {"auto", ""}:
+        return []
+    if text in {"cpu", "-1"}:
+        return ["-g", "-1"]
+    try:
+        index = int(text)
+    except ValueError as exc:
+        raise ExecutionError(f"无效的 GPU 参数: {value}") from exc
+    return ["-g", str(index)]
+
+
+def require_directory(value, label: str) -> Path:
+    path = Path(str(value)).expanduser()
+    if not value or not path.is_dir():
+        raise ExecutionError(f"{label}不存在: {value}")
+    return path
+
+
+def ensure_parent(path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+
+
+def remove_tree(path: Path) -> None:
+    if path.exists():
+        shutil.rmtree(path, ignore_errors=True)
+
+
+def add_ffmpeg_progress(cmd: list[str]) -> list[str]:
+    """Insert ffmpeg progress/logging flags just after the program name."""
+    return [cmd[0], "-hide_banner", "-nostdin", "-loglevel", "error", "-nostats", "-progress", "pipe:1", *cmd[1:]]
+
+
+def ffmpeg_common(ctx: ExecutionContext) -> list[str]:
+    return ["-hide_banner", "-nostdin", "-loglevel", "error", "-nostats", "-progress", "pipe:1"]
