@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
 from ..core.graph import NodeInstance
 from ..core.registry import NodeDefinition, NodeRegistry, ParamDef
 from . import theme
+from .node_info import NodeInfoPanel, create_node_info
 
 
 class NodeItem(QGraphicsObject):
@@ -61,6 +62,10 @@ class NodeItem(QGraphicsObject):
         self._sections = definition.sections or ("main",)
         self._section_layout: dict[str, dict] = {}
         self._param_proxies: list[QGraphicsProxyWidget] = []
+        self._param_editors: dict[str, QWidget] = {}
+        self._info_panel: NodeInfoPanel | None = None
+        self._info_proxy: QGraphicsProxyWidget | None = None
+        self._info_y = 0.0
         self._build_section_layout()
         self._param_widget = self._section_layout[self._sections[0]].get("widget")
         self.setPos(QPointF(*node.position))
@@ -126,7 +131,35 @@ class NodeItem(QGraphicsObject):
             y += ports_height
             if widget is not None:
                 y += param_height + 6.0
+
+        panel = create_node_info(self)
+        if panel is not None:
+            self._info_panel = panel
+            panel.height_changed.connect(self._on_info_height_changed)
+            self._info_y = y + 2.0
+            proxy = QGraphicsProxyWidget(self)
+            proxy.setWidget(panel)
+            proxy.setPos(10.0, self._info_y)
+            self._info_proxy = proxy
+            self._param_proxies.append(proxy)
+            panel.blockSignals(True)
+            panel.refresh()
+            panel.blockSignals(False)
+            panel.adjustSize()
+            info_height = float(panel.sizeHint().height())
+            proxy.resize(float(self.WIDTH) - 20.0, info_height)
+            y = self._info_y + info_height + 6.0
         self._height = y + self.FOOTER_H + 4.0
+
+    def _on_info_height_changed(self) -> None:
+        if self._info_panel is None or self._info_proxy is None:
+            return
+        self.prepareGeometryChange()
+        self._info_panel.adjustSize()
+        height = float(self._info_panel.sizeHint().height())
+        self._info_proxy.resize(float(self.WIDTH) - 20.0, height)
+        self._height = self._info_y + height + 6.0 + self.FOOTER_H + 4.0
+        self.update()
 
     def _build_parameters(self, params: tuple[ParamDef, ...]) -> QWidget | None:
         if not params:
@@ -147,6 +180,7 @@ class NodeItem(QGraphicsObject):
                 checkbox.toggled.connect(
                     lambda checked, pid=param.id: self._set_param(pid, bool(checked))
                 )
+                self._param_editors[param.id] = checkbox
                 layout.addWidget(checkbox)
                 continue
 
@@ -155,6 +189,7 @@ class NodeItem(QGraphicsObject):
             layout.addWidget(label)
             editor = self._make_editor(param, value)
             if editor is not None:
+                self._param_editors[param.id] = editor
                 layout.addWidget(editor)
         layout.addStretch(1)
         return container
@@ -237,6 +272,11 @@ class NodeItem(QGraphicsObject):
             return
         self.node.parameters[param_id] = value
         self.canvas.on_node_parameters_changed(self.node.id)
+        if self._info_panel is not None:
+            self._info_panel.on_parameters_changed(param_id)
+
+    def param_editor(self, param_id: str) -> QWidget | None:
+        return self._param_editors.get(param_id)
 
     # ---------------------------------------------------------------- geometry
     def boundingRect(self) -> QRectF:

@@ -1,0 +1,277 @@
+"""Node-local data summaries shown without running the workflow."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtGui import QFont
+from PySide6.QtWidgets import (
+    QGridLayout,
+    QLabel,
+    QLineEdit,
+    QSizePolicy,
+    QVBoxLayout,
+    QWidget,
+)
+
+from ..core.data import VideoData, format_duration
+from . import theme
+
+if TYPE_CHECKING:
+    from .node_item import NodeItem
+
+
+class ElidedLabel(QLabel):
+    """A single-line label that elides its text instead of widening."""
+
+    def __init__(self, text: str = "", parent=None) -> None:
+        super().__init__(parent)
+        self._full_text = ""
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.setText(text)
+
+    def setText(self, text: str) -> None:
+        self._full_text = str(text)
+        self._refresh()
+
+    def fullText(self) -> str:
+        return self._full_text
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._refresh()
+
+    def _refresh(self) -> None:
+        width = max(20, self.width())
+        elided = self.fontMetrics().elidedText(
+            self._full_text, Qt.TextElideMode.ElideMiddle, width
+        )
+        super().setText(elided)
+
+
+class NodeInfoPanel(QWidget):
+    """Base class for data summaries embedded in a node."""
+
+    height_changed = Signal()
+
+    def __init__(self, item: NodeItem) -> None:
+        super().__init__()
+        self.item = item
+        self.setFixedWidth(int(item.WIDTH) - 20)
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+
+    def refresh(self) -> None:
+        """Refresh the summary from the current node parameters."""
+
+    def on_parameters_changed(self, param_id: str) -> None:
+        """React to a parameter edit; most panels only care about one field."""
+
+    def _notify_layout(self) -> None:
+        layout = self.layout()
+        if layout is not None:
+            layout.activate()
+        self.adjustSize()
+        self.height_changed.emit()
+
+
+class VideoSourceInfoPanel(NodeInfoPanel):
+    """Immediate metadata preview for the video source node."""
+
+    def __init__(self, item: NodeItem) -> None:
+        super().__init__(item)
+        self._last_key: tuple[str, int, int] | None = None
+        self._timer = QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.setInterval(300)
+        self._timer.timeout.connect(self.refresh)
+        self._build_ui()
+        self._show_empty()
+
+    def _build_ui(self) -> None:
+        self.setObjectName("node_info")
+        self._set_panel_error(False)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(8, 7, 8, 7)
+        layout.setSpacing(3)
+
+        self.name = ElidedLabel()
+        name_font = QFont()
+        name_font.setPointSizeF(9.5)
+        name_font.setBold(True)
+        self.name.setFont(name_font)
+        layout.addWidget(self.name)
+
+        self.hint = QLabel("选择视频后显示格式信息")
+        self.hint.setWordWrap(True)
+        self.hint.setStyleSheet(f"color:{theme.TEXT_MUTED}; font-size:10px;")
+        layout.addWidget(self.hint)
+
+        self.grid_widget = QWidget()
+        grid = QGridLayout(self.grid_widget)
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setHorizontalSpacing(8)
+        grid.setVerticalSpacing(2)
+        self._values: dict[str, QLabel] = {}
+        rows = (
+            (("resolution", "分辨率"), ("fps", "帧率")),
+            (("frames", "帧数"), ("duration", "时长")),
+            (("codec", "视频"), ("audio", "音频")),
+        )
+        for row, pair in enumerate(rows):
+            for column, (key, label) in enumerate(pair):
+                key_label = QLabel(label)
+                key_label.setStyleSheet(f"color:{theme.TEXT_MUTED}; font-size:10px;")
+                key_label.setMinimumWidth(32)
+                value_label = QLabel("—")
+                value_label.setStyleSheet(f"color:{theme.TEXT}; font-size:10px;")
+                grid.addWidget(key_label, row, column * 2)
+                grid.addWidget(value_label, row, column * 2 + 1)
+                self._values[key] = value_label
+        grid.setColumnStretch(1, 1)
+        grid.setColumnStretch(3, 1)
+        layout.addWidget(self.grid_widget)
+
+        self.error = QLabel()
+        self.error.setWordWrap(True)
+        self.error.setStyleSheet(f"color:{theme.ERROR}; font-size:10px;")
+        layout.addWidget(self.error)
+
+    def _set_panel_error(self, error: bool) -> None:
+        border = theme.ERROR if error else theme.INFO_BORDER
+        self.setStyleSheet(
+            f"QWidget#node_info {{ background: {theme.INFO_BG}; "
+            f"border: 1px solid {border}; border-radius: 5px; }}"
+            "QWidget#node_info QLabel { background: transparent; border: none; }"
+        )
+
+    def _raw_path(self) -> str:
+        value = self.item.node.parameters.get("path", "")
+        return "" if value is None else str(value).strip()
+
+    def _path_editor(self) -> QLineEdit | None:
+        widget = self.item.param_editor("path")
+        if isinstance(widget, QLineEdit):
+            return widget
+        if widget is not None:
+            return widget.findChild(QLineEdit)
+        return None
+
+    def _set_editor_error(self, message: str | None) -> None:
+        editor = self._path_editor()
+        if editor is None:
+            return
+        if message:
+            editor.setStyleSheet(
+                f"QLineEdit {{ border: 1px solid {theme.ERROR}; "
+                "background: rgba(224, 108, 117, 0.10); }"
+            )
+            editor.setToolTip(message)
+        else:
+            editor.setStyleSheet("")
+            editor.setToolTip("")
+
+    def _set_value(self, key: str, value: str) -> None:
+        self._values[key].setText(value or "—")
+
+    def _show_empty(self) -> None:
+        self._last_key = None
+        self._set_editor_error(None)
+        self._set_panel_error(False)
+        self.name.setText("未选择视频")
+        self.name.setToolTip("")
+        self.name.setStyleSheet(f"color:{theme.TEXT_MUTED}; font-size:11px; font-weight:600;")
+        self.hint.show()
+        self.grid_widget.hide()
+        self.error.hide()
+        self._notify_layout()
+
+    def _show_video(self, video: VideoData, path: Path) -> None:
+        self._set_editor_error(None)
+        self._set_panel_error(False)
+        self.name.setText(path.name)
+        self.name.setToolTip(str(path))
+        self.name.setStyleSheet(f"color:{theme.TEXT}; font-size:11px; font-weight:600;")
+        self._set_value(
+            "resolution",
+            f"{video.width}×{video.height}" if video.width and video.height else "未知",
+        )
+        self._set_value("fps", f"{video.fps:.3g} fps" if video.fps else "未知")
+        self._set_value("frames", str(video.frame_count) if video.frame_count else "未知")
+        self._set_value(
+            "duration", format_duration(video.duration) if video.duration else "未知"
+        )
+        self._set_value("codec", video.codec.upper() if video.codec else "未知")
+        if video.has_audio:
+            self._set_value("audio", video.audio_codec.upper() or "有音频")
+        else:
+            self._set_value("audio", "无音频")
+        self.hint.hide()
+        self.grid_widget.show()
+        self.error.hide()
+        self._notify_layout()
+
+    def _show_error(self, message: str) -> None:
+        self._set_editor_error(message)
+        self._set_panel_error(True)
+        self.name.setText("无法解析视频")
+        self.name.setToolTip("")
+        self.name.setStyleSheet(f"color:{theme.ERROR}; font-size:11px; font-weight:600;")
+        self.error.setText(message)
+        self.error.setToolTip(message)
+        self.hint.hide()
+        self.grid_widget.hide()
+        self.error.show()
+        self._notify_layout()
+
+    def on_parameters_changed(self, param_id: str) -> None:
+        if param_id != "path":
+            return
+        if not self._raw_path():
+            self._show_empty()
+            return
+        self._timer.start()
+
+    def refresh(self) -> None:
+        raw = self._raw_path()
+        if not raw:
+            self._show_empty()
+            return
+
+        path = Path(raw).expanduser()
+        if not path.is_absolute():
+            path = self.item.canvas.workspace / path
+        path = path.resolve()
+
+        try:
+            stat = path.stat()
+        except OSError:
+            self._last_key = None
+            self._show_error(f"文件不存在: {path.name}")
+            return
+        if not path.is_file():
+            self._last_key = None
+            self._show_error(f"不是视频文件: {path.name}")
+            return
+
+        key = (str(path), stat.st_mtime_ns, stat.st_size)
+        if key == self._last_key:
+            return
+        self._last_key = key
+        try:
+            video = VideoData.from_path(path)
+        except Exception as exc:  # noqa: BLE001 - surface probe errors on the node
+            text = str(exc).strip().splitlines()[0] if str(exc).strip() else "无法读取视频信息"
+            if len(text) > 110:
+                text = text[:107] + "..."
+            self._show_error(text)
+            return
+        self._show_video(video, path)
+
+
+def create_node_info(item: NodeItem) -> NodeInfoPanel | None:
+    if item.definition.type == "video_source":
+        return VideoSourceInfoPanel(item)
+    return None

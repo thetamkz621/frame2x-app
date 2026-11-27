@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from pathlib import Path
 
 from PySide6.QtCore import QLineF, QPointF, QRectF, Qt, QUrl, Signal
 from PySide6.QtGui import (
@@ -30,10 +31,17 @@ class NodeCanvas(QGraphicsView):
     status_message = Signal(str)
     run_node_requested = Signal(str)
 
-    def __init__(self, graph: WorkflowGraph, registry: NodeRegistry = REGISTRY, parent=None) -> None:
+    def __init__(
+        self,
+        graph: WorkflowGraph,
+        registry: NodeRegistry = REGISTRY,
+        parent=None,
+        workspace: Path | None = None,
+    ) -> None:
         super().__init__(parent)
         self._graph = graph
         self._registry = registry
+        self.workspace = Path(workspace) if workspace is not None else Path.cwd()
         self.node_items: dict[str, NodeItem] = {}
         self.edge_items: list[EdgeItem] = []
         self.node_states: dict[str, tuple[str, str]] = {}

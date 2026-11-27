@@ -52,6 +52,7 @@ class VideoData:
     duration: float = 0.0
     has_audio: bool = False
     audio_codec: str = ""
+    codec: str = ""
 
     @classmethod
     def from_path(cls, path: str | Path) -> VideoData:
@@ -68,6 +69,7 @@ class VideoData:
             duration=info["duration"],
             has_audio=info["has_audio"],
             audio_codec=info.get("audio_codec", ""),
+            codec=info.get("codec", ""),
         )
 
     def summary(self) -> str:

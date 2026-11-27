@@ -4,10 +4,13 @@ import pytest
 
 pytest.importorskip("PySide6")
 
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from frame2x import nodes  # noqa: F401
+from frame2x.core.data import VideoData
 from frame2x.core.graph import WorkflowGraph
+from frame2x.gui import node_info
 from frame2x.gui.main_window import MainWindow
 
 
@@ -55,6 +58,52 @@ def test_add_and_delete_node(app):
         assert len(window.canvas.node_items) == before + 1
         window.canvas.delete_nodes([node_id])
         assert len(window.canvas.node_items) == before
+    finally:
+        close_window(window)
+
+
+def test_video_source_info_panel(app, tmp_path, monkeypatch):
+    def fake_from_path(cls, path):
+        return VideoData(
+            path=tmp_path / "clip.mp4",
+            width=1920,
+            height=1080,
+            fps=23.976,
+            frame_count=240,
+            duration=10.0,
+            has_audio=True,
+            audio_codec="aac",
+            codec="h264",
+        )
+
+    monkeypatch.setattr(node_info.VideoData, "from_path", classmethod(fake_from_path))
+    window = MainWindow()
+    try:
+        source = next(
+            n for n in window.canvas.graph.nodes.values() if n.type == "video_source"
+        )
+        item = window.canvas.node_items[source.id]
+        panel = item._info_panel
+        assert panel is not None
+        assert panel.name.text() == "未选择视频"
+
+        item._set_param("path", str(tmp_path / "missing.mp4"))
+        QTest.qWait(450)
+        assert panel.name.text() == "无法解析视频"
+        assert not panel.error.isHidden()
+        editor = panel._path_editor()
+        assert editor is not None and "#e06c75" in editor.styleSheet()
+
+        valid = tmp_path / "clip.mp4"
+        valid.write_bytes(b"")
+        item._set_param("path", str(valid))
+        QTest.qWait(450)
+        assert panel.name.text() == "clip.mp4"
+        assert not panel.grid_widget.isHidden()
+        assert panel.error.isHidden()
+        assert panel._values["resolution"].text() == "1920×1080"
+        assert panel._values["audio"].text() == "AAC"
+        assert editor.styleSheet() == ""
     finally:
         close_window(window)
 

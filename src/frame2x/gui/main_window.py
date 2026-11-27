@@ -60,7 +60,7 @@ class MainWindow(QMainWindow):
         self.setStyleSheet(theme.STYLESHEET)
         self.resize(1520, 940)
 
-        self.canvas = NodeCanvas(demo_graph(), self.registry)
+        self.canvas = NodeCanvas(demo_graph(), self.registry, workspace=self.workspace)
         self.setCentralWidget(self.canvas)
         self.canvas.graph_changed.connect(self._on_graph_changed)
         self.canvas.status_message.connect(self._show_hint)
