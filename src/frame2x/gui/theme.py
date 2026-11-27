@@ -14,7 +14,8 @@ TEXT_MUTED = "#9aa1a9"
 
 VIDEO_COLOR = "#c58bd8"
 FRAME_COLOR = "#5fc4b4"
-PORT_COLORS = {"video": VIDEO_COLOR, "frame_sequence": FRAME_COLOR}
+AUDIO_COLOR = "#e5c07b"
+PORT_COLORS = {"video": VIDEO_COLOR, "frame_sequence": FRAME_COLOR, "audio": AUDIO_COLOR}
 
 STATUS_COLORS = {
     "idle": "#6b7280",

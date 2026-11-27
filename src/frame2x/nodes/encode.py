@@ -6,7 +6,7 @@ import shlex
 from pathlib import Path
 
 from .. import tools
-from ..core.data import FrameSequence, VideoData
+from ..core.data import AudioData, FrameSequence, VideoData
 from ..core.executor import (
     ExecutionContext,
     ExecutionError,
@@ -15,6 +15,7 @@ from ..core.executor import (
     run_process,
 )
 from ..core.registry import (
+    AUDIO,
     FRAME_SEQUENCE,
     REGISTRY,
     VIDEO,
@@ -48,10 +49,10 @@ def _write_concat_file(frames: FrameSequence, fps: float, path) -> None:
 class EncodeExecutor(NodeExecutor):
     def run(self, node, parameters: dict, inputs: dict, ctx: ExecutionContext) -> dict:
         frames: FrameSequence = inputs["frames"]
-        audio: VideoData | None = inputs.get("audio")
-        audio_path = audio.path if audio is not None else frames.audio_path
+        audio: AudioData | None = inputs.get("audio")
+        audio_path = audio.path if audio is not None else None
         if audio_path is not None and not Path(audio_path).is_file():
-            raise ExecutionError(f"音轨来源不存在: {audio_path}")
+            raise ExecutionError(f"音频文件不存在: {audio_path}")
         ffmpeg = tools.require_binary("ffmpeg", "FFmpeg")
         output_value = as_str(parameters.get("output"))
         output = ctx.resolve(output_value) if output_value else ctx.workspace / "outputs" / f"{node.id}.mp4"
@@ -60,7 +61,21 @@ class EncodeExecutor(NodeExecutor):
         preset = as_str(parameters.get("preset"), "medium")
         crf = max(0, min(51, as_int(parameters.get("crf"), 18)))
         pix_fmt = as_str(parameters.get("pixel_format"), "yuv420p")
+        audio_mode = as_str(parameters.get("audio_mode"), "copy").lower()
+        if audio_mode not in {"copy", "aac"}:
+            raise ExecutionError(f"未知的音频处理方式: {audio_mode}")
         fps = as_float(parameters.get("fps"), 0.0) or frames.fps or 24.0
+        if (
+            audio_mode == "copy"
+            and audio is not None
+            and audio.codec
+            and output.suffix.lower() in {".mp4", ".m4v", ".mov"}
+            and audio.codec.lower() not in {"aac", "mp3", "ac3", "eac3", "alac", "opus"}
+        ):
+            raise ExecutionError(
+                f"{audio.codec} 音轨不能直接复制到 {output.suffix}，"
+                "请把“音频处理”改为 AAC 重编码，或输出 .mkv"
+            )
 
         cmd = [str(ffmpeg), *ffmpeg_common(ctx), "-y"]
         if frames.contiguous and frames.pattern:
@@ -80,11 +95,20 @@ class EncodeExecutor(NodeExecutor):
             cmd += ["-f", "concat", "-safe", "0", "-i", str(list_path), "-r", f"{fps:.8f}"]
 
         if audio_path is not None:
-            ctx.log(f"复用音轨: {audio_path}")
+            ctx.log(f"音频输入: {audio_path}")
             cmd += ["-i", str(audio_path)]
+        else:
+            ctx.log("未连接音频输入，输出无音轨")
         cmd += ["-map", "0:v:0"]
         if audio_path is not None:
-            cmd += ["-map", "1:a:0?", "-c:a", "aac", "-b:a", "192k", "-shortest"]
+            cmd += ["-map", "1:a:0"]
+            if audio_mode == "aac":
+                cmd += ["-c:a", "aac", "-b:a", "192k"]
+            else:
+                cmd += ["-c:a", "copy"]
+            # Do not use -shortest: an audio stream copied with an input -ss
+            # offset can otherwise truncate the video to one frame.
+            cmd += ["-t", f"{frames.frame_count / fps:.6f}"]
 
         if codec == "libx264" and pix_fmt not in {"yuv420p", "yuvj420p"}:
             raise ExecutionError("libx264 不支持 10-bit 像素格式，请改用 libx265 或 8-bit 输出")
@@ -100,7 +124,11 @@ class EncodeExecutor(NodeExecutor):
             cmd += ["-movflags", "+faststart"]
         cmd += [str(output)]
 
-        ctx.log(f"编码: {frames.summary()} → {output}（{codec}, CRF {crf}, {fps:.4g} fps）")
+        audio_desc = "无音频" if audio_path is None else f"音频 {audio_mode}"
+        ctx.log(
+            f"编码: {frames.summary()} → {output}（{codec}, CRF {crf}, "
+            f"{fps:.4g} fps, {audio_desc}）"
+        )
         ctx.progress(0.0)
         result = run_process(
             cmd,
@@ -123,10 +151,10 @@ REGISTRY.register(
         type="encode_video",
         label="视频编码",
         category="输入 / 输出",
-        description="把帧序列编码为视频；默认沿用拆帧时记录的源音轨，也可通过可选输入覆盖。",
+        description="把帧序列编码为视频；可选音频输入默认直接复制音轨（copy）。",
         inputs=(
             PortDef("frames", "帧序列", FRAME_SEQUENCE),
-            PortDef("audio", "音轨覆盖（可选）", VIDEO, optional=True),
+            PortDef("audio", "音频输入", AUDIO, optional=True),
         ),
         outputs=(PortDef("video", "视频", VIDEO),),
         params=(
@@ -161,6 +189,13 @@ REGISTRY.register(
                 choices=choice_pairs(
                     [("8-bit 4:2:0", "yuv420p"), ("10-bit 4:2:0", "yuv420p10le")]
                 ),
+            ),
+            ParamDef(
+                id="audio_mode",
+                label="音频处理",
+                kind="choice",
+                default="copy",
+                choices=choice_pairs([("复制音轨 (copy)", "copy"), ("AAC 重编码", "aac")]),
             ),
             ParamDef(id="fps", label="帧率覆盖 (0=自动)", kind="float", default=0.0, minimum=0.0, step=0.001),
             ParamDef(id="extra_args", label="额外参数", kind="text", default="", placeholder="例如 -tune animation"),

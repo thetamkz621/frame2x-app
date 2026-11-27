@@ -274,15 +274,62 @@ def probe_video(path: str | Path) -> dict:
         frame_count = None
     if frame_count is None and duration and fps:
         frame_count = max(1, round(duration * fps))
-    has_audio = any(s.get("codec_type") == "audio" for s in streams)
+    audio = next((s for s in streams if s.get("codec_type") == "audio"), None)
     return {
         "width": int(video.get("width") or 0),
         "height": int(video.get("height") or 0),
         "fps": fps or 0.0,
         "duration": duration or 0.0,
         "frame_count": frame_count or 0,
-        "has_audio": has_audio,
+        "has_audio": audio is not None,
         "codec": video.get("codec_name", ""),
+        "audio_codec": (audio or {}).get("codec_name", ""),
+    }
+
+
+def probe_audio(path: str | Path) -> dict:
+    """Return normalised metadata for the first audio stream in *path*."""
+    ffprobe = require_binary("ffprobe", "FFprobe")
+    data = json.loads(
+        _run_capture(
+            [
+                str(ffprobe),
+                "-v",
+                "error",
+                "-print_format",
+                "json",
+                "-show_format",
+                "-show_streams",
+                str(path),
+            ]
+        )
+    )
+    streams = data.get("streams", [])
+    audio = next((s for s in streams if s.get("codec_type") == "audio"), None)
+    if audio is None:
+        raise RuntimeError(f"文件中没有音频流: {path}")
+    fmt = data.get("format", {})
+    duration = 0.0
+    for raw in (audio.get("duration"), fmt.get("duration")):
+        try:
+            if raw is not None:
+                duration = float(raw)
+                break
+        except (TypeError, ValueError):
+            continue
+    try:
+        sample_rate = int(audio.get("sample_rate") or 0)
+    except (TypeError, ValueError):
+        sample_rate = 0
+    try:
+        channels = int(audio.get("channels") or 0)
+    except (TypeError, ValueError):
+        channels = 0
+    return {
+        "codec": audio.get("codec_name", ""),
+        "sample_rate": sample_rate,
+        "channels": channels,
+        "duration": duration,
     }
 
 

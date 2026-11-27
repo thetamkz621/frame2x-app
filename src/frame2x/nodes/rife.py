@@ -71,7 +71,7 @@ class RifeExecutor(NodeExecutor):
                     )
                 raise ExecutionError(f"RIFE 执行失败（退出码 {result.returncode}）\n{result.tail}")
 
-            new_frames = scan_frames(output_dir, current.fps, current.audio_path)
+            new_frames = scan_frames(output_dir, current.fps)
             if new_frames.frame_count <= current.frame_count:
                 raise ExecutionError(
                     f"RIFE 没有生成足够的帧（{current.frame_count} → {new_frames.frame_count}）"

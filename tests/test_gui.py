@@ -29,8 +29,12 @@ def test_window_builds_demo(app):
     window = MainWindow()
     try:
         assert len(window.canvas.node_items) == 6
-        assert len(window.canvas.edge_items) == 5
+        assert len(window.canvas.edge_items) == 6
         assert window.canvas.graph.validate(window.registry) == []
+        split_def = window.registry.require("frame_extract")
+        assert [port.type for port in split_def.outputs] == ["frame_sequence", "audio"]
+        encode_def = window.registry.require("encode_video")
+        assert encode_def.input_port("audio").type == "audio"
     finally:
         close_window(window)
 

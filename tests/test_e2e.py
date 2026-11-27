@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from frame2x import nodes, tools  # noqa: F401 - import registers built-in nodes
+from frame2x.core.data import AudioData
 from frame2x.core.graph import Edge, WorkflowGraph
 from frame2x.core.registry import REGISTRY
 from frame2x.core.scheduler import Scheduler
@@ -53,7 +54,7 @@ def build_workflow(source: str, output: str) -> WorkflowGraph:
         graph.edges.append(
             Edge(source_id, source_def.outputs[0].id, target_id, target_def.inputs[0].id)
         )
-    graph.edges.append(Edge(with_audio[0], "video", with_audio[4], "audio"))
+    graph.edges.append(Edge(with_audio[1], "audio", with_audio[4], "audio"))
     return graph
 
 
@@ -80,43 +81,28 @@ def test_full_pipeline(tmp_path):
     assert info["has_audio"]
 
 
-def _make_source(ffmpeg, source: Path) -> None:
-    subprocess.run(
-        [
-            str(ffmpeg),
-            "-y",
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-f",
-            "lavfi",
-            "-i",
-            "testsrc2=size=96x64:rate=8:duration=0.75",
-            "-f",
-            "lavfi",
-            "-i",
-            "sine=frequency=440:duration=0.75",
-            "-c:v",
-            "libx264",
-            "-pix_fmt",
-            "yuv420p",
-            "-c:a",
-            "aac",
-            "-shortest",
-            str(source),
-        ],
-        check=True,
-    )
+def _make_source(ffmpeg, source: Path, with_audio: bool = True) -> None:
+    cmd = [
+        str(ffmpeg),
+        "-y",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        "testsrc2=size=96x64:rate=8:duration=0.75",
+    ]
+    if with_audio:
+        cmd += ["-f", "lavfi", "-i", "sine=frequency=440:duration=0.75"]
+    cmd += ["-c:v", "libx264", "-pix_fmt", "yuv420p"]
+    if with_audio:
+        cmd += ["-c:a", "aac", "-shortest"]
+    cmd += [str(source)]
+    subprocess.run(cmd, check=True)
 
 
-def test_audio_is_reused_without_explicit_connection(tmp_path):
-    for key, label in (("ffmpeg", "FFmpeg"),):
-        if tools.binary_path(key) is None:
-            pytest.skip(f"{label} not available")
-    ffmpeg = tools.require_binary("ffmpeg", "FFmpeg")
-    source = tmp_path / "audio-source.mp4"
-    _make_source(ffmpeg, source)
-    output = tmp_path / "with-audio.mp4"
+def _split_encode_workflow(source: Path, output: Path):
     graph = WorkflowGraph()
     types = ["video_source", "frame_extract", "encode_video"]
     ids = []
@@ -126,14 +112,68 @@ def test_audio_is_reused_without_explicit_connection(tmp_path):
         node.parameters = REGISTRY.default_parameters(definition)
         ids.append(node.id)
     graph.nodes[ids[0]].parameters["path"] = str(source)
-    graph.nodes[ids[2]].parameters.update({"output": str(output), "codec": "libx264", "preset": "veryfast"})
+    graph.nodes[ids[2]].parameters.update(
+        {"output": str(output), "codec": "libx264", "preset": "veryfast"}
+    )
     for source_id, target_id in pairwise(ids):
         source_def = REGISTRY.require(graph.nodes[source_id].type)
         target_def = REGISTRY.require(graph.nodes[target_id].type)
-        graph.edges.append(Edge(source_id, source_def.outputs[0].id, target_id, target_def.inputs[0].id))
+        graph.edges.append(
+            Edge(source_id, source_def.outputs[0].id, target_id, target_def.inputs[0].id)
+        )
+    return graph, ids
+
+
+def test_split_exposes_audio_and_encode_copies_it(tmp_path):
+    if tools.binary_path("ffmpeg") is None:
+        pytest.skip("FFmpeg not available")
+    ffmpeg = tools.require_binary("ffmpeg", "FFmpeg")
+    source = tmp_path / "audio-source.mp4"
+    _make_source(ffmpeg, source)
+    output = tmp_path / "with-audio.mp4"
+    graph, ids = _split_encode_workflow(source, output)
+    graph.edges.append(Edge(ids[1], "audio", ids[2], "audio"))
     report = Scheduler(registry=REGISTRY, workspace=tmp_path / "ws2").run(graph)
     assert report.state == "succeeded", report.error
+    audio = report.records[ids[1]].outputs.get("audio")
+    assert isinstance(audio, AudioData)
     info = tools.probe_video(output)
     assert info["has_audio"]
+    assert info["audio_codec"] == "aac"
+    assert info["frame_count"] == 6
+
+
+def test_split_trim_keeps_all_frames(tmp_path):
+    if tools.binary_path("ffmpeg") is None:
+        pytest.skip("FFmpeg not available")
+    ffmpeg = tools.require_binary("ffmpeg", "FFmpeg")
+    source = tmp_path / "trim.mp4"
+    _make_source(ffmpeg, source)
+    output = tmp_path / "trim-output.mp4"
+    graph, ids = _split_encode_workflow(source, output)
+    graph.nodes[ids[1]].parameters.update({"start": 0.25, "duration": 0.4})
+    graph.edges.append(Edge(ids[1], "audio", ids[2], "audio"))
+    report = Scheduler(registry=REGISTRY, workspace=tmp_path / "ws4").run(graph)
+    assert report.state == "succeeded", report.error
+    info = tools.probe_video(output)
+    assert info["frame_count"] == 4
+    assert info["duration"] == pytest.approx(0.5, abs=0.05)
+    assert info["has_audio"]
+
+
+def test_split_without_audio_outputs_none(tmp_path):
+    if tools.binary_path("ffmpeg") is None:
+        pytest.skip("FFmpeg not available")
+    ffmpeg = tools.require_binary("ffmpeg", "FFmpeg")
+    source = tmp_path / "silent.mp4"
+    _make_source(ffmpeg, source, with_audio=False)
+    output = tmp_path / "silent-output.mp4"
+    graph, ids = _split_encode_workflow(source, output)
+    graph.edges.append(Edge(ids[1], "audio", ids[2], "audio"))
+    report = Scheduler(registry=REGISTRY, workspace=tmp_path / "ws3").run(graph)
+    assert report.state == "succeeded", report.error
+    assert report.records[ids[1]].outputs["audio"] is None
+    info = tools.probe_video(output)
+    assert not info["has_audio"]
     assert info["frame_count"] == 6
 

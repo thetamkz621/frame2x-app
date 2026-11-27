@@ -14,6 +14,7 @@ from typing import Any
 # Port types. Only exact matches are connectable in the first version.
 VIDEO = "video"
 FRAME_SEQUENCE = "frame_sequence"
+AUDIO = "audio"
 
 
 @dataclass(frozen=True)

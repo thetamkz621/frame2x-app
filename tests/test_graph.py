@@ -11,7 +11,7 @@ from frame2x.core.registry import REGISTRY
 def test_demo_graph_is_valid():
     graph = demo_graph()
     assert len(graph.nodes) == 6
-    assert len(graph.edges) == 5
+    assert len(graph.edges) == 6
     assert graph.validate(REGISTRY) == []
 
 

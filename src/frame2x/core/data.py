@@ -51,6 +51,7 @@ class VideoData:
     frame_count: int = 0
     duration: float = 0.0
     has_audio: bool = False
+    audio_codec: str = ""
 
     @classmethod
     def from_path(cls, path: str | Path) -> VideoData:
@@ -66,6 +67,7 @@ class VideoData:
             frame_count=info["frame_count"],
             duration=info["duration"],
             has_audio=info["has_audio"],
+            audio_codec=info.get("audio_codec", ""),
         )
 
     def summary(self) -> str:
@@ -80,6 +82,43 @@ class VideoData:
 
 
 @dataclass(frozen=True)
+class AudioData:
+    """A standalone audio stream, usually extracted by the video split node."""
+
+    path: Path
+    duration: float = 0.0
+    codec: str = ""
+    sample_rate: int = 0
+    channels: int = 0
+
+    @classmethod
+    def from_path(cls, path: str | Path) -> AudioData:
+        resolved = Path(path).expanduser().resolve()
+        if not resolved.is_file():
+            raise DataError(f"音频文件不存在: {resolved}")
+        info = tools.probe_audio(resolved)
+        return cls(
+            path=resolved,
+            duration=info["duration"],
+            codec=info["codec"],
+            sample_rate=info["sample_rate"],
+            channels=info["channels"],
+        )
+
+    def summary(self) -> str:
+        parts: list[str] = []
+        if self.codec:
+            parts.append(self.codec.upper())
+        if self.sample_rate:
+            parts.append(f"{self.sample_rate / 1000:g} kHz")
+        if self.channels:
+            parts.append(f"{self.channels}ch")
+        if self.duration:
+            parts.append(format_duration(self.duration))
+        return " · ".join(parts) or self.path.name
+
+
+@dataclass(frozen=True)
 class FrameSequence:
     """A numbered image sequence stored in a directory."""
 
@@ -91,7 +130,6 @@ class FrameSequence:
     pattern: str = ""
     first_number: int = 1
     contiguous: bool = True
-    audio_path: Path | None = None
     _paths: tuple[Path, ...] = field(default_factory=tuple, repr=False, compare=False)
 
     def frame_paths(self) -> list[Path]:
@@ -115,7 +153,6 @@ class FrameSequence:
             pattern=self.pattern,
             first_number=self.first_number,
             contiguous=self.contiguous,
-            audio_path=self.audio_path,
             _paths=self._paths,
         )
 
@@ -140,9 +177,7 @@ def _sort_key(path: Path):
     return (path.name.lower(), -1, "")
 
 
-def scan_frames(
-    directory: str | Path, fps: float, audio_path: Path | None = None
-) -> FrameSequence:
+def scan_frames(directory: str | Path, fps: float) -> FrameSequence:
     """Inspect a directory and build a FrameSequence.
 
     Arbitrary numbering produced by the ncnn tools is tolerated: when file
@@ -192,6 +227,5 @@ def scan_frames(
         pattern=pattern,
         first_number=first_number,
         contiguous=contiguous,
-        audio_path=audio_path,
         _paths=tuple(files),
     )

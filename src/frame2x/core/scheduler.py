@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
 
-from .data import FrameSequence, VideoData
+from .data import AudioData, FrameSequence, VideoData
 from .executor import ExecutionContext, ExecutionError, NodeCancelled
 from .graph import GraphError, WorkflowGraph
 from .registry import REGISTRY, NodeRegistry
@@ -98,7 +98,7 @@ class SchedulerHooks:
 def summarize_outputs(outputs: dict) -> str:
     parts: list[str] = []
     for value in outputs.values():
-        if isinstance(value, (FrameSequence, VideoData)):
+        if isinstance(value, (AudioData, FrameSequence, VideoData)):
             parts.append(value.summary())
     return " · ".join(parts)
 

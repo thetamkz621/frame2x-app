@@ -15,7 +15,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QFrame, QGraphicsPathItem, QGraphicsView, QMenu
 
-from ..core.data import FrameSequence, VideoData
+from ..core.data import AudioData, FrameSequence, VideoData
 from ..core.graph import Edge, WorkflowGraph, check_connection
 from ..core.registry import REGISTRY, NodeRegistry
 from . import theme
@@ -364,6 +364,9 @@ class NodeCanvas(QGraphicsView):
             self.status_message.emit("该节点还没有可打开的输出")
             return
         for value in outputs.values():
+            if isinstance(value, AudioData):
+                QDesktopServices.openUrl(QUrl.fromLocalFile(str(value.path)))
+                return
             if isinstance(value, FrameSequence):
                 QDesktopServices.openUrl(QUrl.fromLocalFile(str(value.directory)))
                 return

@@ -68,7 +68,7 @@ class RealCuganExecutor(NodeExecutor):
         if result.returncode != 0:
             raise ExecutionError(f"Real-CUGAN 执行失败（退出码 {result.returncode}）\n{result.tail}")
 
-        upscaled = scan_frames(output_dir, frames.fps, frames.audio_path)
+        upscaled = scan_frames(output_dir, frames.fps)
         if upscaled.frame_count != frames.frame_count:
             ctx.log(
                 f"警告: 输入 {frames.frame_count} 帧，输出 {upscaled.frame_count} 帧"

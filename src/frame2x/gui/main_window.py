@@ -521,7 +521,7 @@ class MainWindow(QMainWindow):
         QMessageBox.about(
             self,
             "关于 frame2x",
-            f"frame2x {__version__}\n\n节点式视频拆帧 / 插帧 / 超分 / 编码工作台。\n"
+            f"frame2x {__version__}\n\n节点式视频拆分 / 插帧 / 超分 / 编码工作台。\n"
             "FFmpeg · RIFE (ncnn-vulkan) · Real-CUGAN (ncnn-vulkan)",
         )
 
