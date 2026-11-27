@@ -136,6 +136,12 @@ class VideoSourceInfoPanel(NodeInfoPanel):
 
         self.error = QLabel()
         self.error.setWordWrap(True)
+        self.error.setAlignment(
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop
+        )
+        self.error.setSizePolicy(
+            QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Minimum
+        )
         self.error.setStyleSheet(f"color:{theme.ERROR}; font-size:10px;")
         layout.addWidget(self.error)
 
@@ -173,6 +179,17 @@ class VideoSourceInfoPanel(NodeInfoPanel):
             editor.setStyleSheet("")
             editor.setToolTip("")
 
+    @staticmethod
+    def _break_long_tokens(text: str, limit: int = 28) -> str:
+        chunks: list[str] = []
+        for token in text.split(" "):
+            if len(token) > limit:
+                token = "\u200b".join(
+                    token[index : index + limit] for index in range(0, len(token), limit)
+                )
+            chunks.append(token)
+        return " ".join(chunks)
+
     def _set_value(self, key: str, value: str) -> None:
         self._values[key].setText(value or "—")
 
@@ -186,6 +203,7 @@ class VideoSourceInfoPanel(NodeInfoPanel):
         self.hint.show()
         self.grid_widget.hide()
         self.error.hide()
+        self.error.setMinimumHeight(0)
         self._notify_layout()
 
     def _show_video(self, video: VideoData, path: Path) -> None:
@@ -211,6 +229,7 @@ class VideoSourceInfoPanel(NodeInfoPanel):
         self.hint.hide()
         self.grid_widget.show()
         self.error.hide()
+        self.error.setMinimumHeight(0)
         self._notify_layout()
 
     def _show_error(self, message: str) -> None:
@@ -219,11 +238,13 @@ class VideoSourceInfoPanel(NodeInfoPanel):
         self.name.setText("无法解析视频")
         self.name.setToolTip("")
         self.name.setStyleSheet(f"color:{theme.ERROR}; font-size:11px; font-weight:600;")
-        self.error.setText(message)
+        self.error.setText(self._break_long_tokens(message))
         self.error.setToolTip(message)
         self.hint.hide()
         self.grid_widget.hide()
         self.error.show()
+        required = self.error.heightForWidth(max(1, self.width() - 16))
+        self.error.setMinimumHeight(max(0, required) + 2)
         self._notify_layout()
 
     def on_parameters_changed(self, param_id: str) -> None:

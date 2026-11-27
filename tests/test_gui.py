@@ -87,10 +87,17 @@ def test_video_source_info_panel(app, tmp_path, monkeypatch):
         assert panel is not None
         assert panel.name.text() == "未选择视频"
 
-        item._set_param("path", str(tmp_path / "missing.mp4"))
+        missing = tmp_path / (
+            "this is a very long missing video file name with many words "
+            "to force three lines.mp4"
+        )
+        item._set_param("path", str(missing))
         QTest.qWait(450)
         assert panel.name.text() == "无法解析视频"
         assert not panel.error.isHidden()
+        required = panel.error.heightForWidth(panel.error.width())
+        assert panel.error.height() >= required
+        assert panel.error.geometry().bottom() <= panel.height() - 7
         editor = panel._path_editor()
         assert editor is not None and "#e06c75" in editor.styleSheet()
 
