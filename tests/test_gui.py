@@ -13,10 +13,34 @@ from frame2x import (
     vulkan,
 )
 from frame2x.core.data import FrameSequence, VideoData
-from frame2x.core.graph import WorkflowGraph
+from frame2x.core.graph import (
+    Edge,
+    GroupDefinition,
+    GroupPort,
+    NodeInstance,
+    WorkflowGraph,
+)
+from frame2x.core.scheduler import NodeRecord, NodeState
 from frame2x.gui import node_info, theme
 from frame2x.gui.main_window import MainWindow
 from frame2x.gui.preview import PreviewPanel
+
+
+def make_group_graph() -> WorkflowGraph:
+    graph = WorkflowGraph()
+    graph.groups["g1"] = GroupDefinition(
+        id="g1",
+        label="拆分组",
+        inputs=(GroupPort("video", "视频", "video", "split", "video"),),
+        outputs=(GroupPort("frames", "帧序列", "frame_sequence", "split", "frames"),),
+        nodes=(
+            NodeInstance("source", "video_source"),
+            NodeInstance("split", "frame_extract"),
+        ),
+        edges=(Edge("source", "video", "split", "video"),),
+    )
+    graph.add_node("g1", node_id="group")
+    return graph
 
 
 def close_window(window) -> None:
@@ -305,6 +329,47 @@ def test_selection_updates_preview(app, tmp_path):
         app.processEvents()
         assert window.preview_panel.detail.text() == ""
         assert "首帧" in window.preview_panel.image.text()
+    finally:
+        close_window(window)
+
+
+def test_group_node_renders_ports_and_is_addable(app):
+    window = MainWindow()
+    try:
+        window.canvas.set_graph(make_group_graph())
+        item = window.canvas.node_items["group"]
+        assert [port.id for port in item.definition.inputs] == ["video"]
+        assert [port.id for port in item.definition.outputs] == ["frames"]
+
+        added = window.canvas.add_node("g1")
+        assert added in window.canvas.node_items
+        window._populate_add_menu()
+        assert "节点组" in [action.text() for action in window.add_menu.actions()]
+    finally:
+        close_window(window)
+
+
+def test_group_state_aggregation(app):
+    from types import SimpleNamespace
+
+    window = MainWindow()
+    try:
+        window.canvas.set_graph(make_group_graph())
+        records = {
+            "group::source": NodeRecord(
+                "group::source", "视频输入", state=NodeState.SUCCEEDED, message="ok"
+            ),
+            "group::split": NodeRecord(
+                "group::split", "视频拆分", state=NodeState.SUCCEEDED, message="ok"
+            ),
+        }
+        window._apply_group_states(SimpleNamespace(records=records))
+        assert window.canvas.node_states["group"][0] == "succeeded"
+
+        records["group::split"].state = NodeState.FAILED
+        records["group::split"].message = "boom"
+        window._apply_group_states(SimpleNamespace(records=records))
+        assert window.canvas.node_states["group"] == ("failed", "boom")
     finally:
         close_window(window)
 

@@ -28,6 +28,7 @@ from .. import __version__, tools
 from ..core.data import FrameSequence
 from ..core.demo import demo_graph
 from ..core.graph import GraphError, WorkflowGraph
+from ..core.groups import expand_workflow
 from ..core.registry import REGISTRY
 from ..core.scheduler import Scheduler, SchedulerHooks
 from ..paths import default_workspace
@@ -213,7 +214,9 @@ class MainWindow(QMainWindow):
 
         add_button = QToolButton()
         add_button.setText("＋ 添加节点")
-        add_button.setMenu(self._build_add_menu())
+        self.add_menu = QMenu(self)
+        self.add_menu.aboutToShow.connect(self._populate_add_menu)
+        add_button.setMenu(self.add_menu)
         add_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         toolbar.addWidget(add_button)
 
@@ -223,17 +226,25 @@ class MainWindow(QMainWindow):
         toolbar.addAction(self.action_run_selected)
         toolbar.addAction(self.action_cancel)
 
-    def _build_add_menu(self) -> QMenu:
-        menu = QMenu(self)
+    def _populate_add_menu(self) -> None:
+        self.add_menu.clear()
         for category, definitions in self.registry.by_category().items():
-            submenu = menu.addMenu(category)
+            submenu = self.add_menu.addMenu(category)
             for definition in definitions:
                 action = submenu.addAction(definition.label)
                 action.setToolTip(definition.description)
                 action.triggered.connect(
                     lambda _checked=False, node_type=definition.type: self.canvas.add_node(node_type)
                 )
-        return menu
+        groups = sorted(self.canvas.graph.groups.values(), key=lambda group: group.label)
+        if groups:
+            submenu = self.add_menu.addMenu("节点组")
+            for group in groups:
+                action = submenu.addAction(group.label)
+                action.setToolTip(group.description or "工作流内的节点组")
+                action.triggered.connect(
+                    lambda _checked=False, node_type=group.id: self.canvas.add_node(node_type)
+                )
 
     def _create_log_dock(self) -> None:
         self.log_view = QPlainTextEdit()
@@ -270,6 +281,31 @@ class MainWindow(QMainWindow):
         toggle = self.preview_dock.toggleViewAction()
         toggle.setText("预览")
         self.view_menu.addAction(toggle)
+
+    def _apply_group_states(self, report) -> None:
+        grouped: dict[str, list] = {}
+        for node_id, record in report.records.items():
+            root, separator, _ = node_id.partition("::")
+            if separator:
+                grouped.setdefault(root, []).append(record)
+        for root, records in grouped.items():
+            states = {record.state.value for record in records}
+            if "failed" in states:
+                state = "failed"
+                message = next(r.message for r in records if r.state.value == "failed")
+            elif "cancelled" in states:
+                state = "cancelled"
+                message = "已取消"
+            elif "blocked" in states:
+                state = "blocked"
+                message = "上游失败，已阻断"
+            elif states & {"running", "queued"}:
+                state = "running"
+                message = "执行中"
+            else:
+                state = "succeeded"
+                message = f"{len(records)} 个内部节点完成"
+            self.canvas.set_node_state(root, state, message)
 
     def _update_preview(self) -> None:
         if not hasattr(self, "preview_panel"):
@@ -386,7 +422,20 @@ class MainWindow(QMainWindow):
             self._show_hint("工作流中没有可运行的节点")
             return
         snapshot = WorkflowGraph.from_dict(self.canvas.graph.to_dict())
-        plan = snapshot.ancestors(targets)
+        plan_graph = snapshot
+        plan_targets = list(targets)
+        if snapshot.groups:
+            try:
+                plan_graph, target_map = expand_workflow(snapshot)
+            except GraphError as exc:
+                self._show_hint(str(exc))
+                return
+            plan_targets = [
+                node_id
+                for target in targets
+                for node_id in target_map.get(target, [target])
+            ]
+        plan = plan_graph.ancestors(plan_targets)
         forced = [node_id for node_id in (force or []) if node_id in plan]
         self.canvas.reset_states()
         self._node_states.clear()
@@ -442,6 +491,10 @@ class MainWindow(QMainWindow):
         self._scheduler.cancel()
 
     def _on_node_state(self, node_id: str, state: str, message: str) -> None:
+        root, separator, _ = node_id.partition("::")
+        if separator:
+            # expanded group member: the visible container is still running
+            self.canvas.set_node_state(root, "running", "执行中")
         self.canvas.set_node_state(node_id, state, message)
         previous = self._node_states.get(node_id)
         self._node_states[node_id] = state
@@ -475,6 +528,7 @@ class MainWindow(QMainWindow):
             self.canvas.set_outputs(report.outputs)
             for node_id, record in report.records.items():
                 self.canvas.set_node_state(node_id, record.state.value, record.message)
+            self._apply_group_states(report)
             self._update_preview()
         if state == "succeeded":
             cached = (

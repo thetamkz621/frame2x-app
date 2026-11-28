@@ -103,7 +103,7 @@ class NodeCanvas(QGraphicsView):
         self.edge_items.clear()
         self._scene.clear()
         for node in self._graph.nodes.values():
-            definition = self._registry.get(node.type)
+            definition = self.definition_for(node.type)
             if definition is None:
                 continue
             item = NodeItem(node, definition, self)
@@ -115,8 +115,11 @@ class NodeCanvas(QGraphicsView):
                 item.set_status(state[0], state[1])
         self._rebuild_edges()
 
+    def definition_for(self, node_type: str):
+        return self._graph.definition_for(node_type, self._registry)
+
     def add_node(self, node_type: str) -> str | None:
-        definition = self._registry.get(node_type)
+        definition = self.definition_for(node_type)
         if definition is None:
             self.status_message.emit(f"未知的节点类型: {node_type}")
             return None
@@ -273,7 +276,7 @@ class NodeCanvas(QGraphicsView):
         node = self._graph.nodes.get(edge.source_node)
         if node is None:
             return theme.TEXT_MUTED
-        definition = self._registry.get(node.type)
+        definition = self.definition_for(node.type)
         if definition is None:
             return theme.TEXT_MUTED
         port = definition.output_port(edge.source_port)
@@ -570,6 +573,15 @@ class NodeCanvas(QGraphicsView):
                 action.setToolTip(definition.description)
                 action.triggered.connect(
                     lambda _checked=False, node_type=definition.type: self.add_node(node_type)
+                )
+        groups = sorted(self._graph.groups.values(), key=lambda group: group.label)
+        if groups:
+            submenu = menu.addMenu("节点组")
+            for group in groups:
+                action = submenu.addAction(group.label)
+                action.setToolTip(group.description or "工作流内的节点组")
+                action.triggered.connect(
+                    lambda _checked=False, node_type=group.id: self.add_node(node_type)
                 )
 
     def contextMenuEvent(self, event) -> None:
