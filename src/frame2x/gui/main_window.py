@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import __version__, tools
+from ..core.data import FrameSequence
 from ..core.demo import demo_graph
 from ..core.graph import GraphError, WorkflowGraph
 from ..core.registry import REGISTRY
@@ -32,6 +33,8 @@ from ..core.scheduler import Scheduler, SchedulerHooks
 from ..paths import default_workspace
 from . import theme
 from .canvas import NodeCanvas
+from .node_item import NodeItem
+from .preview import PreviewPanel
 
 APP_TITLE = "frame2x-app"
 
@@ -67,6 +70,7 @@ class MainWindow(QMainWindow):
         self.canvas.status_message.connect(self._show_hint)
         self.canvas.run_node_requested.connect(self._run_node)
         self.canvas.rerun_node_requested.connect(self._rerun_node)
+        self.canvas.scene().selectionChanged.connect(self._update_preview)
 
         self._bridge = RunBridge()
         self._bridge.node_state.connect(self._on_node_state)
@@ -78,6 +82,7 @@ class MainWindow(QMainWindow):
         self._create_menus()
         self._create_toolbar()
         self._create_log_dock()
+        self._create_preview_dock()
         self._create_status_bar()
         self._update_title()
         self._print_environment()
@@ -146,6 +151,8 @@ class MainWindow(QMainWindow):
         theme.apply(QApplication.instance(), mode)
         theme.save_mode(mode)
         self.canvas.refresh_theme()
+        self.preview_panel.refresh_theme()
+        self._update_preview()
         self._sync_theme_actions()
         self._append_log("界面", f"已切换到{theme.MODE_LABELS[mode]}模式")
         self._show_hint(f"已切换到{theme.MODE_LABELS[mode]}模式")
@@ -247,6 +254,42 @@ class MainWindow(QMainWindow):
         toggle.setText("运行日志")
         self.view_menu.addSeparator()
         self.view_menu.addAction(toggle)
+
+    def _create_preview_dock(self) -> None:
+        self.preview_panel = PreviewPanel()
+        self.preview_dock = QDockWidget("预览", self)
+        self.preview_dock.setObjectName("preview_dock")
+        self.preview_dock.setWidget(self.preview_panel)
+        self.preview_dock.setFeatures(
+            QDockWidget.DockWidgetFeature.DockWidgetMovable
+            | QDockWidget.DockWidgetFeature.DockWidgetFloatable
+            | QDockWidget.DockWidgetFeature.DockWidgetClosable
+        )
+        self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.preview_dock)
+        self.resizeDocks([self.preview_dock], [300], Qt.Orientation.Horizontal)
+        toggle = self.preview_dock.toggleViewAction()
+        toggle.setText("预览")
+        self.view_menu.addAction(toggle)
+
+    def _update_preview(self) -> None:
+        if not hasattr(self, "preview_panel"):
+            return
+        selected = [
+            item for item in self.canvas.scene().selectedItems() if isinstance(item, NodeItem)
+        ]
+        if not selected:
+            self.preview_panel.show_message("选择一个帧序列节点并运行，首帧会显示在这里")
+            return
+        item = selected[0]
+        outputs = self.canvas.node_outputs.get(item.node.id) or {}
+        frames = next(
+            (value for value in outputs.values() if isinstance(value, FrameSequence)), None
+        )
+        if frames is None:
+            message = "该节点没有帧序列输出" if outputs else "运行后显示该节点的首帧"
+            self.preview_panel.show_message(message)
+            return
+        self.preview_panel.show_frames(item.definition.label, frames)
 
     def _create_status_bar(self) -> None:
         self.status_label = QLabel("就绪")
@@ -432,6 +475,7 @@ class MainWindow(QMainWindow):
             self.canvas.set_outputs(report.outputs)
             for node_id, record in report.records.items():
                 self.canvas.set_node_state(node_id, record.state.value, record.message)
+            self._update_preview()
         if state == "succeeded":
             cached = (
                 sum(1 for record in report.records.values() if record.state.value == "cached")
@@ -482,6 +526,7 @@ class MainWindow(QMainWindow):
         if not self._maybe_save():
             return
         self.canvas.set_graph(WorkflowGraph())
+        self._update_preview()
         self._current_path = None
         self._dirty = False
         self._update_title()
@@ -505,6 +550,7 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, "无法打开", str(exc))
             return
         self.canvas.set_graph(graph)
+        self._update_preview()
         self._current_path = Path(filename)
         self._dirty = False
         self._update_title()
@@ -559,6 +605,7 @@ class MainWindow(QMainWindow):
         if not self._maybe_save():
             return
         self.canvas.set_graph(demo_graph())
+        self._update_preview()
         self._current_path = None
         self._dirty = False
         self._update_title()

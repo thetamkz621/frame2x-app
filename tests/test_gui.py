@@ -4,7 +4,7 @@ import pytest
 
 pytest.importorskip("PySide6")
 
-from PySide6.QtGui import QPalette
+from PySide6.QtGui import QColor, QPalette, QPixmap
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QComboBox, QLineEdit, QPushButton
 
@@ -12,10 +12,11 @@ from frame2x import (
     nodes,  # noqa: F401
     vulkan,
 )
-from frame2x.core.data import VideoData
+from frame2x.core.data import FrameSequence, VideoData
 from frame2x.core.graph import WorkflowGraph
 from frame2x.gui import node_info, theme
 from frame2x.gui.main_window import MainWindow
+from frame2x.gui.preview import PreviewPanel
 
 
 def close_window(window) -> None:
@@ -239,6 +240,71 @@ def test_load_replaces_canvas(app, tmp_path):
         window.canvas.set_graph(WorkflowGraph.load(path))
         assert len(window.canvas.node_items) == 1
         assert len(window.canvas.edge_items) == 0
+    finally:
+        close_window(window)
+
+
+def make_frame_sequence(directory, count=1):
+    directory.mkdir(parents=True, exist_ok=True)
+    pixmap = QPixmap(32, 18)
+    pixmap.fill(QColor("#336699"))
+    for number in range(1, count + 1):
+        assert pixmap.save(str(directory / f"frame_{number:08d}.png"))
+    return FrameSequence(
+        directory=directory,
+        fps=12.0,
+        width=32,
+        height=18,
+        frame_count=count,
+        pattern="frame_%08d.png",
+        first_number=1,
+        contiguous=True,
+    )
+
+
+def test_preview_panel_shows_the_first_frame(app, tmp_path):
+    frames = make_frame_sequence(tmp_path / "frames")
+    panel = PreviewPanel()
+    try:
+        panel.resize(320, 320)
+        panel.show()
+        app.processEvents()
+        panel.show_frames("RIFE", frames)
+        app.processEvents()
+        pixmap = panel.image.pixmap()
+        assert pixmap is not None and not pixmap.isNull()
+        assert "1 帧" in panel.detail.text()
+        assert "32x18" in panel.detail.text()
+
+        panel.show_message("没有输出")
+        assert panel.image.pixmap().isNull()
+        assert "没有输出" in panel.image.text()
+    finally:
+        panel.close()
+
+
+def test_selection_updates_preview(app, tmp_path):
+    window = MainWindow()
+    try:
+        window.show()
+        app.processEvents()
+        frames = make_frame_sequence(tmp_path / "frames")
+        rife = next(
+            n for n in window.canvas.graph.nodes.values() if n.type == "rife"
+        )
+        window.canvas.node_outputs = {rife.id: {"frames": frames}}
+        window.canvas.node_items[rife.id].setSelected(True)
+        app.processEvents()
+        assert "1 帧" in window.preview_panel.detail.text()
+
+        window.canvas.scene().clearSelection()
+        source = next(
+            n for n in window.canvas.graph.nodes.values() if n.type == "video_source"
+        )
+        window.canvas.node_items[source.id].setSelected(True)
+        app.processEvents()
+        assert window.preview_panel.detail.text() == ""
+        assert "首帧" in window.preview_panel.image.text()
     finally:
         close_window(window)
 

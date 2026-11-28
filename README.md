@@ -16,6 +16,7 @@ Real-CUGAN 超分和视频编码等节点组成，可编辑、保存并执行 DA
 - 端口按类型连接，支持 Video、FrameSequence、Audio 三种数据类型。
 - DAG 拓扑校验、失败阻断、取消运行、进度和日志。
 - 视频拆分同时输出帧序列和独立音轨；编码节点默认直接复制音轨。
+- 右侧预览面板显示选中帧序列节点的首帧、帧数与分辨率。
 - 输出缓存：参数与输入未变时跳过节点，只重新执行受影响的部分。
 - 深色 / 浅色主题，可在「视图 → 外观」切换并记住选择。
 - ncnn 节点显示检测到的 Vulkan 设备名称。
@@ -166,7 +167,7 @@ FRAME2X_E2E=1 .venv/bin/python -m pytest tests/test_e2e.py
 src/frame2x/
   core/     图模型、注册表、数据对象、调度器、缓存、进程执行
   nodes/    内置节点定义与执行器
-  gui/      PySide6 画布、节点、主窗口、主题
+  gui/      PySide6 画布、节点、主窗口、主题、预览
   cli.py    无界面运行入口
   tools.py  外部程序与模型发现
   vulkan.py Vulkan 设备枚举
