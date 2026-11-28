@@ -102,6 +102,11 @@ class MainWindow(QMainWindow):
         self.action_save_as = self._action("另存为…", self.save_workflow_as, "Ctrl+Shift+S")
         self.action_quit = self._action("退出", self.close, "Ctrl+Q")
 
+        self.action_undo = self.canvas.undo_stack.createUndoAction(self, "撤销")
+        self.action_undo.setShortcut(QKeySequence(QKeySequence.StandardKey.Undo))
+        self.action_redo = self.canvas.undo_stack.createRedoAction(self, "重做")
+        self.action_redo.setShortcut(QKeySequence(QKeySequence.StandardKey.Redo))
+
         self.action_run = self._action("运行全部", self.run_all, "F5", style.SP_MediaPlay)
         self.action_run_selected = self._action("运行选中节点", self.run_selected, "Shift+F5")
         self.action_rerun_selected = self._action(
@@ -162,6 +167,9 @@ class MainWindow(QMainWindow):
         file_menu.addAction(self.action_quit)
 
         edit_menu = bar.addMenu("编辑")
+        edit_menu.addAction(self.action_undo)
+        edit_menu.addAction(self.action_redo)
+        edit_menu.addSeparator()
         delete_action = edit_menu.addAction("删除选中")
         delete_action.triggered.connect(self.canvas.delete_selected)
 

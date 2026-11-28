@@ -13,6 +13,7 @@ from PySide6.QtGui import (
     QPainterPath,
     QPen,
     QTransform,
+    QUndoStack,
 )
 from PySide6.QtWidgets import QFrame, QGraphicsPathItem, QGraphicsView, QMenu
 
@@ -20,6 +21,7 @@ from ..core.data import AudioData, FrameSequence, VideoData
 from ..core.graph import Edge, WorkflowGraph, check_connection
 from ..core.registry import REGISTRY, NodeRegistry
 from . import theme
+from .commands import GraphSnapshotCommand
 from .edge_item import EdgeItem
 from .node_item import NodeItem
 
@@ -51,6 +53,10 @@ class NodeCanvas(QGraphicsView):
         self._link_start = QPointF()
         self._panning = False
         self._pan_origin = QPointF()
+        self.undo_stack = QUndoStack(self)
+        self._param_edit: tuple[dict, str] | None = None
+        self._move_before: dict | None = None
+        self._link_before: dict | None = None
 
         from PySide6.QtWidgets import QGraphicsScene
 
@@ -84,6 +90,7 @@ class NodeCanvas(QGraphicsView):
 
     def set_graph(self, graph: WorkflowGraph) -> None:
         self._graph = graph
+        self.undo_stack.clear()
         self.node_states.clear()
         self.node_progress.clear()
         self.node_outputs.clear()
@@ -91,7 +98,7 @@ class NodeCanvas(QGraphicsView):
         self.fit_view()
 
     def rebuild(self) -> None:
-        self.cancel_link()
+        self.cancel_link(record=False)
         self.node_items.clear()
         self.edge_items.clear()
         self._scene.clear()
@@ -113,6 +120,7 @@ class NodeCanvas(QGraphicsView):
         if definition is None:
             self.status_message.emit(f"未知的节点类型: {node_type}")
             return None
+        before = self.snapshot()
         center = self.mapToScene(self.viewport().rect().center())
         offset = (len(self.node_items) % 6) * 24.0
         position = (center.x() - NodeItem.WIDTH / 2 + offset, center.y() - 80.0 + offset)
@@ -129,10 +137,11 @@ class NodeCanvas(QGraphicsView):
             existing.setSelected(False)
         item.setSelected(True)
         self.centerOn(item)
-        self.on_graph_changed()
+        self._push_edit(before, "添加节点")
         return node.id
 
     def delete_nodes(self, node_ids: list[str]) -> None:
+        before = self.snapshot()
         changed = False
         for node_id in node_ids:
             if node_id in self._graph.nodes:
@@ -145,9 +154,10 @@ class NodeCanvas(QGraphicsView):
             self.node_progress.pop(node_id, None)
             self.node_outputs.pop(node_id, None)
         self.rebuild()
-        self.on_graph_changed()
+        self._push_edit(before, "删除节点")
 
     def delete_selected(self) -> None:
+        before = self.snapshot()
         node_ids = [
             item.node.id for item in self._scene.selectedItems() if isinstance(item, NodeItem)
         ]
@@ -166,7 +176,7 @@ class NodeCanvas(QGraphicsView):
                 self.node_progress.pop(node_id, None)
                 self.node_outputs.pop(node_id, None)
             self.rebuild()
-        self.on_graph_changed()
+        self._push_edit(before, "删除" if edges and not node_ids else "删除节点")
 
     def connect_ports(
         self,
@@ -174,16 +184,21 @@ class NodeCanvas(QGraphicsView):
         source_port: str,
         target_node: str,
         target_port: str,
+        _before: dict | None = None,
+        _text: str = "连接",
     ) -> str | None:
         error = check_connection(
             self._graph, self._registry, source_node, source_port, target_node, target_port
         )
         if error:
             self.status_message.emit(error)
+            # a rewire already removed the old edge before this attempt
+            self._push_edit(_before, "断开连接")
             return error
+        before = _before if _before is not None else self.snapshot()
         self._graph.connect(source_node, source_port, target_node, target_port)
         self._rebuild_edges()
-        self.on_graph_changed()
+        self._push_edit(before, _text)
         return None
 
     def on_node_parameters_changed(self, node_id: str) -> None:
@@ -193,7 +208,45 @@ class NodeCanvas(QGraphicsView):
             item = self.node_items.get(node_id)
             if item is not None:
                 item.set_status("stale", "参数已修改，需重新运行")
+        pending = self._param_edit
+        self._param_edit = None
+        if pending is not None and pending[1].startswith(f"{node_id}:"):
+            self._push_edit(pending[0], "修改参数", merge_key=pending[1])
+        else:
+            self.on_graph_changed()
+
+    def begin_parameter_edit(self, node_id: str, param_id: str) -> None:
+        self._param_edit = (self.snapshot(), f"{node_id}:{param_id}")
+
+    # ----------------------------------------------------------------- history
+    def snapshot(self) -> dict:
+        return self._graph.to_dict()
+
+    def _push_edit(
+        self, before: dict | None, text: str, merge_key: str = ""
+    ) -> None:
+        if before is None:
+            return
+        after = self.snapshot()
+        if after == before:
+            return
+        self.undo_stack.push(GraphSnapshotCommand(self, before, after, text, merge_key))
         self.on_graph_changed()
+
+    def apply_history(self, data: dict) -> None:
+        self._graph = WorkflowGraph.from_dict(data)
+        self.node_states.clear()
+        self.node_progress.clear()
+        self.rebuild()
+        self.on_graph_changed()
+
+    def begin_move(self) -> None:
+        self._move_before = self.snapshot()
+
+    def finish_move(self) -> None:
+        before = self._move_before
+        self._move_before = None
+        self._push_edit(before, "移动节点")
 
     def on_graph_changed(self) -> None:
         self.graph_changed.emit()
@@ -256,6 +309,7 @@ class NodeCanvas(QGraphicsView):
                 None,
             )
             if existing is not None:
+                self._link_before = self.snapshot()
                 self._graph.disconnect(existing)
                 self._rebuild_edges()
                 self.on_graph_changed()
@@ -338,15 +392,28 @@ class NodeCanvas(QGraphicsView):
         else:
             source_node, source_port = link["item"].node.id, link["port"]
             target_node, target_port = item.node.id, port_id
+        rewired = self._link_before
+        self._link_before = None
         self.cancel_link()
-        self.connect_ports(source_node, source_port, target_node, target_port)
+        self.connect_ports(
+            source_node,
+            source_port,
+            target_node,
+            target_port,
+            _before=rewired,
+            _text="改线" if rewired else "连接",
+        )
 
-    def cancel_link(self) -> None:
+    def cancel_link(self, record: bool = True) -> None:
         if self._link_item is not None:
             self._scene.removeItem(self._link_item)
             self._link_item = None
         self._link = None
         self.viewport().setCursor(Qt.CursorShape.ArrowCursor)
+        before = self._link_before
+        self._link_before = None
+        if record:
+            self._push_edit(before, "断开连接")
 
     # --------------------------------------------------------------- statuses
     def reset_states(self) -> None:
@@ -525,6 +592,7 @@ class NodeCanvas(QGraphicsView):
         menu.exec(event.globalPos())
 
     def _delete_edge(self, edge: Edge) -> None:
+        before = self.snapshot()
         self._graph.disconnect(edge)
         self._rebuild_edges()
-        self.on_graph_changed()
+        self._push_edit(before, "删除连线")

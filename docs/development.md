@@ -136,4 +136,6 @@ REGISTRY.register(
 - 参数读取使用 `effective_parameters()`，缺失参数回落到默认值。
 - 相对路径基于工作区解析，日志打印绝对路径。
 - 修改调度语义、线程模型或状态机时同步更新 `docs/architecture.md`。
+- 图编辑必须通过 `gui/canvas.py` 的方法修改 `WorkflowGraph`，撤销历史在那里以
+  快照命令记录；直接改图会绕过 Undo/Redo。
 - 修改画布交互、节点布局或主题时同步更新本文档或架构文档。

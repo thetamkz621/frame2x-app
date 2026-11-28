@@ -243,6 +243,97 @@ def test_load_replaces_canvas(app, tmp_path):
         close_window(window)
 
 
+def test_undo_redo_add_node(app):
+    window = MainWindow()
+    try:
+        canvas = window.canvas
+        count = len(canvas.graph.nodes)
+        node_id = canvas.add_node("rife")
+        assert len(canvas.graph.nodes) == count + 1
+        assert canvas.undo_stack.canUndo()
+        assert window.action_undo.isEnabled()
+
+        canvas.undo_stack.undo()
+        assert node_id not in canvas.graph.nodes
+        assert len(canvas.graph.nodes) == count
+
+        canvas.undo_stack.redo()
+        assert node_id in canvas.graph.nodes
+        assert canvas.undo_stack.canRedo() is False
+    finally:
+        close_window(window)
+
+
+def test_undo_restores_connections(app):
+    window = MainWindow()
+    try:
+        canvas = window.canvas
+        canvas.set_graph(WorkflowGraph())
+        source = canvas.add_node("video_source")
+        split = canvas.add_node("frame_extract")
+        assert canvas.connect_ports(source, "video", split, "video") is None
+        assert len(canvas.graph.edges) == 1
+
+        canvas.undo_stack.undo()
+        assert canvas.graph.edges == []
+        canvas.undo_stack.redo()
+        assert len(canvas.graph.edges) == 1
+    finally:
+        close_window(window)
+
+
+def test_parameter_edit_merges_into_one_undo(app):
+    window = MainWindow()
+    try:
+        canvas = window.canvas
+        rife = next(n for n in canvas.graph.nodes.values() if n.type == "rife")
+        item = canvas.node_items[rife.id]
+        original = rife.parameters["multiplier"]
+        item._set_param("multiplier", "4")
+        item._set_param("multiplier", "2")
+        item._set_param("multiplier", "4")
+        assert rife.parameters["multiplier"] == "4"
+        assert canvas.undo_stack.count() == 1
+
+        canvas.undo_stack.undo()
+        assert canvas.graph.nodes[rife.id].parameters["multiplier"] == original
+    finally:
+        close_window(window)
+
+
+def test_undo_node_move(app):
+    window = MainWindow()
+    try:
+        canvas = window.canvas
+        node_id = next(iter(canvas.node_items))
+        item = canvas.node_items[node_id]
+        start = item.pos()
+        canvas.begin_move()
+        item.setPos(start.x() + 40.0, start.y() + 25.0)
+        canvas.finish_move()
+
+        moved = canvas.graph.nodes[node_id].position
+        assert moved != (start.x(), start.y())
+        canvas.undo_stack.undo()
+        assert canvas.graph.nodes[node_id].position == (start.x(), start.y())
+    finally:
+        close_window(window)
+
+
+def test_loading_workflow_clears_undo_history(app, tmp_path):
+    window = MainWindow()
+    try:
+        canvas = window.canvas
+        canvas.add_node("rife")
+        assert canvas.undo_stack.canUndo()
+        path = canvas.graph.save(tmp_path / "flow.json")
+        canvas.set_graph(WorkflowGraph.load(path))
+        assert not canvas.undo_stack.canUndo()
+        assert not canvas.undo_stack.canRedo()
+    finally:
+        close_window(window)
+
+
 def test_rerun_selected_forces_the_node(app, monkeypatch):
     window = MainWindow()
     try:

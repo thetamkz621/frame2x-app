@@ -284,6 +284,7 @@ class NodeItem(QGraphicsObject):
     def _set_param(self, param_id: str, value) -> None:
         if self.node.parameters.get(param_id) == value:
             return
+        self.canvas.begin_parameter_edit(self.node.id, param_id)
         self.node.parameters[param_id] = value
         self.canvas.on_node_parameters_changed(self.node.id)
         if self._info_panel is not None:
@@ -489,6 +490,7 @@ class NodeItem(QGraphicsObject):
                 event.accept()
                 return
             self._press_pos = self.pos()
+            self.canvas.begin_move()
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event) -> None:
@@ -504,8 +506,8 @@ class NodeItem(QGraphicsObject):
             event.accept()
             return
         super().mouseReleaseEvent(event)
-        if self._press_pos is not None and self.pos() != self._press_pos:
-            self.canvas.on_graph_changed()
+        if self._press_pos is not None:
+            self.canvas.finish_move()
         self._press_pos = None
 
     def itemChange(self, change, value):
