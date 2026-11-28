@@ -114,6 +114,7 @@ tools/
 | 框选 | 在空白处左键拖动 |
 | 适应视图 | Ctrl+0 |
 | 运行全部 / 运行选中 | F5 / Shift+F5 |
+| 重跑选中节点（忽略缓存） | Ctrl+Shift+F5 |
 | 取消运行 | Ctrl+. |
 
 节点参数修改后显示为 stale，下次运行生效。运行中的任务使用启动时的图和参数快照。
@@ -140,6 +141,7 @@ tools/
 frame2x-run workflow.json
 frame2x-run workflow.json --target <node-id> --workspace ./work
 frame2x-run workflow.json --no-cache    # 忽略缓存，强制重新执行
+frame2x-run workflow.json --force       # 只重跑目标节点，上游仍用缓存
 ```
 
 日志写入 stderr，退出码：成功 0，运行失败 1，文件或图错误 2。

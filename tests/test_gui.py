@@ -243,6 +243,27 @@ def test_load_replaces_canvas(app, tmp_path):
         close_window(window)
 
 
+def test_rerun_selected_forces_the_node(app, monkeypatch):
+    window = MainWindow()
+    try:
+        node_id = next(iter(window.canvas.node_items))
+        window.canvas.node_items[node_id].setSelected(True)
+        calls = []
+        monkeypatch.setattr(
+            window,
+            "_start_run",
+            lambda targets, force=None: calls.append((targets, force)),
+        )
+        window.rerun_selected()
+        assert calls == [([node_id], [node_id])]
+
+        calls.clear()
+        window.canvas.request_rerun_node(node_id)
+        assert calls == [([node_id], [node_id])]
+    finally:
+        close_window(window)
+
+
 def test_status_and_progress_rendering(app):
     window = MainWindow()
     try:

@@ -21,7 +21,7 @@ import threading
 import time
 import traceback
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 from enum import Enum
@@ -141,7 +141,17 @@ class Scheduler:
         return self._cancel.is_set()
 
     # ------------------------------------------------------------------ main
-    def run(self, graph: WorkflowGraph, targets: list[str] | None = None) -> RunReport:
+    def run(
+        self,
+        graph: WorkflowGraph,
+        targets: list[str] | None = None,
+        force: Collection[str] = (),
+    ) -> RunReport:
+        """Execute the target subgraph.
+
+        Nodes listed in *force* ignore their manifest but still refresh it, so
+        "rerun this node" reuses cached upstream results.
+        """
         from ..paths import default_workspace
 
         started = time.monotonic()
@@ -161,6 +171,7 @@ class Scheduler:
                 raise GraphError("工作流包含指向不存在节点的连接")
 
         selected = graph.ancestors(targets)
+        forced = {node_id for node_id in force if node_id in selected}
         subset = WorkflowGraph(
             nodes={node_id: graph.nodes[node_id] for node_id in selected},
             edges=[
@@ -263,7 +274,7 @@ class Scheduler:
                         if cache.enabled and all(input_keys.values())
                         else ""
                     )
-                    cached = cache.load(key)
+                    cached = None if node_id in forced else cache.load(key)
                     if cached is not None:
                         node_keys[node_id] = key
                         record.outputs = cached
@@ -279,7 +290,7 @@ class Scheduler:
                         continue
                     node_keys[node_id] = key
                     work_dir = cache.products_dir(key) if key else run_dir / node_id
-                    cache_job = (cache, key, input_keys) if key else None
+                    cache_job = (cache, key, input_keys, node_id not in forced) if key else None
                     record.state = NodeState.RUNNING
                     record.started_at = time.monotonic()
                     record.message = "执行中"
@@ -393,11 +404,12 @@ class Scheduler:
 
         if cache_job is None:
             return execute()
-        cache, key, input_keys = cache_job
+        cache, key, input_keys, allow_reuse = cache_job
         # Two identical nodes in one graph share a key and therefore a product
         # directory: let the first one run and reuse its manifest afterwards.
+        # A forced rerun must ignore that manifest as well.
         with cache.lock(key):
-            existing = cache.load(key)
+            existing = cache.load(key) if allow_reuse else None
             if existing is not None:
                 ctx.log("命中输出缓存，复用已有产物")
                 return existing

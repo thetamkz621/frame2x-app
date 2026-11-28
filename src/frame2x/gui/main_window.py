@@ -66,6 +66,7 @@ class MainWindow(QMainWindow):
         self.canvas.graph_changed.connect(self._on_graph_changed)
         self.canvas.status_message.connect(self._show_hint)
         self.canvas.run_node_requested.connect(self._run_node)
+        self.canvas.rerun_node_requested.connect(self._rerun_node)
 
         self._bridge = RunBridge()
         self._bridge.node_state.connect(self._on_node_state)
@@ -103,6 +104,9 @@ class MainWindow(QMainWindow):
 
         self.action_run = self._action("运行全部", self.run_all, "F5", style.SP_MediaPlay)
         self.action_run_selected = self._action("运行选中节点", self.run_selected, "Shift+F5")
+        self.action_rerun_selected = self._action(
+            "重跑选中节点（忽略缓存）", self.rerun_selected, "Ctrl+Shift+F5"
+        )
         self.action_cancel = self._action("取消运行", self.cancel_run, "Ctrl+.", style.SP_MediaStop)
         self.action_cancel.setEnabled(False)
 
@@ -173,6 +177,7 @@ class MainWindow(QMainWindow):
         run_menu = bar.addMenu("运行")
         run_menu.addAction(self.action_run)
         run_menu.addAction(self.action_run_selected)
+        run_menu.addAction(self.action_rerun_selected)
         run_menu.addAction(self.action_cancel)
 
         help_menu = bar.addMenu("帮助")
@@ -295,8 +300,22 @@ class MainWindow(QMainWindow):
             return
         self._start_run(selected)
 
+    def rerun_selected(self) -> None:
+        selected = [
+            item.node.id
+            for item in self.canvas.scene().selectedItems()
+            if hasattr(item, "node")
+        ]
+        if not selected:
+            self._show_hint("没有选中的节点")
+            return
+        self._start_run(selected, force=selected)
+
     def _run_node(self, node_id: str) -> None:
         self._start_run([node_id])
+
+    def _rerun_node(self, node_id: str) -> None:
+        self._start_run([node_id], force=[node_id])
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
@@ -306,7 +325,7 @@ class MainWindow(QMainWindow):
 
             QTimer.singleShot(0, self.canvas.fit_view)
 
-    def _start_run(self, targets: list[str] | None) -> None:
+    def _start_run(self, targets: list[str] | None, force: list[str] | None = None) -> None:
         if self._running:
             self._show_hint("已有运行在进行中")
             return
@@ -317,6 +336,7 @@ class MainWindow(QMainWindow):
             return
         snapshot = WorkflowGraph.from_dict(self.canvas.graph.to_dict())
         plan = snapshot.ancestors(targets)
+        forced = [node_id for node_id in (force or []) if node_id in plan]
         self.canvas.reset_states()
         self._node_states.clear()
         self._running = True
@@ -330,10 +350,12 @@ class MainWindow(QMainWindow):
         self.progress_bar.show()
         self.action_run.setEnabled(False)
         self.action_run_selected.setEnabled(False)
+        self.action_rerun_selected.setEnabled(False)
         self.action_cancel.setEnabled(True)
         self.status_label.setText(f"运行中 0/{self._node_total}")
         mode = "DAG" if len(plan) > 1 else "单节点"
-        self._append_log("运行", f"开始运行 {self._node_total} 个节点（{mode}）")
+        detail = f"；强制重跑 {len(forced)} 个" if forced else ""
+        self._append_log("运行", f"开始运行 {self._node_total} 个节点（{mode}{detail}）")
 
         hooks = SchedulerHooks(
             node_state=lambda node_id, state, message: self._bridge.node_state.emit(node_id, state, message),
@@ -343,17 +365,17 @@ class MainWindow(QMainWindow):
         self._scheduler = Scheduler(workspace=self.workspace, hooks=hooks, max_workers=3)
         self._thread = threading.Thread(
             target=self._run_worker,
-            args=(snapshot, list(targets)),
+            args=(snapshot, list(targets), forced),
             name="frame2x-run",
             daemon=True,
         )
         self._thread.start()
 
-    def _run_worker(self, graph: WorkflowGraph, targets: list[str]) -> None:
+    def _run_worker(self, graph: WorkflowGraph, targets: list[str], force: list[str]) -> None:
         scheduler = self._scheduler
         assert scheduler is not None
         try:
-            report = scheduler.run(graph, targets=targets)
+            report = scheduler.run(graph, targets=targets, force=force)
             payload = {"report": report, "state": report.state, "error": report.error}
         except Exception as exc:  # noqa: BLE001 - GraphError or an unexpected engine failure
             self._bridge.log.emit("", "运行", f"运行失败: {exc}")
@@ -391,6 +413,7 @@ class MainWindow(QMainWindow):
         self._running = False
         self.action_run.setEnabled(True)
         self.action_run_selected.setEnabled(True)
+        self.action_rerun_selected.setEnabled(True)
         self.action_cancel.setEnabled(False)
         self.progress_bar.hide()
         report = payload.get("report")

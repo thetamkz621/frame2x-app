@@ -290,6 +290,24 @@ def test_changed_parameter_reruns_only_that_node_and_downstream(tmp_path):
     assert report.records["b"].state is NodeState.SUCCEEDED
 
 
+def test_force_reruns_only_the_given_node(tmp_path):
+    calls: list[str] = []
+    registry, graph = build_chain(calls)
+    Scheduler(registry=registry, workspace=tmp_path).run(graph)
+
+    calls.clear()
+    report = Scheduler(registry=registry, workspace=tmp_path).run(graph, force={"c"})
+    assert calls == ["c"]
+    assert report.records["a"].state is NodeState.CACHED
+    assert report.records["b"].state is NodeState.CACHED
+    assert report.records["c"].state is NodeState.SUCCEEDED
+
+    calls.clear()
+    report = Scheduler(registry=registry, workspace=tmp_path).run(graph)
+    assert calls == []
+    assert report.records["c"].state is NodeState.CACHED
+
+
 def test_cache_can_be_disabled_per_scheduler(tmp_path):
     calls: list[str] = []
     registry, graph = build_chain(calls)

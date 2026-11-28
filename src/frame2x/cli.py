@@ -27,6 +27,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     parser.add_argument("workflow", type=Path, help="workflow .json file")
     parser.add_argument("--target", action="append", default=None, help="node id to run (repeatable)")
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="ignore cached results for the target nodes; ancestors still use the cache",
+    )
     parser.add_argument("--workspace", type=Path, default=None, help="workspace directory")
     parser.add_argument("--workers", type=int, default=3, help="maximum concurrent nodes")
     parser.add_argument("--quiet", action="store_true", help="only print the final summary")
@@ -52,8 +57,11 @@ def main(argv: list[str] | None = None) -> int:
         max_workers=args.workers,
         use_cache=not args.no_cache,
     )
+    targets = args.target or graph.terminal_nodes()
     try:
-        report = scheduler.run(graph, targets=args.target)
+        report = scheduler.run(
+            graph, targets=args.target, force=targets if args.force else ()
+        )
     except GraphError as exc:
         print(f"工作流无效:\n{exc}", file=sys.stderr)
         return 2

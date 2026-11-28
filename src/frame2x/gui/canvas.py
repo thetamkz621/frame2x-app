@@ -28,6 +28,7 @@ class NodeCanvas(QGraphicsView):
     graph_changed = Signal()
     status_message = Signal(str)
     run_node_requested = Signal(str)
+    rerun_node_requested = Signal(str)
 
     def __init__(
         self,
@@ -388,6 +389,9 @@ class NodeCanvas(QGraphicsView):
 
     def request_run_node(self, node_id: str) -> None:
         self.run_node_requested.emit(node_id)
+
+    def request_rerun_node(self, node_id: str) -> None:
+        self.rerun_node_requested.emit(node_id)
 
     # ------------------------------------------------------------------ view
     def fit_view(self) -> None:

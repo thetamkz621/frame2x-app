@@ -527,12 +527,15 @@ class NodeItem(QGraphicsObject):
 
         menu = QMenu()
         action_run = menu.addAction("运行到此节点")
+        action_rerun = menu.addAction("重跑此节点（忽略缓存）")
         action_open = menu.addAction("打开输出")
         menu.addSeparator()
         action_delete = menu.addAction("删除节点")
         chosen = menu.exec(event.screenPos())
         if chosen is action_run:
             self.canvas.request_run_node(self.node.id)
+        elif chosen is action_rerun:
+            self.canvas.request_rerun_node(self.node.id)
         elif chosen is action_open:
             self.canvas.open_output(self.node.id)
         elif chosen is action_delete:
