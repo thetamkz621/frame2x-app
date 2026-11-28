@@ -9,11 +9,15 @@ group definitions is reported instead of recursing forever.
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field
+from pathlib import Path
 
-from .graph import Edge, GraphError, NodeInstance, WorkflowGraph
+from .graph import Edge, GraphError, GroupDefinition, NodeInstance, WorkflowGraph
 
 SEPARATOR = "::"
+PRESET_FORMAT = "frame2x.group"
+PRESET_VERSION = 1
 
 
 @dataclass
@@ -94,6 +98,27 @@ def _expand_group(
     sources = {edge.source_node for edge in result.edges}
     result.leaves = [node_id for node_id in result.nodes if node_id not in sources]
     return result
+
+
+def save_group_preset(group: GroupDefinition, path: str | Path) -> Path:
+    target = Path(path).expanduser().resolve()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    payload = {"format": PRESET_FORMAT, "version": PRESET_VERSION, "group": group.to_dict()}
+    target.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    return target
+
+
+def load_group_preset(path: str | Path) -> GroupDefinition:
+    data = json.loads(Path(path).expanduser().read_text(encoding="utf-8"))
+    if data.get("format") != PRESET_FORMAT:
+        raise GraphError("不是 frame2x-app 节点组预设")
+    version = int(data.get("version", 1))
+    if version > PRESET_VERSION:
+        raise GraphError(f"节点组预设版本 {version} 高于当前程序支持的版本")
+    raw = data.get("group")
+    if not isinstance(raw, dict):
+        raise GraphError("节点组预设缺少 group 内容")
+    return GroupDefinition.from_dict(raw)
 
 
 def expand_workflow(graph: WorkflowGraph) -> tuple[WorkflowGraph, dict[str, list[str]]]:

@@ -531,6 +531,11 @@ class NodeItem(QGraphicsObject):
         action_run = menu.addAction("运行到此节点")
         action_rerun = menu.addAction("重跑此节点（忽略缓存）")
         action_open = menu.addAction("打开输出")
+        action_ungroup = (
+            menu.addAction("打散节点组")
+            if self.node.type in self.canvas.graph.groups
+            else None
+        )
         menu.addSeparator()
         action_delete = menu.addAction("删除节点")
         chosen = menu.exec(event.screenPos())
@@ -540,6 +545,8 @@ class NodeItem(QGraphicsObject):
             self.canvas.request_rerun_node(self.node.id)
         elif chosen is action_open:
             self.canvas.open_output(self.node.id)
+        elif action_ungroup is not None and chosen is action_ungroup:
+            self.canvas.ungroup([self.node.id])
         elif chosen is action_delete:
             self.canvas.delete_nodes([self.node.id])
         event.accept()

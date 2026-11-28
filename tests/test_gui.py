@@ -333,6 +333,94 @@ def test_selection_updates_preview(app, tmp_path):
         close_window(window)
 
 
+def make_editable_chain() -> WorkflowGraph:
+    graph = WorkflowGraph()
+    graph.add_node("video_source", node_id="src")
+    graph.add_node("frame_extract", node_id="split")
+    graph.add_node("rife", node_id="rife")
+    graph.add_node("encode_video", node_id="sink")
+    graph.edges.extend(
+        [
+            Edge("src", "video", "split", "video"),
+            Edge("split", "frames", "rife", "frames"),
+            Edge("rife", "frames", "sink", "frames"),
+        ]
+    )
+    return graph
+
+
+def test_create_group_from_selection_and_undo(app):
+    window = MainWindow()
+    try:
+        canvas = window.canvas
+        canvas.set_graph(make_editable_chain())
+        canvas.node_items["split"].setSelected(True)
+        canvas.node_items["rife"].setSelected(True)
+        group_node = canvas.create_group("中间处理")
+        group_id = canvas.graph.nodes[group_node].type
+
+        assert group_id in canvas.graph.groups
+        assert group_node in canvas.graph.nodes
+        assert "split" not in canvas.graph.nodes
+        assert "rife" not in canvas.graph.nodes
+        group = canvas.graph.groups[group_id]
+        assert [port.id for port in group.inputs] == ["in0"]
+        assert [port.id for port in group.outputs] == ["out0"]
+        assert len(group.nodes) == 2
+        assert len(group.edges) == 1
+        pairs = {
+            (edge.source_node, edge.source_port, edge.target_node, edge.target_port)
+            for edge in canvas.graph.edges
+        }
+        assert pairs == {
+            ("src", "video", group_node, "in0"),
+            (group_node, "out0", "sink", "frames"),
+        }
+
+        canvas.undo_stack.undo()
+        assert "split" in canvas.graph.nodes
+        assert group_node not in canvas.graph.nodes
+        assert group_id not in canvas.graph.groups
+    finally:
+        close_window(window)
+
+
+def test_ungroup_restores_inner_nodes_and_edges(app):
+    window = MainWindow()
+    try:
+        canvas = window.canvas
+        canvas.set_graph(make_editable_chain())
+        canvas.node_items["split"].setSelected(True)
+        canvas.node_items["rife"].setSelected(True)
+        group_node = canvas.create_group("中间处理")
+        group_id = canvas.graph.nodes[group_node].type
+
+        assert canvas.ungroup([group_node]) == 1
+        graph = canvas.graph
+        assert group_node not in graph.nodes
+        assert group_id in graph.groups
+        assert len(graph.nodes) == 4
+        assert {node.type for node in graph.nodes.values()} == {
+            "video_source",
+            "frame_extract",
+            "rife",
+            "encode_video",
+        }
+        assert len(graph.edges) == 3
+        sink_edge = next(edge for edge in graph.edges if edge.target_node == "sink")
+        assert graph.nodes[sink_edge.source_node].type == "rife"
+        split_edge = next(
+            edge for edge in graph.edges if graph.nodes[edge.source_node].type == "video_source"
+        )
+        assert graph.nodes[split_edge.target_node].type == "frame_extract"
+
+        canvas.undo_stack.undo()
+        assert group_node in canvas.graph.nodes
+        assert len(canvas.graph.nodes) == 3
+    finally:
+        close_window(window)
+
+
 def test_group_node_renders_ports_and_is_addable(app):
     window = MainWindow()
     try:
@@ -370,6 +458,25 @@ def test_group_state_aggregation(app):
         records["group::split"].message = "boom"
         window._apply_group_states(SimpleNamespace(records=records))
         assert window.canvas.node_states["group"] == ("failed", "boom")
+    finally:
+        close_window(window)
+
+
+def test_group_preset_collision_gets_a_new_id(app):
+    window = MainWindow()
+    try:
+        canvas = window.canvas
+        canvas.set_graph(WorkflowGraph())
+        group = GroupDefinition(id="g1", label="预设")
+        first = canvas.add_group_definition(group)
+        second = canvas.add_group_definition(group)
+        assert canvas.graph.nodes[first].type == "g1"
+        assert canvas.graph.nodes[second].type == "g1"
+
+        changed = GroupDefinition(id="g1", label="另一个预设")
+        third = canvas.add_group_definition(changed)
+        assert canvas.graph.nodes[third].type != "g1"
+        assert canvas.graph.groups[canvas.graph.nodes[third].type].label == "另一个预设"
     finally:
         close_window(window)
 

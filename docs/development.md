@@ -46,14 +46,14 @@ GUI 测试关闭窗口前会清除 dirty 状态，避免未保存对话框阻塞
 
 ```text
 src/frame2x/
-  core/      graph, registry, data, executor, scheduler, demo
+  core/      graph, groups, registry, data, executor, scheduler, demo
   nodes/     内置节点定义与执行器
   gui/       main_window, canvas, node_item, node_info, edge_item, theme
   app.py     GUI 入口
   cli.py     无界面入口
   tools.py   外部程序与模型发现
   vulkan.py  Vulkan 设备枚举
-tests/       单元、GUI、端到端测试
+tests/       单元、节点组、GUI、端到端测试
 docs/        架构与开发文档
 ```
 
@@ -138,4 +138,6 @@ REGISTRY.register(
 - 修改调度语义、线程模型或状态机时同步更新 `docs/architecture.md`。
 - 图编辑必须通过 `gui/canvas.py` 的方法修改 `WorkflowGraph`，撤销历史在那里以
   快照命令记录；直接改图会绕过 Undo/Redo。
+- 节点组运行时，内部节点 id 为 `<实例id>::<内部id>`；修改展开语义或组格式时同步
+  更新 `docs/architecture.md` 和工作流格式版本。
 - 修改画布交互、节点布局或主题时同步更新本文档或架构文档。

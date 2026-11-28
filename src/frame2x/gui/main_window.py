@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
     QApplication,
     QDockWidget,
     QFileDialog,
+    QInputDialog,
     QLabel,
     QMainWindow,
     QMenu,
@@ -28,7 +29,7 @@ from .. import __version__, tools
 from ..core.data import FrameSequence
 from ..core.demo import demo_graph
 from ..core.graph import GraphError, WorkflowGraph
-from ..core.groups import expand_workflow
+from ..core.groups import expand_workflow, load_group_preset, save_group_preset
 from ..core.registry import REGISTRY
 from ..core.scheduler import Scheduler, SchedulerHooks
 from ..paths import default_workspace
@@ -118,6 +119,16 @@ class MainWindow(QMainWindow):
         self.action_rerun_selected = self._action(
             "重跑选中节点（忽略缓存）", self.rerun_selected, "Ctrl+Shift+F5"
         )
+        self.action_group_create = self._action(
+            "创建节点组…", self.create_group, "Ctrl+G"
+        )
+        self.action_group_ungroup = self._action("打散节点组", self.ungroup_selected)
+        self.action_group_export = self._action(
+            "另存为节点组预设…", self.export_group_preset
+        )
+        self.action_group_import = self._action(
+            "添加节点组预设…", self.import_group_preset
+        )
         self.action_cancel = self._action("取消运行", self.cancel_run, "Ctrl+.", style.SP_MediaStop)
         self.action_cancel.setEnabled(False)
 
@@ -180,6 +191,12 @@ class MainWindow(QMainWindow):
         edit_menu.addSeparator()
         delete_action = edit_menu.addAction("删除选中")
         delete_action.triggered.connect(self.canvas.delete_selected)
+        edit_menu.addSeparator()
+        edit_menu.addAction(self.action_group_create)
+        edit_menu.addAction(self.action_group_ungroup)
+        edit_menu.addSeparator()
+        edit_menu.addAction(self.action_group_export)
+        edit_menu.addAction(self.action_group_import)
 
         self.view_menu = bar.addMenu("视图")
         self.view_menu.addAction(self.action_fit)
@@ -386,6 +403,79 @@ class MainWindow(QMainWindow):
             self._show_hint("没有选中的节点")
             return
         self._start_run(selected)
+
+    def create_group(self) -> None:
+        selected = self.canvas.selected_node_ids()
+        if not selected:
+            self._show_hint("先选择要分组的节点")
+            return
+        title, accepted = QInputDialog.getText(
+            self, "创建节点组", "节点组名称：", text="节点组"
+        )
+        if not accepted:
+            return
+        label = title.strip() or "节点组"
+        group_node = self.canvas.create_group(label)
+        if group_node is not None:
+            self._append_log("编辑", f"已创建节点组「{label}」")
+            self._show_hint(f"已创建节点组「{label}」")
+
+    def export_group_preset(self) -> None:
+        group = None
+        for node_id in self.canvas.selected_node_ids():
+            node = self.canvas.graph.nodes.get(node_id)
+            if node is not None and node.type in self.canvas.graph.groups:
+                group = self.canvas.graph.groups[node.type]
+                break
+        if group is None:
+            self._show_hint("先选择一个节点组节点")
+            return
+        if any(node.type in self.canvas.graph.groups for node in group.nodes):
+            self._show_hint("包含嵌套节点组的预设暂不支持导出")
+            return
+        directory = self.workspace / "groups"
+        directory.mkdir(parents=True, exist_ok=True)
+        filename, _ = QFileDialog.getSaveFileName(
+            self,
+            "另存为节点组预设",
+            str(directory / f"{group.label}.json"),
+            "节点组预设 (*.json)",
+        )
+        if not filename:
+            return
+        try:
+            path = save_group_preset(group, filename)
+        except OSError as exc:
+            QMessageBox.critical(self, "无法保存预设", str(exc))
+            return
+        self._append_log("编辑", f"已保存节点组预设: {path}")
+        self._show_hint("节点组预设已保存")
+
+    def import_group_preset(self) -> None:
+        filename, _ = QFileDialog.getOpenFileName(
+            self,
+            "添加节点组预设",
+            str(self.workspace / "groups"),
+            "节点组预设 (*.json);;所有文件 (*)",
+        )
+        if not filename:
+            return
+        try:
+            group = load_group_preset(filename)
+        except (OSError, GraphError, ValueError) as exc:
+            QMessageBox.critical(self, "无法读取预设", str(exc))
+            return
+        self.canvas.add_group_definition(group)
+        self._append_log("编辑", f"已添加节点组「{group.label}」")
+        self._show_hint(f"已添加节点组「{group.label}」")
+
+    def ungroup_selected(self) -> None:
+        count = self.canvas.ungroup()
+        if count:
+            self._append_log("编辑", f"已打散 {count} 个节点组")
+            self._show_hint("节点组已打散")
+        else:
+            self._show_hint("请选择要打散的节点组")
 
     def rerun_selected(self) -> None:
         selected = [

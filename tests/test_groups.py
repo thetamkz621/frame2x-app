@@ -11,7 +11,7 @@ from frame2x.core.graph import (
     NodeInstance,
     WorkflowGraph,
 )
-from frame2x.core.groups import expand_workflow
+from frame2x.core.groups import expand_workflow, load_group_preset, save_group_preset
 from frame2x.core.registry import VIDEO, NodeDefinition, NodeRegistry, ParamDef, PortDef
 from frame2x.core.scheduler import Scheduler
 
@@ -80,6 +80,13 @@ def test_group_json_round_trip(tmp_path):
     assert group.label == "链"
     assert group.inputs[0].node_id == "n1"
     assert [edge.to_dict() for edge in group.edges] == [Edge("n1", "out", "n2", "in").to_dict()]
+
+
+def test_group_preset_round_trip(tmp_path):
+    group = make_group()
+    path = save_group_preset(group, tmp_path / "preset.json")
+    loaded = load_group_preset(path)
+    assert loaded.to_dict() == group.to_dict()
 
 
 def test_version_one_files_still_load(tmp_path):

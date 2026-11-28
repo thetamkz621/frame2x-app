@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 from pathlib import Path
 
 from PySide6.QtCore import QLineF, QPointF, QRectF, Qt, QUrl, Signal
@@ -18,7 +19,16 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import QFrame, QGraphicsPathItem, QGraphicsView, QMenu
 
 from ..core.data import AudioData, FrameSequence, VideoData
-from ..core.graph import Edge, WorkflowGraph, check_connection
+from ..core.graph import (
+    Edge,
+    GroupDefinition,
+    GroupPort,
+    NodeInstance,
+    WorkflowGraph,
+    check_connection,
+    new_group_id,
+    new_node_id,
+)
 from ..core.registry import REGISTRY, NodeRegistry
 from . import theme
 from .commands import GraphSnapshotCommand
@@ -180,6 +190,189 @@ class NodeCanvas(QGraphicsView):
                 self.node_outputs.pop(node_id, None)
             self.rebuild()
         self._push_edit(before, "删除" if edges and not node_ids else "删除节点")
+
+    # -------------------------------------------------------------- group edit
+    def selected_node_ids(self) -> list[str]:
+        return [
+            item.node.id
+            for item in self._scene.selectedItems()
+            if isinstance(item, NodeItem)
+        ]
+
+    def create_group(self, label: str, node_ids: list[str] | None = None) -> str | None:
+        """Wrap the selected nodes into a group instance on the canvas."""
+        chosen = [
+            node_id
+            for node_id in dict.fromkeys(node_ids or self.selected_node_ids())
+            if node_id in self._graph.nodes
+        ]
+        if not chosen:
+            return None
+        before = self.snapshot()
+        selected = set(chosen)
+        graph = self._graph
+        inner_nodes = tuple(
+            NodeInstance(
+                node.id, node.type, (float(node.position[0]), float(node.position[1])),
+                dict(node.parameters),
+            )
+            for node in (graph.nodes[node_id] for node_id in chosen)
+        )
+        inner_edges = tuple(
+            edge
+            for edge in graph.edges
+            if edge.source_node in selected and edge.target_node in selected
+        )
+        incoming = [
+            edge
+            for edge in graph.edges
+            if edge.target_node in selected and edge.source_node not in selected
+        ]
+        outgoing = [
+            edge
+            for edge in graph.edges
+            if edge.source_node in selected and edge.target_node not in selected
+        ]
+
+        inputs: list[GroupPort] = []
+        input_edges: list[Edge] = []
+        for index, edge in enumerate(incoming):
+            definition = self.definition_for(graph.nodes[edge.target_node].type)
+            port = definition.input_port(edge.target_port) if definition else None
+            if port is None:
+                continue
+            inputs.append(
+                GroupPort(f"in{index}", port.label, port.type, edge.target_node, edge.target_port)
+            )
+            input_edges.append(edge)
+
+        outputs: list[GroupPort] = []
+        seen: set[tuple[str, str]] = set()
+        for edge in outgoing:
+            key = (edge.source_node, edge.source_port)
+            if key in seen:
+                continue
+            seen.add(key)
+            definition = self.definition_for(graph.nodes[edge.source_node].type)
+            port = definition.output_port(edge.source_port) if definition else None
+            if port is None:
+                continue
+            outputs.append(
+                GroupPort(f"out{len(outputs)}", port.label, port.type, *key)
+            )
+
+        positions = [graph.nodes[node_id].position for node_id in chosen]
+        center_x = sum(position[0] for position in positions) / len(positions)
+        center_y = sum(position[1] for position in positions) / len(positions)
+        group_id = new_group_id()
+        graph.groups[group_id] = GroupDefinition(
+            id=group_id,
+            label=label or "节点组",
+            description=f"由 {len(chosen)} 个节点组成",
+            inputs=tuple(inputs),
+            outputs=tuple(outputs),
+            nodes=inner_nodes,
+            edges=inner_edges,
+        )
+        for node_id in chosen:
+            graph.remove_node(node_id)
+        node = graph.add_node(group_id, position=(center_x, center_y))
+        for port, edge in zip(inputs, input_edges):
+            graph.edges.append(Edge(edge.source_node, edge.source_port, node.id, port.id))
+        for edge in outgoing:
+            port = next(
+                (p for p in outputs if (p.node_id, p.port_id) == (edge.source_node, edge.source_port)),
+                None,
+            )
+            if port is not None:
+                graph.edges.append(Edge(node.id, port.id, edge.target_node, edge.target_port))
+
+        self.rebuild()
+        item = self.node_items.get(node.id)
+        if item is not None:
+            item.setSelected(True)
+        self._push_edit(before, "创建节点组")
+        return node.id
+
+    def add_group_definition(self, group: GroupDefinition) -> str:
+        """Insert a group definition (for example from a preset) as a new node."""
+        before = self.snapshot()
+        definition = group
+        existing = self._graph.groups.get(group.id)
+        if existing is not None and existing.to_dict() != group.to_dict():
+            definition = replace(group, id=new_group_id())
+        self._graph.groups[definition.id] = definition
+        center = self.mapToScene(self.viewport().rect().center())
+        node = self._graph.add_node(
+            definition.id,
+            position=(center.x() - NodeItem.WIDTH / 2, center.y() - 80.0),
+        )
+        self.rebuild()
+        item = self.node_items.get(node.id)
+        if item is not None:
+            item.setSelected(True)
+        self._push_edit(before, "添加节点组")
+        return node.id
+
+    def ungroup(self, node_ids: list[str] | None = None) -> int:
+        """Replace group instances with their inner nodes and edges."""
+        chosen = [
+            node_id
+            for node_id in dict.fromkeys(node_ids or self.selected_node_ids())
+            if node_id in self._graph.nodes
+            and self._graph.nodes[node_id].type in self._graph.groups
+        ]
+        if not chosen:
+            return 0
+        before = self.snapshot()
+        ungrouped = 0
+        for group_node_id in chosen:
+            node = self._graph.nodes[group_node_id]
+            group = self._graph.groups[node.type]
+            incoming = [e for e in self._graph.edges if e.target_node == group_node_id]
+            outgoing = [e for e in self._graph.edges if e.source_node == group_node_id]
+            inner_positions = [inner.position for inner in group.nodes] or [(0.0, 0.0)]
+            center_x = sum(position[0] for position in inner_positions) / len(inner_positions)
+            center_y = sum(position[1] for position in inner_positions) / len(inner_positions)
+            offset_x = node.position[0] - center_x
+            offset_y = node.position[1] - center_y
+
+            id_map: dict[str, str] = {}
+            for inner in group.nodes:
+                new_id = new_node_id()
+                id_map[inner.id] = new_id
+                self._graph.add_node(
+                    inner.type,
+                    position=(inner.position[0] + offset_x, inner.position[1] + offset_y),
+                    parameters=dict(inner.parameters),
+                    node_id=new_id,
+                )
+            for edge in group.edges:
+                self._graph.edges.append(
+                    Edge(
+                        id_map[edge.source_node],
+                        edge.source_port,
+                        id_map[edge.target_node],
+                        edge.target_port,
+                    )
+                )
+            for edge in incoming:
+                port = next((p for p in group.inputs if p.id == edge.target_port), None)
+                if port is not None:
+                    self._graph.edges.append(
+                        Edge(edge.source_node, edge.source_port, id_map[port.node_id], port.port_id)
+                    )
+            for edge in outgoing:
+                port = next((p for p in group.outputs if p.id == edge.source_port), None)
+                if port is not None:
+                    self._graph.edges.append(
+                        Edge(id_map[port.node_id], port.port_id, edge.target_node, edge.target_port)
+                    )
+            self._graph.remove_node(group_node_id)
+            ungrouped += 1
+        self.rebuild()
+        self._push_edit(before, "打散节点组")
+        return ungrouped
 
     def connect_ports(
         self,
