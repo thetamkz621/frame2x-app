@@ -16,6 +16,7 @@ import dataclasses
 import hashlib
 import json
 import os
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -212,6 +213,17 @@ class OutputCache:
         self.workspace = Path(workspace)
         self.root = self.workspace / "cache"
         self.enabled = enabled
+        self._locks: dict[str, threading.Lock] = {}
+        self._locks_guard = threading.Lock()
+
+    def products_dir(self, key: str) -> Path:
+        """Directory that owns the artefacts of one cached result."""
+        return self.root / key / "products"
+
+    def lock(self, key: str) -> threading.Lock:
+        """Serialises execution of two nodes that produce the same key."""
+        with self._locks_guard:
+            return self._locks.setdefault(key, threading.Lock())
 
     def fingerprint(
         self, definition: NodeDefinition, parameters: dict, input_keys: dict[str, str]

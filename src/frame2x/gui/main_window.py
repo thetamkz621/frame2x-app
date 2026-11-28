@@ -111,6 +111,7 @@ class MainWindow(QMainWindow):
         self.action_zoom_out = self._action("缩小", self.canvas.zoom_out, "Ctrl+-")
         self.action_open_workspace = self._action("打开工作区", self.open_workspace)
         self.action_cleanup = self._action("清理中间产物…", self.cleanup_runs)
+        self.action_cleanup_cache = self._action("清理输出缓存…", self.cleanup_cache)
 
         self.action_theme_dark = QAction("深色模式", self)
         self.action_theme_dark.setCheckable(True)
@@ -152,6 +153,7 @@ class MainWindow(QMainWindow):
         file_menu.addSeparator()
         file_menu.addAction(self.action_open_workspace)
         file_menu.addAction(self.action_cleanup)
+        file_menu.addAction(self.action_cleanup_cache)
         file_menu.addSeparator()
         file_menu.addAction(self.action_quit)
 
@@ -544,13 +546,46 @@ class MainWindow(QMainWindow):
             self,
             "清理中间产物",
             f"将删除以下目录中的全部中间帧和临时视频：\n{runs_dir}\n\n"
-            "已输出的最终视频不会被删除。确定继续？",
+            "已输出的最终视频和输出缓存不会被删除。确定继续？",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
         )
         if reply != QMessageBox.StandardButton.Yes:
             return
+        failures = self._clear_directory(runs_dir)
+        self._append_log(
+            "工作区",
+            "已清理中间产物" + (f"（{failures} 项失败）" if failures else ""),
+        )
+        self._show_hint("中间产物已清理")
+
+    def cleanup_cache(self) -> None:
+        if self._running:
+            self._show_hint("运行期间不能清理输出缓存")
+            return
+        cache_dir = self.workspace / "cache"
+        if not cache_dir.is_dir() or not any(cache_dir.iterdir()):
+            self._show_hint("没有需要清理的缓存")
+            return
+        reply = QMessageBox.question(
+            self,
+            "清理输出缓存",
+            f"将删除以下目录中的全部缓存结果：\n{cache_dir}\n\n"
+            "下次运行会重新执行所有节点；已输出的最终视频不会被删除。确定继续？",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+        failures = self._clear_directory(cache_dir)
+        self._append_log(
+            "工作区",
+            "已清理输出缓存" + (f"（{failures} 项失败）" if failures else ""),
+        )
+        self._show_hint("输出缓存已清理")
+
+    @staticmethod
+    def _clear_directory(directory) -> int:
         failures = 0
-        for child in list(runs_dir.iterdir()):
+        for child in list(directory.iterdir()):
             try:
                 if child.is_dir():
                     shutil.rmtree(child)
@@ -558,11 +593,7 @@ class MainWindow(QMainWindow):
                     child.unlink()
             except OSError:
                 failures += 1
-        self._append_log(
-            "工作区",
-            "已清理中间产物" + (f"（{failures} 项失败）" if failures else ""),
-        )
-        self._show_hint("中间产物已清理")
+        return failures
 
     # ------------------------------------------------------------------ misc
     def _show_about(self) -> None:

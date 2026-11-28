@@ -98,7 +98,8 @@ REGISTRY.register(
 执行器约定：
 
 - 参数和输入是提交时的快照，不修改 `NodeInstance`。
-- 文件写入 `ctx.work_dir` 或显式解析后的路径。
+- 文件写入 `ctx.work_dir` 或显式解析后的路径。启用缓存时 `ctx.work_dir` 指向
+  `cache/<key>/products/`，不要假设它在 `runs/` 下。
 - 长任务检查 `ctx.check_cancel()`，外部命令优先使用 `run_process`。
 - 可预期失败抛 `ExecutionError`；不要抛出裸异常。
 - GPU 节点设置 `gpu = True`，调度器会串行化。

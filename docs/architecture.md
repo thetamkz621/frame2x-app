@@ -92,6 +92,7 @@ Nodes（不依赖 Qt）            内置节点的定义与执行器
 1. 对目标子图做校验和拓扑排序。
 2. 在提交节点时快照参数和上游输出。
 3. 计算缓存键并查询 `<workspace>/cache/<key>/manifest.json`；命中且产物未变则不执行。
+   未命中时把节点的工作目录指向 `cache/<key>/products/`，产物直接写在那里。
 4. 就绪节点提交到线程池，默认最多 3 个并发。
 5. GPU 节点（RIFE / Real-CUGAN）通过全局信号量串行执行，默认并发 1。
 6. 汇总 `RunReport`。
@@ -115,8 +116,10 @@ Nodes（不依赖 Qt）            内置节点的定义与执行器
 输出缓存以节点类型、有效参数、输入文件状态、上游缓存键、程序版本和节点声明的外部
 程序指纹（`NodeDefinition.tools`）计算 SHA-256 键。清单记录参数、输入键和类型化输出；
 读取时要求清单格式/版本匹配、每个产物仍存在且大小与修改时间未变，否则视为未命中。
-缓存读写失败只记日志，不影响运行；`Scheduler(use_cache=False)` 或
-`frame2x-run --no-cache` 可强制重新执行。
+临时节点的产物写在 `cache/<key>/products/`，因此清理 `runs/` 不影响缓存；编码等
+持久输出仍写到用户指定的路径。同一张图里两个完全相同的节点共享键，调度器用按键锁
+让第一个执行、第二个复用清单。缓存读写失败只记日志，不影响运行；
+`Scheduler(use_cache=False)` 或 `frame2x-run --no-cache` 可强制重新执行。
 
 外部进程由 `core/executor.py` 统一启动：
 
@@ -134,7 +137,8 @@ Nodes（不依赖 Qt）            内置节点的定义与执行器
 ```text
 <workspace>/
   runs/<run-id>/<node-id>/   中间帧、音频、临时视频、ffconcat 列表
-  cache/<key>/manifest.json  节点结果清单（产物仍位于 runs/ 或输出目录）
+  cache/<key>/manifest.json  参数、输入键与类型化输出
+  cache/<key>/products/      该结果的中间产物（拆帧、RIFE、CUGAN 等）
   outputs/                   编码节点默认输出
   tmp/
 ```
@@ -143,8 +147,8 @@ Nodes（不依赖 Qt）            内置节点的定义与执行器
 不覆盖上一次的中间产物。
 
 `NodeDefinition.lifetime` 标记 temporary / persistent / manual，当前仅作元数据，
-不自动清理。用户可通过「清理中间产物…」删除 `runs/`；缓存清单仍在，但中间产物
-缺失后会被判定为未命中并重新执行。
+不自动清理。用户可通过「清理中间产物…」删除 `runs/`，缓存产物位于
+`cache/<key>/products/`，不受影响；「清理输出缓存…」删除 `cache/`，下次运行重新执行。
 
 ## 6. 内置节点
 
@@ -223,6 +227,6 @@ vendor/device ID。枚举顺序与 ncnn 的 `-g` 下标一致。
 - 失败只阻断下游，独立分支继续。
 - 取消应终止外部进程树。
 
-当前未实现：将缓存产物写入独立目录（现阶段仍指向 `runs/`，清理后缓存失效）、
-仅重跑单个节点、Undo/Redo、节点组、Fork、执行历史、自动清理、自定义命令节点、
-音频处理节点、VFR 专门处理、分块流水线和按设备区分的并发调度。
+当前未实现：仅重跑单个节点、缓存的自动淘汰/容量上限、Undo/Redo、节点组、Fork、
+执行历史、自动清理、自定义命令节点、音频处理节点、VFR 专门处理、分块流水线和
+按设备区分的并发调度。

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 
 from frame2x.core import cache as cache_module
 from frame2x.core.cache import OutputCache, fingerprint
@@ -194,7 +195,7 @@ class FileExecutor(NodeExecutor):
         self.calls = calls
 
     def run(self, node, parameters, inputs, ctx: ExecutionContext) -> dict:
-        target = ctx.workspace / f"{node.id}.bin"
+        target = ctx.work_dir / "out.bin"
         target.write_bytes(b"result")
         self.calls.append(node.id)
         return {"out": VideoData(path=target)}
@@ -239,6 +240,41 @@ def test_second_run_is_served_from_cache(tmp_path):
     assert all(record.state is NodeState.CACHED for record in second.records.values())
     assert "out" in second.outputs["c"]
     assert second.outputs["a"]["out"].path.exists()
+
+
+def test_products_live_inside_the_cache_entry(tmp_path):
+    calls: list[str] = []
+    registry, graph = build_chain(calls)
+    report = Scheduler(registry=registry, workspace=tmp_path).run(graph)
+    output = report.outputs["a"]["out"].path
+    assert (tmp_path / "cache") in output.parents
+    assert output.parent.name == "products"
+    assert not list((tmp_path / "runs").glob("*/*"))
+
+
+def test_cache_survives_deleting_run_directories(tmp_path):
+    calls: list[str] = []
+    registry, graph = build_chain(calls)
+    Scheduler(registry=registry, workspace=tmp_path).run(graph)
+    calls.clear()
+
+    shutil.rmtree(tmp_path / "runs")
+    report = Scheduler(registry=registry, workspace=tmp_path).run(graph)
+    assert calls == []
+    assert all(record.state is NodeState.CACHED for record in report.records.values())
+
+
+def test_identical_nodes_share_one_execution(tmp_path):
+    calls: list[str] = []
+    registry, _ = build_chain(calls)
+    graph = WorkflowGraph()
+    graph.add_node("task", node_id="a")
+    graph.add_node("task", node_id="b")
+    report = Scheduler(registry=registry, workspace=tmp_path, max_workers=2).run(graph)
+    assert len(calls) == 1
+    assert report.records["a"].state is NodeState.SUCCEEDED
+    assert report.records["b"].state is NodeState.SUCCEEDED
+    assert report.outputs["a"]["out"].path == report.outputs["b"]["out"].path
 
 
 def test_changed_parameter_reruns_only_that_node_and_downstream(tmp_path):

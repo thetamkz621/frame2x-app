@@ -6,7 +6,9 @@ through plain callbacks so the GUI stays decoupled from the engine.
 
 Results are looked up in the output cache before a node is submitted: a valid
 manifest turns the node into CACHED without starting any external process, and
-successful nodes write their manifest for the next run.
+successful nodes write their manifest for the next run. Artefacts of a cached
+node are produced inside its cache entry, so clearing the run directories no
+longer invalidates the cache.
 
 Node parameters and upstream outputs are snapshotted on the scheduler thread
 before a node is submitted, so editing the graph while a run is in progress can
@@ -190,9 +192,6 @@ class Scheduler:
         cancelled_nodes: set[str] = set()
         cache = OutputCache(workspace, enabled=self.use_cache)
         node_keys: dict[str, str] = {}
-        # node_id -> (key, definition, parameters, input keys); a manifest is
-        # only written after the node actually succeeds.
-        cache_jobs: dict[str, tuple[str, object, dict, dict[str, str]]] = {}
         finished_states = {NodeState.SUCCEEDED, NodeState.CACHED}
 
         def mark_cancelled(node_id: str) -> None:
@@ -261,7 +260,7 @@ class Scheduler:
                         continue
                     key = (
                         cache.fingerprint(definition, parameters, input_keys)
-                        if all(input_keys.values())
+                        if cache.enabled and all(input_keys.values())
                         else ""
                     )
                     cached = cache.load(key)
@@ -278,7 +277,9 @@ class Scheduler:
                         )
                         progressed = True
                         continue
-                    cache_jobs[node_id] = (key, definition, parameters, input_keys)
+                    node_keys[node_id] = key
+                    work_dir = cache.products_dir(key) if key else run_dir / node_id
+                    cache_job = (cache, key, input_keys) if key else None
                     record.state = NodeState.RUNNING
                     record.started_at = time.monotonic()
                     record.message = "执行中"
@@ -290,8 +291,9 @@ class Scheduler:
                         definition,
                         parameters,
                         inputs,
-                        run_dir,
+                        work_dir,
                         workspace,
+                        cache_job,
                     )
                     running[future] = node_id
 
@@ -337,23 +339,6 @@ class Scheduler:
                     else:
                         record.outputs = result or {}
                         outputs[node_id] = record.outputs
-                        job = cache_jobs.pop(node_id, None)
-                        if job is not None:
-                            job_key, job_definition, job_parameters, job_inputs = job
-                            node_keys[node_id] = job_key
-                            if record.outputs:
-                                try:
-                                    cache.store(
-                                        job_key,
-                                        job_definition,
-                                        job_parameters,
-                                        job_inputs,
-                                        record.outputs,
-                                    )
-                                except (OSError, UncacheableError) as exc:
-                                    self.hooks.emit_log(
-                                        node_id, record.label, f"缓存未写入: {exc}"
-                                    )
                         record.state = NodeState.SUCCEEDED
                         record.message = summarize_outputs(record.outputs) or "完成"
                         self.hooks.progress(node_id, 1.0)
@@ -384,20 +369,41 @@ class Scheduler:
         )
 
     # ------------------------------------------------------------------ node
-    def _execute_node(self, node, definition, parameters, inputs, run_dir, workspace) -> dict:
+    def _execute_node(
+        self, node, definition, parameters, inputs, work_dir, workspace, cache_job
+    ) -> dict:
         if definition.executor is None:
             raise ExecutionError(f"节点 {definition.label} 没有执行器")
         ctx = ExecutionContext(
             node_id=node.id,
             label=definition.label,
-            work_dir=run_dir / node.id,
+            work_dir=work_dir,
             workspace=workspace,
             cancel_event=self._cancel,
             log=lambda message: self.hooks.emit_log(node.id, definition.label, message),
             progress=lambda value: self.hooks.progress(node.id, value),
         )
-        executor = definition.executor()
-        if getattr(executor, "gpu", False):
-            with self.gpu_semaphore:
-                return executor.run(node, parameters, inputs, ctx)
-        return executor.run(node, parameters, inputs, ctx)
+
+        def execute() -> dict:
+            executor = definition.executor()
+            if getattr(executor, "gpu", False):
+                with self.gpu_semaphore:
+                    return executor.run(node, parameters, inputs, ctx)
+            return executor.run(node, parameters, inputs, ctx)
+
+        if cache_job is None:
+            return execute()
+        cache, key, input_keys = cache_job
+        # Two identical nodes in one graph share a key and therefore a product
+        # directory: let the first one run and reuse its manifest afterwards.
+        with cache.lock(key):
+            existing = cache.load(key)
+            if existing is not None:
+                ctx.log("命中输出缓存，复用已有产物")
+                return existing
+            result = execute()
+            try:
+                cache.store(key, definition, parameters, input_keys, result)
+            except (OSError, UncacheableError) as exc:
+                ctx.log(f"缓存未写入: {exc}")
+            return result
