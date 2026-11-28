@@ -428,16 +428,20 @@ class NodeItem(QGraphicsObject):
         painter.setFont(footer_font)
         painter.setPen(QColor(theme.TEXT_MUTED))
         metrics = QFontMetrics(footer_font)
-        message = self._message or {
-            "idle": "就绪",
+        message = self._message or (
+            "右键添加/管理端点"
+            if self.node.type in (GROUP_INPUT_NODE, GROUP_OUTPUT_NODE)
+            else {
+                "idle": "就绪",
             "queued": "等待执行",
             "running": "执行中…",
             "succeeded": "完成",
             "cached": "缓存命中",
             "failed": "失败",
             "cancelled": "已取消",
-            "blocked": "已阻断",
-        }.get(self._status, "")
+                "blocked": "已阻断",
+            }.get(self._status, "")
+        )
         message = metrics.elidedText(message, Qt.TextElideMode.ElideRight, int(self.WIDTH) - 22)
         painter.drawText(
             QRectF(11.0, self._height - self.FOOTER_H + 2.0, self.WIDTH - 22.0, 14.0),
