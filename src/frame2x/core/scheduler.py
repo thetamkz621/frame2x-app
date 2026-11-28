@@ -31,6 +31,7 @@ from .cache import OutputCache, UncacheableError
 from .data import AudioData, FrameSequence, VideoData
 from .executor import ExecutionContext, ExecutionError, NodeCancelled
 from .graph import GraphError, WorkflowGraph
+from .groups import expand_workflow
 from .registry import REGISTRY, NodeRegistry
 
 NodeStateCallback = Callable[[str, str, str], None]
@@ -169,6 +170,14 @@ class Scheduler:
         for edge in graph.edges:
             if edge.source_node not in graph.nodes or edge.target_node not in graph.nodes:
                 raise GraphError("工作流包含指向不存在节点的连接")
+
+        if graph.groups:
+            expanded, target_map = expand_workflow(graph)
+            mapped: list[str] = []
+            for target in targets:
+                mapped.extend(target_map.get(target, [target]))
+            graph = expanded
+            targets = sorted(set(mapped))
 
         selected = graph.ancestors(targets)
         forced = {node_id for node_id in force if node_id in selected}

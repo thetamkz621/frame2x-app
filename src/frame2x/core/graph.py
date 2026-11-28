@@ -14,8 +14,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from .registry import NodeDefinition, PortDef
+
 FORMAT_NAME = "frame2x.workflow"
-FORMAT_VERSION = 1
+FORMAT_VERSION = 2
 
 
 class GraphError(RuntimeError):
@@ -24,6 +26,10 @@ class GraphError(RuntimeError):
 
 def new_node_id() -> str:
     return "n" + uuid.uuid4().hex[:8]
+
+
+def new_group_id() -> str:
+    return "g" + uuid.uuid4().hex[:8]
 
 
 @dataclass
@@ -77,10 +83,93 @@ class Edge:
         )
 
 
+@dataclass(frozen=True)
+class GroupPort:
+    """One exposed port of a group, mapped to an inner node port."""
+
+    id: str
+    label: str
+    type: str
+    node_id: str
+    port_id: str
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "label": self.label,
+            "type": self.type,
+            "node_id": self.node_id,
+            "port_id": self.port_id,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict) -> GroupPort:
+        return cls(
+            id=str(data["id"]),
+            label=str(data.get("label", data["id"])),
+            type=str(data["type"]),
+            node_id=str(data["node_id"]),
+            port_id=str(data["port_id"]),
+        )
+
+
+@dataclass
+class GroupDefinition:
+    """A reusable subgraph exposed as a single node type."""
+
+    id: str
+    label: str
+    description: str = ""
+    color: str = "#6f5f8f"
+    inputs: tuple[GroupPort, ...] = ()
+    outputs: tuple[GroupPort, ...] = ()
+    nodes: tuple[NodeInstance, ...] = ()
+    edges: tuple[Edge, ...] = ()
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "label": self.label,
+            "description": self.description,
+            "color": self.color,
+            "inputs": [port.to_dict() for port in self.inputs],
+            "outputs": [port.to_dict() for port in self.outputs],
+            "nodes": [node.to_dict() for node in self.nodes],
+            "edges": [edge.to_dict() for edge in self.edges],
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict) -> GroupDefinition:
+        return cls(
+            id=str(data["id"]),
+            label=str(data.get("label", data["id"])),
+            description=str(data.get("description", "")),
+            color=str(data.get("color", "#6f5f8f")),
+            inputs=tuple(GroupPort.from_dict(raw) for raw in data.get("inputs") or []),
+            outputs=tuple(GroupPort.from_dict(raw) for raw in data.get("outputs") or []),
+            nodes=tuple(NodeInstance.from_dict(raw) for raw in data.get("nodes") or []),
+            edges=tuple(Edge.from_dict(raw) for raw in data.get("edges") or []),
+        )
+
+    def as_definition(self) -> NodeDefinition:
+        """Present the group to the editor like a built-in node definition."""
+        return NodeDefinition(
+            type=self.id,
+            label=self.label,
+            category="节点组",
+            description=self.description,
+            inputs=tuple(PortDef(p.id, p.label, p.type) for p in self.inputs),
+            outputs=tuple(PortDef(p.id, p.label, p.type) for p in self.outputs),
+            color=self.color,
+            lifetime="temporary",
+        )
+
+
 @dataclass
 class WorkflowGraph:
     nodes: dict[str, NodeInstance] = field(default_factory=dict)
     edges: list[Edge] = field(default_factory=list)
+    groups: dict[str, GroupDefinition] = field(default_factory=dict)
 
     # ------------------------------------------------------------------ edit
     def add_node(
@@ -202,20 +291,27 @@ class WorkflowGraph:
         return order
 
     # ------------------------------------------------------------------ validation
+    def definition_for(self, node_type: str, registry) -> NodeDefinition | None:
+        group = self.groups.get(node_type)
+        if group is not None:
+            return group.as_definition()
+        return registry.get(node_type)
+
     def validate(self, registry) -> list[str]:
         errors: list[str] = []
         for node in self.nodes.values():
-            definition = registry.get(node.type)
-            if definition is None:
+            if self.definition_for(node.type, registry) is None:
                 errors.append(f"未知的节点类型: {node.type}")
+        for group in self.groups.values():
+            errors.extend(self._validate_group(group, registry))
         for edge in self.edges:
             source = self.nodes.get(edge.source_node)
             target = self.nodes.get(edge.target_node)
             if source is None or target is None:
                 errors.append("连接引用了不存在的节点")
                 continue
-            source_def = registry.get(source.type)
-            target_def = registry.get(target.type)
+            source_def = self.definition_for(source.type, registry)
+            target_def = self.definition_for(target.type, registry)
             if source_def is None or target_def is None:
                 continue
             source_port = source_def.output_port(edge.source_port)
@@ -238,7 +334,7 @@ class WorkflowGraph:
                 errors.append(f"输入端口被重复连接: {edge.target_node}.{edge.target_port}")
             seen_inputs.add(key)
         for node in self.nodes.values():
-            definition = registry.get(node.type)
+            definition = self.definition_for(node.type, registry)
             if definition is None:
                 continue
             incoming = self.incoming(node.id)
@@ -251,6 +347,32 @@ class WorkflowGraph:
             errors.append(str(exc))
         return errors
 
+    def _validate_group(self, group: GroupDefinition, registry) -> list[str]:
+        errors: list[str] = []
+        inner = {node.id for node in group.nodes}
+        for port in (*group.inputs, *group.outputs):
+            if port.node_id not in inner:
+                errors.append(f"节点组「{group.label}」的端口 {port.id} 引用了不存在的内部节点")
+                continue
+            node = next(node for node in group.nodes if node.id == port.node_id)
+            definition = self.definition_for(node.type, registry)
+            if definition is None:
+                errors.append(f"节点组「{group.label}」包含未知节点类型: {node.type}")
+                continue
+            mapped = (
+                definition.input_port(port.port_id)
+                if port in group.inputs
+                else definition.output_port(port.port_id)
+            )
+            if mapped is None:
+                errors.append(f"节点组「{group.label}」的端口 {port.id} 映射到不存在的端口")
+            elif mapped.type != port.type:
+                errors.append(f"节点组「{group.label}」的端口 {port.id} 类型不一致")
+        for node in group.nodes:
+            if self.definition_for(node.type, registry) is None:
+                errors.append(f"节点组「{group.label}」包含未知节点类型: {node.type}")
+        return errors
+
     def check(self, registry) -> None:
         errors = self.validate(registry)
         if errors:
@@ -258,12 +380,17 @@ class WorkflowGraph:
 
     # ------------------------------------------------------------------ io
     def to_dict(self) -> dict:
-        return {
+        data = {
             "format": FORMAT_NAME,
             "version": FORMAT_VERSION,
             "nodes": [node.to_dict() for node in self.nodes.values()],
             "edges": [edge.to_dict() for edge in self.edges],
         }
+        if self.groups:
+            data["groups"] = [
+                group.to_dict() for _, group in sorted(self.groups.items())
+            ]
+        return data
 
     @classmethod
     def from_dict(cls, data: dict) -> WorkflowGraph:
@@ -279,6 +406,11 @@ class WorkflowGraph:
         for raw in data.get("edges") or []:
             edge = Edge.from_dict(raw)
             graph.edges.append(edge)
+        for raw in data.get("groups") or []:
+            group = GroupDefinition.from_dict(raw)
+            if group.id in graph.groups:
+                raise GraphError(f"节点组 ID 重复: {group.id}")
+            graph.groups[group.id] = group
         return graph
 
     def save(self, path: str | Path) -> Path:
@@ -308,8 +440,8 @@ def check_connection(
         return "连接引用了不存在的节点"
     if source_node == target_node:
         return "节点不能连接到自身"
-    source_def = registry.get(source.type)
-    target_def = registry.get(target.type)
+    source_def = graph.definition_for(source.type, registry)
+    target_def = graph.definition_for(target.type, registry)
     if source_def is None or target_def is None:
         return "节点类型未注册"
     out_port = source_def.output_port(source_port)
