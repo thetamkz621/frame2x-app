@@ -121,6 +121,26 @@ def load_group_preset(path: str | Path) -> GroupDefinition:
     return GroupDefinition.from_dict(raw)
 
 
+def resolve_group_output(
+    graph: WorkflowGraph,
+    instance_id: str,
+    group: GroupDefinition,
+    port_id: str,
+) -> tuple[str, str] | None:
+    """Map a group output port to the flattened node id and port that produce it."""
+    port = next((item for item in group.outputs if item.id == port_id), None)
+    if port is None:
+        return None
+    inner = next((node for node in group.nodes if node.id == port.node_id), None)
+    if inner is None:
+        return None
+    flat_id = f"{instance_id}{SEPARATOR}{inner.id}"
+    nested = graph.groups.get(inner.type)
+    if nested is None:
+        return flat_id, port.port_id
+    return resolve_group_output(graph, flat_id, nested, port.port_id)
+
+
 def expand_workflow(graph: WorkflowGraph) -> tuple[WorkflowGraph, dict[str, list[str]]]:
     """Flatten group nodes and return the run targets for every top-level node."""
     if not graph.groups:

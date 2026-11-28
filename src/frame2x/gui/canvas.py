@@ -29,6 +29,7 @@ from ..core.graph import (
     new_group_id,
     new_node_id,
 )
+from ..core.groups import resolve_group_output
 from ..core.registry import REGISTRY, NodeRegistry
 from . import theme
 from .commands import GraphSnapshotCommand
@@ -634,21 +635,35 @@ class NodeCanvas(QGraphicsView):
         self.node_outputs = dict(outputs)
 
     def open_output(self, node_id: str) -> None:
-        outputs = self.node_outputs.get(node_id)
+        outputs = dict(self.node_outputs.get(node_id) or {})
+        node = self._graph.nodes.get(node_id)
+        group = self._graph.groups.get(node.type) if node is not None else None
+        if not outputs and group is not None:
+            for port in group.outputs:
+                target = resolve_group_output(self._graph, node_id, group, port.id)
+                value = self.node_outputs.get(target[0], {}).get(target[1]) if target else None
+                if value is not None:
+                    outputs[port.id] = value
         if not outputs:
             self.status_message.emit("该节点还没有可打开的输出")
             return
         for value in outputs.values():
-            if isinstance(value, AudioData):
-                QDesktopServices.openUrl(QUrl.fromLocalFile(str(value.path)))
-                return
-            if isinstance(value, FrameSequence):
-                QDesktopServices.openUrl(QUrl.fromLocalFile(str(value.directory)))
-                return
-            if isinstance(value, VideoData):
-                QDesktopServices.openUrl(QUrl.fromLocalFile(str(value.path)))
+            if self._open_value(value):
                 return
         self.status_message.emit("该节点的输出无法直接打开")
+
+    @staticmethod
+    def _open_value(value) -> bool:
+        if isinstance(value, AudioData):
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(value.path)))
+            return True
+        if isinstance(value, FrameSequence):
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(value.directory)))
+            return True
+        if isinstance(value, VideoData):
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(value.path)))
+            return True
+        return False
 
     def request_run_node(self, node_id: str) -> None:
         self.run_node_requested.emit(node_id)

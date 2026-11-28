@@ -437,6 +437,21 @@ def test_group_node_renders_ports_and_is_addable(app):
         close_window(window)
 
 
+def test_group_preview_uses_the_inner_frame_output(app, tmp_path):
+    window = MainWindow()
+    try:
+        window.show()
+        app.processEvents()
+        frames = make_frame_sequence(tmp_path / "frames")
+        window.canvas.set_graph(make_group_graph())
+        window.canvas.node_outputs = {"group::split": {"frames": frames}}
+        window.canvas.node_items["group"].setSelected(True)
+        app.processEvents()
+        assert "1 帧" in window.preview_panel.detail.text()
+    finally:
+        close_window(window)
+
+
 def test_group_state_aggregation(app):
     from types import SimpleNamespace
 

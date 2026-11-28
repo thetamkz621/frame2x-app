@@ -29,7 +29,12 @@ from .. import __version__, tools
 from ..core.data import FrameSequence
 from ..core.demo import demo_graph
 from ..core.graph import GraphError, WorkflowGraph
-from ..core.groups import expand_workflow, load_group_preset, save_group_preset
+from ..core.groups import (
+    expand_workflow,
+    load_group_preset,
+    resolve_group_output,
+    save_group_preset,
+)
 from ..core.registry import REGISTRY
 from ..core.scheduler import Scheduler, SchedulerHooks
 from ..paths import default_workspace
@@ -338,6 +343,21 @@ class MainWindow(QMainWindow):
         frames = next(
             (value for value in outputs.values() if isinstance(value, FrameSequence)), None
         )
+        if frames is None:
+            group = self.canvas.graph.groups.get(item.node.type)
+            if group is not None:
+                for port in group.outputs:
+                    target = resolve_group_output(
+                        self.canvas.graph, item.node.id, group, port.id
+                    )
+                    value = (
+                        self.canvas.node_outputs.get(target[0], {}).get(target[1])
+                        if target
+                        else None
+                    )
+                    if isinstance(value, FrameSequence):
+                        frames = value
+                        break
         if frames is None:
             message = "该节点没有帧序列输出" if outputs else "运行后显示该节点的首帧"
             self.preview_panel.show_message(message)

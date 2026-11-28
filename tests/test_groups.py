@@ -11,7 +11,12 @@ from frame2x.core.graph import (
     NodeInstance,
     WorkflowGraph,
 )
-from frame2x.core.groups import expand_workflow, load_group_preset, save_group_preset
+from frame2x.core.groups import (
+    expand_workflow,
+    load_group_preset,
+    resolve_group_output,
+    save_group_preset,
+)
 from frame2x.core.registry import VIDEO, NodeDefinition, NodeRegistry, ParamDef, PortDef
 from frame2x.core.scheduler import Scheduler
 
@@ -115,6 +120,13 @@ def test_expansion_rewires_boundary_edges():
         ("group::n2", "out", "sink", "in"),
     }
     assert targets["group"] == ["group::n2"]
+
+
+def test_group_output_resolves_to_the_inner_node():
+    graph = make_outer()
+    target = resolve_group_output(graph, "group", graph.groups["g1"], "out")
+    assert target == ("group::n2", "out")
+    assert resolve_group_output(graph, "group", graph.groups["g1"], "missing") is None
 
 
 def test_nested_groups_expand_with_compound_ids():
