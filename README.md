@@ -1,0 +1,180 @@
+# frame2x-app
+
+frame2x-app 是一个节点式视频处理桌面应用。工作流由视频输入、视频拆分、RIFE 插帧、
+Real-CUGAN 超分和视频编码等节点组成，可编辑、保存并执行 DAG。
+
+默认链路：
+
+```text
+视频输入 → 视频拆分 → RIFE 插帧 → Real-CUGAN 超分 → 视频编码
+```
+
+## 功能
+
+- 节点式工作流编辑：拖动、缩放、框选、连线、改线、删除。
+- 节点参数在画布上直接编辑；视频输入选择文件后即时显示格式信息。
+- 端口按类型连接，支持 Video、FrameSequence、Audio 三种数据类型。
+- DAG 拓扑校验、失败阻断、取消运行、进度和日志。
+- 视频拆分同时输出帧序列和独立音轨；编码节点默认直接复制音轨。
+- 深色 / 浅色主题，可在「视图 → 外观」切换并记住选择。
+- ncnn 节点显示检测到的 Vulkan 设备名称。
+- 工作流保存为带版本号的 JSON；提供无界面执行入口。
+
+## 环境要求
+
+- Python 3.10+
+- FFmpeg / FFprobe
+- rife-ncnn-vulkan、realcugan-ncnn-vulkan 及模型
+- Vulkan 驱动；无独立 GPU 时可使用 CPU Vulkan，速度较慢
+
+## 安装
+
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install -e .
+```
+
+Windows：
+
+```bat
+py -m venv .venv
+.venv\Scripts\python -m pip install -e .
+```
+
+依赖版本在 `pyproject.toml` 中固定，并提供完整锁文件。需要可复现环境时：
+
+```bash
+.venv/bin/python -m pip install -r requirements-dev.lock
+.venv/bin/python -m pip install -e . --no-deps
+```
+
+## 运行
+
+```bash
+frame2x-app      # 启动 GUI
+frame2x          # 兼容命令，等同于 frame2x-app
+frame2x-run      # 无界面运行工作流
+```
+
+也可以直接运行模块：
+
+```bash
+.venv/bin/python -m frame2x
+```
+
+## 外部工具
+
+查找顺序：
+
+1. 环境变量 `FRAME2X_FFMPEG`、`FRAME2X_FFPROBE`、`FRAME2X_RIFE`、`FRAME2X_REALCUGAN`
+2. 仓库下的 `tools/` 或 `.tools/`
+3. 系统 `PATH`
+
+推荐目录结构：
+
+```text
+tools/
+  ffmpeg-*/bin/ffmpeg
+  ffmpeg-*/bin/ffprobe
+  rife-ncnn-vulkan-*/
+    rife-ncnn-vulkan
+    rife-v4.6/
+  realcugan-ncnn-vulkan-*/
+    realcugan-ncnn-vulkan
+    models-se/
+    models-pro/
+```
+
+模型目录从可执行文件同级目录自动扫描。工具或模型缺失时，节点会给出明确错误。
+
+## 快速开始
+
+1. 启动后载入示例工作流。
+2. 在「视频输入」节点选择视频；节点会显示分辨率、帧率、时长、编码和音频信息。
+3. 按 **F5** 运行全部，或选中节点后按 **Shift+F5** 运行到该节点。
+4. 运行完成后双击节点打开输出。
+5. 使用「文件 → 保存」保存工作流 JSON。
+
+编码节点默认输出到 `outputs/encoded.mp4`。相对路径相对于工作区解析。
+
+「视频拆分」输出帧序列和音频两个端口。将音频输出接到编码节点的「音频输入」后，
+编码默认使用 `copy` 复用音轨；也可改为 AAC 重编码。
+
+## 画布操作
+
+| 操作 | 方式 |
+|---|---|
+| 添加节点 | 工具栏「＋ 添加节点」或右键画布 |
+| 连接 | 从输出端口拖到输入端口 |
+| 改线 | 从已连接的输入端口拖出，重新连接 |
+| 删除节点 / 连线 | 选中后按 Delete，或右键删除 |
+| 移动节点 | 拖动节点 |
+| 平移 / 缩放 | 中键拖动 / 滚轮 |
+| 框选 | 在空白处左键拖动 |
+| 适应视图 | Ctrl+0 |
+| 运行全部 / 运行选中 | F5 / Shift+F5 |
+| 取消运行 | Ctrl+. |
+
+节点参数修改后显示为 stale，下次运行生效。运行中的任务使用启动时的图和参数快照。
+
+## 工作区
+
+默认位置：
+
+- Linux：`$XDG_DATA_HOME/frame2x-app` 或 `~/.local/share/frame2x-app`
+- Windows：`%LOCALAPPDATA%\frame2x-app`
+- macOS：`~/Library/Application Support/frame2x-app`
+
+可用 `FRAME2X_WORKSPACE` 覆盖。
+
+每次运行在 `runs/<run-id>/<node-id>/` 下保存中间文件。应用不会自动删除它们；
+「文件 → 清理中间产物…」删除整个 `runs/` 目录，最终输出不受影响。
+
+## 无界面运行
+
+```bash
+frame2x-run workflow.json
+frame2x-run workflow.json --target <node-id> --workspace ./work
+```
+
+日志写入 stderr，退出码：成功 0，运行失败 1，文件或图错误 2。
+
+## 测试
+
+```bash
+.venv/bin/python -m pip install -e ".[dev]"
+.venv/bin/python -m pytest
+```
+
+默认测试包含图模型、调度器和 GUI offscreen 测试。真实工具端到端测试默认跳过：
+
+```bash
+FRAME2X_E2E=1 .venv/bin/python -m pytest tests/test_e2e.py
+```
+
+## 项目结构
+
+```text
+src/frame2x/
+  core/     图模型、注册表、数据对象、调度器、进程执行
+  nodes/    内置节点定义与执行器
+  gui/      PySide6 画布、节点、主窗口、主题
+  cli.py    无界面运行入口
+  tools.py  外部程序与模型发现
+  vulkan.py Vulkan 设备枚举
+tests/      单元测试、GUI offscreen 测试、端到端测试
+docs/       架构与开发文档
+```
+
+## 文档
+
+- [架构](docs/architecture.md)
+- [开发](docs/development.md)
+
+## 第三方工具与许可
+
+本仓库不包含 FFmpeg、RIFE、Real-CUGAN 的二进制、模型或权重，也不随仓库分发这些组件。
+使用时需自行获取，并遵守各项目及其构建版本的许可证。
+
+FFmpeg 的部分构建启用了 GPL 组件（如 libx264/libx265）。若计划分发包含 FFmpeg 的产品，
+需先确认所用构建的许可条款。

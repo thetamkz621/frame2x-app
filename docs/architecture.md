@@ -1,0 +1,217 @@
+# 架构
+
+## 1. 分层
+
+```text
+GUI / PySide6                 编辑、展示、运行观察
+  MainWindow
+  NodeCanvas / NodeItem / EdgeItem
+        │
+        │ WorkflowGraph + 回调
+        ▼
+Core（不依赖 Qt）             图模型、调度、数据、进程
+  graph / registry / data
+  executor / scheduler
+        │
+        ▼
+Nodes（不依赖 Qt）            内置节点的定义与执行器
+        │
+        ▼
+外部程序 · 文件系统 · 工作区
+```
+
+约束：
+
+1. `src/frame2x/core/` 和 `src/frame2x/nodes/` 不导入 PySide6。
+2. GUI 编辑 `WorkflowGraph`，不直接执行节点。
+3. 节点执行器不操作图形项，只通过 `ExecutionContext` 上报日志和进度。
+4. 工作流可脱离 GUI 保存、加载和运行。
+
+## 2. 图模型
+
+`WorkflowGraph` 是唯一数据源，包含 `NodeInstance` 和 `Edge`。
+
+- `NodeDefinition`：程序内置的节点类型定义，包含端口、参数、执行器、分类、颜色和
+  生命周期。定义不写入工作流文件。
+- `NodeInstance`：节点 ID、类型、画布位置和当前参数值。同一类型可有多个实例。
+- `Edge`：源节点/端口、目标节点/端口，全部使用稳定 ID。
+
+端口类型为 `video`、`frame_sequence`、`audio`。连接要求类型完全一致；每个输入端口
+最多一条边；连接前检查节点存在、端口存在、类型匹配和无环。
+
+参数由 `ParamDef` 描述，`kind` 支持 `text`、`path`、`int`、`float`、`choice`、`bool`。
+`choices` 可以是静态元组，也可以是返回元组的函数；后者用于延迟 Vulkan 设备枚举等
+昂贵操作，由 GUI 构建设备下拉框时求值。
+
+工作流 JSON：
+
+```json
+{
+  "format": "frame2x.workflow",
+  "version": 1,
+  "nodes": [
+    {"id": "n...", "type": "rife", "position": [600, 0], "parameters": {}}
+  ],
+  "edges": [
+    {"source_node": "n...", "source_port": "frames",
+     "target_node": "n...", "target_port": "frames"}
+  ]
+}
+```
+
+运行前对目标子图校验：类型已注册、端口存在且类型一致、必填输入已连接、无环。
+未参与本次运行的其他节点不会阻塞执行。
+
+## 3. 数据对象
+
+| 对象 | 内容 |
+|---|---|
+| `VideoData` | 路径、宽高、帧率、帧数、时长、是否有音轨、视频/音频编码 |
+| `FrameSequence` | 帧目录、帧率、宽高、帧数、编号规则、是否连续 |
+| `AudioData` | 音频路径、时长、编码、采样率、声道数 |
+
+节点之间传递数据对象，不传递裸路径。
+
+音频是独立数据流：
+
+- 「视频拆分」输出 `FrameSequence` 和 `AudioData` 两个产物；无音轨时音频输出为 `None`。
+- RIFE 和 Real-CUGAN 只处理帧序列。
+- 「视频编码」的可选音频输入接收 `AudioData`，默认以 `copy` 复用音轨，也可改为 AAC 重编码。
+- 拆分使用 `start` / `duration` 裁剪时，帧与音频使用相同范围。
+
+`FrameSequence` 扫描时识别文件编号是否连续：连续时编码使用 FFmpeg image2 输入，
+否则写入 `ffconcat` 列表回退。
+
+## 4. 执行引擎
+
+默认运行目标是所有终端节点（没有出边的节点）。选中节点运行或「运行到此节点」时，
+目标是该节点及其全部祖先。
+
+调度流程：
+
+1. 对目标子图做校验和拓扑排序。
+2. 在提交节点时快照参数和上游输出。
+3. 就绪节点提交到线程池，默认最多 3 个并发。
+4. GPU 节点（RIFE / Real-CUGAN）通过全局信号量串行执行，默认并发 1。
+5. 汇总 `RunReport`。
+
+节点状态：
+
+| 状态 | 含义 |
+|---|---|
+| idle | 未运行 |
+| queued | 已进入本次执行计划 |
+| running | 正在执行 |
+| succeeded | 成功并提交输出 |
+| failed | 执行失败 |
+| blocked | 上游失败或依赖未满足 |
+| cancelled | 用户取消 |
+
+上游失败只阻断下游，独立分支继续执行。只有成功节点的输出会被下游使用。
+取消会设置取消事件并终止外部进程树；未开始的节点标记为 cancelled。
+
+外部进程由 `core/executor.py` 统一启动：
+
+- 合并 stdout/stderr，按行写入节点日志。
+- 主线程每 100 ms 检查取消。
+- POSIX 使用独立进程组，先 SIGTERM，5 秒后 SIGKILL。
+- Windows 使用 `CREATE_NO_WINDOW`，取消时使用 `taskkill /T /F`。
+- FFmpeg 的 `-progress pipe:1` 输出被解析为进度并从日志中过滤。
+- RIFE / Real-CUGAN 不提供可靠进度，显示为运行中。
+
+## 5. 工作区
+
+`paths.default_workspace()` 使用平台数据目录，可由 `FRAME2X_WORKSPACE` 覆盖。
+
+```text
+<workspace>/
+  runs/<run-id>/<node-id>/   中间帧、音频、临时视频、ffconcat 列表
+  outputs/                   编码节点默认输出
+  tmp/
+```
+
+节点参数中的相对路径相对于工作区解析，日志输出绝对路径。每次运行使用新的 run-id，
+不覆盖上一次的中间产物。
+
+`NodeDefinition.lifetime` 标记 temporary / persistent / manual，当前仅作元数据，
+不自动清理。用户可通过「清理中间产物…」删除 `runs/`。
+
+## 6. 内置节点
+
+| 节点 | 输入 | 输出 | 说明 |
+|---|---|---|---|
+| 视频输入 | 无 | Video | ffprobe 读取元信息，不复制文件 |
+| 视频拆分 | Video | FrameSequence + Audio | FFmpeg 解码帧序列并复制音轨 |
+| RIFE 插帧 | FrameSequence | FrameSequence | 2x/4x；4x 为两遍 2x |
+| Real-CUGAN 超分 | FrameSequence | FrameSequence | 2x/3x/4x，降噪、tile、TTA |
+| 视频编码 | FrameSequence + 可选 Audio | Video | image2 或 concat；音频默认 copy |
+
+编码节点支持 libx265/libx264、preset、CRF、8/10-bit 像素格式、帧率覆盖和额外参数。
+libx264 与 10-bit 组合会在执行前拒绝。MP4/MOV 输出且音轨编码不能直接复制时会提示
+改用 AAC 或 `.mkv`。
+
+## 7. 节点编辑器
+
+编辑器基于 `QGraphicsView` 自研，`WorkflowGraph` 是模型，图形项只是视图。
+
+- 节点可拖动，滚轮以鼠标为中心缩放，中键平移，空白处框选。
+- 从输出端口拖到输入端口建立连接；从已连接输入端口拖出可改线。
+- 节点参数内嵌在节点中，由 `ParamDef` 自动生成控件。
+- 节点可声明 `sections`，将端口和参数纵向分组；视频编码节点将音频端口和音频参数
+  放在视频参数下方。
+- 视频输入节点内嵌信息面板，选择文件后即时显示元信息；无法解析时路径框和面板标红。
+- 节点状态颜色、进度条、结果摘要直接显示在节点上。
+- 主题由 `gui/theme.py` 统一提供深色和浅色调色板与 QSS。
+
+当前不支持 Undo/Redo、复制粘贴、节点组、节点搜索和多视图。
+
+## 8. 外部工具与 Vulkan
+
+工具发现顺序：
+
+1. `FRAME2X_FFMPEG`、`FRAME2X_FFPROBE`、`FRAME2X_RIFE`、`FRAME2X_REALCUGAN`
+2. 仓库或当前目录下的 `tools/`、`.tools/`
+3. 系统 `PATH`
+
+模型目录从工具同级目录扫描：RIFE 查找包含 `*.param` 的 `rife-*` 目录，
+Real-CUGAN 查找 `models-*`。
+
+Vulkan 设备由 `vulkan.py` 通过系统 loader 枚举，返回设备下标、名称、类型、
+vendor/device ID。枚举顺序与 ncnn 的 `-g` 下标一致。
+
+- 探测在带超时的子进程中执行，驱动崩溃或卡死不会影响主程序。
+- 节点注册和默认参数生成不探测；GUI 首次构建设备下拉框时求值并缓存。
+- 枚举失败时回退到 `GPU 0` / `GPU 1`；也可设置 `FRAME2X_NO_VULKAN_PROBE=1` 跳过，
+  或用 `FRAME2X_VULKAN_TIMEOUT` 调整探测超时。
+- 设备名仅用于选择提示，实际行为由保存的 `-g` 下标决定。
+
+## 9. 扩展
+
+新增节点：
+
+1. 在 `src/frame2x/nodes/` 新建模块，定义执行器和 `NodeDefinition`。
+2. 执行器实现 `run(node, parameters, inputs, ctx)`，返回 `{output_port: data_object}`。
+3. 在 `src/frame2x/nodes/__init__.py` 导入模块以触发注册。
+4. 添加单元测试；调用外部工具时添加受 `FRAME2X_E2E` 保护的端到端测试。
+
+执行器约定：
+
+- 参数和输入已是快照，不修改 `NodeInstance`。
+- 文件写入 `ctx.work_dir` 或显式解析后的输出路径。
+- 耗时操作检查 `ctx.check_cancel()` 或使用 `run_process`。
+- 可预期失败抛 `ExecutionError`，消息面向用户。
+- GPU 节点设置 `gpu = True`。
+- 不在工作线程操作 Qt。
+
+必须保持的不变量：
+
+- core 和 nodes 不依赖 Qt。
+- 端口类型完全匹配，输入端口最多一条边。
+- 只校验和执行目标子图。
+- 提交前快照参数和输入，运行中编辑不影响本次运行。
+- 只有成功节点的输出进入报告。
+- 失败只阻断下游，独立分支继续。
+- 取消应终止外部进程树。
+
+当前未实现：输出缓存与增量执行、Undo/Redo、节点组、Fork、执行历史、自动清理、
+自定义命令节点、音频处理节点、VFR 专门处理、分块流水线和按设备区分的并发调度。
