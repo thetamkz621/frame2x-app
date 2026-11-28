@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QGraphicsObject,
     QGraphicsProxyWidget,
     QHBoxLayout,
+    QInputDialog,
     QLabel,
     QLineEdit,
     QPushButton,
@@ -532,8 +533,36 @@ class NodeItem(QGraphicsObject):
 
         menu = QMenu()
         if self.node.type in (GROUP_INPUT_NODE, GROUP_OUTPUT_NODE):
-            menu.addAction("组边界节点").setEnabled(False)
-            menu.exec(event.screenPos())
+            hit = self.port_at(event.pos())
+            if hit is not None:
+                port_id, is_input = hit
+                port = (
+                    self.definition.input_port(port_id)
+                    if is_input
+                    else self.definition.output_port(port_id)
+                )
+                action_rename = menu.addAction("重命名端点…")
+                action_delete = menu.addAction("删除端点")
+                chosen = menu.exec(event.screenPos())
+                if chosen is action_rename:
+                    label, accepted = QInputDialog.getText(
+                        self.canvas,
+                        "重命名端点",
+                        "名称：",
+                        text=port.label if port is not None else port_id,
+                    )
+                    if accepted and label.strip():
+                        self.canvas.rename_endpoint(self.node.type, port_id, label.strip())
+                elif chosen is action_delete:
+                    self.canvas.delete_endpoint(self.node.type, port_id)
+            else:
+                action_add = menu.addAction(
+                    "添加输入端点"
+                    if self.node.type == GROUP_INPUT_NODE
+                    else "添加输出端点"
+                )
+                if menu.exec(event.screenPos()) is action_add:
+                    self.canvas.add_endpoint(self.node.type)
             event.accept()
             return
         action_run = menu.addAction("运行到此节点")

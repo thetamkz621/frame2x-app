@@ -10,7 +10,7 @@ group definitions is reported instead of recursing forever.
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from .graph import (
@@ -156,6 +156,64 @@ def resolve_group_output(
     if nested is None:
         return flat_id, source[1]
     return resolve_group_output(graph, flat_id, nested, source[1])
+
+
+def prune_group_edges(graph: WorkflowGraph, registry) -> int:
+    """Drop connections that reference hidden or retyped group ports.
+
+    Endpoint types are derived, so an edit inside a group can invalidate an
+    outer connection. The same pass runs over every group definition because
+    nested groups expose ports too. Returns the number of removed edges.
+    """
+    dropped_total = 0
+    for _ in range(32):
+        dropped = 0
+        definitions = {
+            group_id: graph.definition_for(group_id, registry) for group_id in graph.groups
+        }
+
+        def node_definition(node, defs=definitions):
+            return defs.get(node.type) or registry.get(node.type)
+
+        def keep(edges, nodes, defs=definitions):
+            nonlocal dropped
+            kept = []
+            for edge in edges:
+                source = nodes.get(edge.source_node)
+                target = nodes.get(edge.target_node)
+                if source is None or target is None:
+                    kept.append(edge)
+                    continue
+                if source.type not in graph.groups and target.type not in graph.groups:
+                    kept.append(edge)
+                    continue
+                source_def = node_definition(source, defs)
+                target_def = node_definition(target, defs)
+                if source_def is None or target_def is None:
+                    kept.append(edge)
+                    continue
+                source_port = source_def.output_port(edge.source_port)
+                target_port = target_def.input_port(edge.target_port)
+                if (
+                    source_port is not None
+                    and target_port is not None
+                    and source_port.type == target_port.type
+                ):
+                    kept.append(edge)
+                    continue
+                dropped += 1
+            return kept
+
+        graph.edges = keep(graph.edges, graph.nodes)
+        for group_id, group in list(graph.groups.items()):
+            nodes = {node.id: node for node in group.nodes}
+            edges = keep(list(group.edges), nodes)
+            if edges != list(group.edges):
+                graph.groups[group_id] = replace(group, edges=tuple(edges))
+        dropped_total += dropped
+        if dropped == 0:
+            break
+    return dropped_total
 
 
 def expand_workflow(graph: WorkflowGraph) -> tuple[WorkflowGraph, dict[str, list[str]]]:

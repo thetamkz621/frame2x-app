@@ -485,6 +485,87 @@ def test_editing_inside_group_rewires_boundary_output(app):
         close_window(window)
 
 
+def test_endpoint_stays_hidden_until_connected(app):
+    window = MainWindow()
+    try:
+        canvas = window.canvas
+        canvas.set_graph(make_group_graph())
+        assert canvas.enter_group("group")
+
+        endpoint_id = canvas.add_endpoint(GROUP_INPUT_NODE)
+        assert endpoint_id is not None
+        io_item = canvas.node_items[GROUP_INPUT_NODE]
+        added = next(port for port in io_item.definition.outputs if port.id == endpoint_id)
+        assert added.type == "any"
+        assert [port.id for port in canvas.definition_for("g1").inputs] == ["video"]
+
+        rife = canvas.add_node("rife")
+        assert canvas.connect_ports(endpoint_id, "x", rife, "frames") is not None
+        assert canvas.connect_ports(GROUP_INPUT_NODE, endpoint_id, rife, "frames") is None
+        definition = canvas.definition_for("g1")
+        typed = next(port for port in definition.inputs if port.id == endpoint_id)
+        assert typed.type == "frame_sequence"
+
+        assert canvas.exit_group()
+        group_item = canvas.node_items["group"]
+        assert endpoint_id in [port.id for port in group_item.definition.inputs]
+    finally:
+        close_window(window)
+
+
+def test_rename_endpoint_updates_external_port(app):
+    window = MainWindow()
+    try:
+        canvas = window.canvas
+        canvas.set_graph(make_group_graph())
+        assert canvas.enter_group("group")
+        assert canvas.rename_endpoint(GROUP_INPUT_NODE, "video", "片源")
+        assert canvas.exit_group()
+        port = canvas.definition_for("g1").inputs[0]
+        assert port.label == "片源"
+        assert canvas.undo_stack.canUndo()
+    finally:
+        close_window(window)
+
+
+def test_delete_endpoint_drops_outer_connections(app):
+    window = MainWindow()
+    try:
+        canvas = window.canvas
+        canvas.set_graph(make_editable_chain())
+        canvas.node_items["split"].setSelected(True)
+        canvas.node_items["rife"].setSelected(True)
+        group_node = canvas.create_group("中间处理")
+        group_id = canvas.graph.nodes[group_node].type
+        assert any(edge.source_node == group_node for edge in canvas.graph.edges)
+
+        assert canvas.enter_group(group_node)
+        assert canvas.delete_endpoint(GROUP_OUTPUT_NODE, "out0")
+        assert canvas.exit_group()
+        assert canvas.root_graph.groups[group_id].outputs == ()
+        assert all(edge.source_node != group_node for edge in canvas.root_graph.edges)
+
+        canvas.undo_stack.undo()
+        assert canvas.root_graph.groups[group_id].outputs[0].id == "out0"
+        assert any(edge.source_node == group_node for edge in canvas.root_graph.edges)
+    finally:
+        close_window(window)
+
+
+def test_typed_input_endpoint_rejects_other_types(app):
+    window = MainWindow()
+    try:
+        canvas = window.canvas
+        canvas.set_graph(make_group_graph())
+        assert canvas.enter_group("group")
+        rife = canvas.add_node("rife")
+        error = canvas.connect_ports(GROUP_INPUT_NODE, "video", rife, "frames")
+        assert error is not None
+        assert "类型" in error or "不匹配" in error
+    finally:
+        close_window(window)
+
+
 def test_group_editing_keeps_undo_in_context(app):
     window = MainWindow()
     try:

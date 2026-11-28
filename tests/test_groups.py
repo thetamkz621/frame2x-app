@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 
 from frame2x.core.executor import ExecutionContext, NodeExecutor
@@ -16,6 +18,7 @@ from frame2x.core.graph import (
 from frame2x.core.groups import (
     expand_workflow,
     load_group_preset,
+    prune_group_edges,
     resolve_group_output,
     save_group_preset,
 )
@@ -258,6 +261,43 @@ def test_mixed_endpoint_types_are_rejected():
     graph.groups["g1"] = group
     errors = graph.validate(make_registry())
     assert any("不同类型的端口" in error for error in errors)
+
+
+def test_unconnected_endpoint_drops_outer_edges():
+    graph = make_outer()
+    group = graph.groups["g1"]
+    graph.groups["g1"] = replace(
+        group,
+        edges=tuple(
+            edge
+            for edge in group.edges
+            if not (edge.source_node == GROUP_INPUT_NODE and edge.source_port == "in")
+        ),
+    )
+    dropped = prune_group_edges(graph, make_registry())
+    assert dropped == 1
+    assert all(edge.target_node != "group" for edge in graph.edges)
+    # the output side is still valid
+    assert any(edge.source_node == "group" for edge in graph.edges)
+
+
+def test_retyped_endpoint_drops_incompatible_outer_edges():
+    graph = WorkflowGraph()
+    graph.groups["g1"] = GroupDefinition(
+        id="g1",
+        label="类型",
+        inputs=(GroupEndpoint("in", "输入"),),
+        nodes=(NodeInstance("n1", "frame_task"),),
+        edges=(Edge(GROUP_INPUT_NODE, "in", "n1", "in"),),
+    )
+    graph.add_node("task", node_id="src")
+    graph.add_node("g1", node_id="group")
+    graph.edges.append(Edge("src", "out", "group", "in"))
+
+    # the endpoint is frame_sequence, the external producer is video
+    dropped = prune_group_edges(graph, make_registry())
+    assert dropped == 1
+    assert graph.edges == []
 
 
 def test_scheduler_executes_a_group(tmp_path):

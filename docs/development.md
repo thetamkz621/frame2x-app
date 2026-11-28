@@ -138,6 +138,7 @@ REGISTRY.register(
 - 修改调度语义、线程模型或状态机时同步更新 `docs/architecture.md`。
 - 图编辑必须通过 `gui/canvas.py` 的方法修改 `WorkflowGraph`，撤销历史在那里以
   快照命令记录；直接改图会绕过 Undo/Redo。
-- 节点组运行时，内部节点 id 为 `<实例id>::<内部id>`；修改展开语义或组格式时同步
-  更新 `docs/architecture.md` 和工作流格式版本。
+- 节点组运行时，内部节点 id 为 `<实例id>::<内部id>`；组内连线使用
+  `__group_input__` / `__group_output__` 哨兵节点和端点 ID。修改展开语义或组格式时
+  同步更新 `docs/architecture.md` 和工作流格式版本。
 - 修改画布交互、节点布局或主题时同步更新本文档或架构文档。

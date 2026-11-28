@@ -31,7 +31,7 @@ from ..core.graph import (
     new_group_id,
     new_node_id,
 )
-from ..core.groups import resolve_group_output
+from ..core.groups import prune_group_edges, resolve_group_output
 from ..core.registry import ANY, REGISTRY, NodeDefinition, NodeRegistry, PortDef
 from . import theme
 from .commands import GraphSnapshotCommand
@@ -180,6 +180,140 @@ class NodeCanvas(QGraphicsView):
         self.context_changed.emit(self.breadcrumb())
         return True
 
+    # --------------------------------------------------------- group endpoints
+    def _current_group(self):
+        if not self._path:
+            return None
+        return self._root.groups.get(self._path[-1])
+
+    @staticmethod
+    def _next_endpoint_id(prefix: str, endpoints) -> str:
+        used = {endpoint.id for endpoint in endpoints}
+        index = 1
+        while f"{prefix}{index}" in used:
+            index += 1
+        return f"{prefix}{index}"
+
+    @staticmethod
+    def _next_endpoint_label(prefix: str, endpoints) -> str:
+        used = {endpoint.label for endpoint in endpoints}
+        index = 1
+        while f"{prefix} {index}" in used:
+            index += 1
+        return f"{prefix} {index}"
+
+    def add_endpoint(self, node_type: str) -> str | None:
+        group = self._current_group()
+        if group is None:
+            return None
+        before = self.snapshot()
+        if node_type == GROUP_INPUT_NODE:
+            endpoint = GroupEndpoint(
+                self._next_endpoint_id("in", group.inputs),
+                self._next_endpoint_label("输入", group.inputs),
+            )
+            updated = replace(group, inputs=(*group.inputs, endpoint))
+            text = "添加组输入端点"
+        elif node_type == GROUP_OUTPUT_NODE:
+            endpoint = GroupEndpoint(
+                self._next_endpoint_id("out", group.outputs),
+                self._next_endpoint_label("输出", group.outputs),
+            )
+            updated = replace(group, outputs=(*group.outputs, endpoint))
+            text = "添加组输出端点"
+        else:
+            return None
+        self._root.groups[group.id] = updated
+        self._graph = self._build_view()
+        self.rebuild()
+        self._push_edit(before, text)
+        return endpoint.id
+
+    def rename_endpoint(self, node_type: str, endpoint_id: str, label: str) -> bool:
+        group = self._current_group()
+        if group is None:
+            return False
+        before = self.snapshot()
+        if node_type == GROUP_INPUT_NODE:
+            endpoints = tuple(
+                replace(endpoint, label=label) if endpoint.id == endpoint_id else endpoint
+                for endpoint in group.inputs
+            )
+            updated = replace(group, inputs=endpoints)
+        elif node_type == GROUP_OUTPUT_NODE:
+            endpoints = tuple(
+                replace(endpoint, label=label) if endpoint.id == endpoint_id else endpoint
+                for endpoint in group.outputs
+            )
+            updated = replace(group, outputs=endpoints)
+        else:
+            return False
+        if updated == group:
+            return False
+        self._root.groups[group.id] = updated
+        self._graph = self._build_view()
+        self.rebuild()
+        self._push_edit(before, "重命名端点")
+        return True
+
+    def delete_endpoint(self, node_type: str, endpoint_id: str) -> bool:
+        group = self._current_group()
+        if group is None:
+            return False
+        if node_type == GROUP_INPUT_NODE:
+            endpoints = tuple(e for e in group.inputs if e.id != endpoint_id)
+        elif node_type == GROUP_OUTPUT_NODE:
+            endpoints = tuple(e for e in group.outputs if e.id != endpoint_id)
+        else:
+            return False
+        if endpoints == (group.inputs if node_type == GROUP_INPUT_NODE else group.outputs):
+            return False
+        before = self.snapshot()
+        edges = tuple(
+            edge
+            for edge in group.edges
+            if not (
+                (edge.source_node == node_type and edge.source_port == endpoint_id)
+                or (edge.target_node == node_type and edge.target_port == endpoint_id)
+            )
+        )
+        if node_type == GROUP_INPUT_NODE:
+            updated = replace(group, inputs=endpoints, edges=edges)
+        else:
+            updated = replace(group, outputs=endpoints, edges=edges)
+        self._root.groups[group.id] = updated
+        self._graph = self._build_view()
+        self.rebuild()
+        self._push_edit(before, "删除端点")
+        return True
+
+    def _endpoint_signature(self) -> tuple:
+        if not self._path:
+            return ()
+        input_definition = self.definition_for(GROUP_INPUT_NODE)
+        output_definition = self.definition_for(GROUP_OUTPUT_NODE)
+        return tuple((port.id, port.type) for port in input_definition.outputs) + tuple(
+            (port.id, port.type) for port in output_definition.inputs
+        )
+
+    def _refresh_boundaries(self) -> None:
+        if not self._path:
+            return
+        for node_id in (GROUP_INPUT_NODE, GROUP_OUTPUT_NODE):
+            item = self.node_items.get(node_id)
+            if item is None:
+                continue
+            position = item.pos()
+            selected = item.isSelected()
+            self._scene.removeItem(item)
+            fresh = NodeItem(item.node, self.definition_for(node_id), self)
+            fresh.setPos(position)
+            self._scene.addItem(fresh)
+            self.node_items[node_id] = fresh
+            fresh.setSelected(selected)
+        self._rebuild_edges()
+        self._boundary_signature = self._endpoint_signature()
+
     def refresh_theme(self) -> None:
         self.setBackgroundBrush(QColor(theme.BACKGROUND))
         self.rebuild()
@@ -214,6 +348,7 @@ class NodeCanvas(QGraphicsView):
             if state is not None:
                 item.set_status(state[0], state[1])
         self._rebuild_edges()
+        self._boundary_signature = self._endpoint_signature()
 
     def definition_for(self, node_type: str):
         if node_type in (GROUP_INPUT_NODE, GROUP_OUTPUT_NODE):
@@ -588,10 +723,16 @@ class NodeCanvas(QGraphicsView):
     ) -> None:
         if before is None:
             return
+        self._commit_view()
+        dropped = prune_group_edges(self._root, self._registry) if self._root.groups else 0
         after = self.snapshot()
         if after == before:
             return
+        if dropped:
+            self.status_message.emit(f"已断开 {dropped} 条与组端口不兼容的连线")
         self.undo_stack.push(GraphSnapshotCommand(self, before, after, text, merge_key))
+        if self._path and self._endpoint_signature() != self._boundary_signature:
+            self._refresh_boundaries()
         self.on_graph_changed()
 
     def apply_history(self, data: dict) -> None:
