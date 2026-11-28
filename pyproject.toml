@@ -6,6 +6,9 @@ build-backend = "setuptools.build_meta"
 name = "frame2x-app"
 dynamic = ["version"]
 description = "Node-based video frame interpolation / upscaling workbench"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.10"
 dependencies = [
     "PySide6==6.12.0",

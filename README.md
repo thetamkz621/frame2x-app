@@ -171,10 +171,19 @@ docs/       架构与开发文档
 - [架构](docs/architecture.md)
 - [开发](docs/development.md)
 
-## 第三方工具与许可
+## 许可与第三方工具
 
-本仓库不包含 FFmpeg、RIFE、Real-CUGAN 的二进制、模型或权重，也不随仓库分发这些组件。
-使用时需自行获取，并遵守各项目及其构建版本的许可证。
+frame2x-app 以 MIT License 发布，完整文本见 [LICENSE](LICENSE)
 
-FFmpeg 的部分构建启用了 GPL 组件（如 libx264/libx265）。若计划分发包含 FFmpeg 的产品，
-需先确认所用构建的许可条款。
+第三方组件：
+
+| 项目 | 许可 |
+|---|---|
+| [PySide6](https://pypi.org/project/PySide6/) |  LGPLv3（上游亦提供 GPLv3 和商业许可） |
+| [FFmpeg](https://www.ffmpeg.org/) | LGPLv2.1+/GPLv2+（取决于具体构建） |
+| [nihui/rife-ncnn-vulkan](https://github.com/nihui/rife-ncnn-vulkan) | MIT License |
+| [nihui/realcugan-ncnn-vulkan](https://github.com/nihui/realcugan-ncnn-vulkan) | MIT License |
+
+本仓库不包含上述第三方组件的二进制、模型或权重。使用者需自行获取，并遵守对应版本和
+构建的许可证。若分发包含上述组件的产品，请自行核对并履行对应许可证的版权声明、协议
+附带及源码/替换义务
