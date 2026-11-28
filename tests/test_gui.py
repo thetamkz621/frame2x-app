@@ -8,7 +8,10 @@ from PySide6.QtGui import QPalette
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QComboBox, QLineEdit, QPushButton
 
-from frame2x import nodes  # noqa: F401
+from frame2x import (
+    nodes,  # noqa: F401
+    vulkan,
+)
 from frame2x.core.data import VideoData
 from frame2x.core.graph import WorkflowGraph
 from frame2x.gui import node_info, theme
@@ -96,6 +99,18 @@ def test_dark_theme_uses_light_text_on_dark_fields(app):
         assert edit is not None and browse is not None
         assert browse.height() == edit.height()
         assert browse.width() >= browse.sizeHint().width()
+    finally:
+        close_window(window)
+
+
+def test_ncnn_node_build_resolves_device_choices(app, monkeypatch):
+    calls: list[bool] = []
+    monkeypatch.setattr(
+        vulkan, "list_vulkan_devices", lambda: calls.append(True) or ()
+    )
+    window = MainWindow()
+    try:
+        assert calls
     finally:
         close_window(window)
 

@@ -13,6 +13,7 @@ from ..core.registry import (
     PortDef,
     choice_pairs,
 )
+from ..vulkan import gpu_choices
 from .common import as_bool, as_int, as_str, gpu_args, require_directory
 
 
@@ -114,12 +115,10 @@ REGISTRY.register(
             ParamDef(id="tta", label="TTA 模式", kind="bool", default=False),
             ParamDef(
                 id="gpu",
-                label="GPU",
+                label="运行设备",
                 kind="choice",
                 default="auto",
-                choices=choice_pairs(
-                    [("自动", "auto"), ("CPU", "cpu"), ("GPU 0", "0"), ("GPU 1", "1")]
-                ),
+                choices=gpu_choices,
             ),
         ),
         executor=RealCuganExecutor,

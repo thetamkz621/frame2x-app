@@ -198,8 +198,9 @@ class NodeItem(QGraphicsObject):
     def _make_editor(self, param: ParamDef, value) -> QWidget | None:
         if param.kind == "choice":
             combo = QComboBox()
-            for label, stored in param.choices:
+            for index, (label, stored) in enumerate(param.resolved_choices()):
                 combo.addItem(label, stored)
+                combo.setItemData(index, label, Qt.ItemDataRole.ToolTipRole)
             index = combo.findData(value)
             index = max(index, 0)
             combo.setCurrentIndex(index)

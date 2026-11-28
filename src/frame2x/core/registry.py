@@ -7,7 +7,7 @@ canvas never mutates definitions.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Any
 
@@ -26,13 +26,19 @@ class PortDef:
     section: str = ""
 
 
+ChoicePairs = tuple[tuple[str, str], ...]
+ChoiceSource = ChoicePairs | Callable[[], ChoicePairs]
+
+
 @dataclass(frozen=True)
 class ParamDef:
     id: str
     label: str
     kind: str = "text"  # text | path | int | float | choice | bool
     default: Any = ""
-    choices: tuple[tuple[str, str], ...] = ()
+    # A callable defers expensive probing (for example Vulkan device
+    # enumeration) until a GUI actually builds the combo box.
+    choices: ChoiceSource = ()
     minimum: float | None = None
     maximum: float | None = None
     step: float | None = None
@@ -41,6 +47,11 @@ class ParamDef:
     file_filter: str = ""
     help: str = ""
     section: str = ""
+
+    def resolved_choices(self) -> ChoicePairs:
+        if callable(self.choices):
+            return self.choices()
+        return self.choices
 
 
 @dataclass(frozen=True)
@@ -111,8 +122,11 @@ class NodeRegistry:
         values: dict[str, Any] = {}
         for param in definition.params:
             value = param.default
-            if param.kind == "choice" and param.choices:
-                allowed = [v for _, v in param.choices]
+            # Dynamic choice sources are resolved by the GUI; keep default
+            # parameter creation free of expensive probes (CLI included).
+            static_choices = () if callable(param.choices) else param.choices
+            if param.kind == "choice" and static_choices:
+                allowed = [v for _, v in static_choices]
                 if value not in allowed:
                     value = allowed[0]
             values[param.id] = value

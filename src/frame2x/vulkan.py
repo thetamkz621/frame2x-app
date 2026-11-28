@@ -1,0 +1,372 @@
+"""Enumerate Vulkan physical devices for ncnn-vulkan node options.
+
+ncnn selects a device by index through -g N, so the useful label for a
+choice is the Vulkan physical-device name at that index.
+
+The probe runs in a short-lived child process.  A broken Vulkan driver can
+crash or hang while loading, and that cannot be caught in-process, so the
+parent only parses a small JSON line and falls back to generic choices when
+the child fails or exceeds its timeout.
+"""
+
+from __future__ import annotations
+
+import ctypes
+import ctypes.util
+import json
+import os
+import struct
+import subprocess
+import sys
+from dataclasses import dataclass
+from functools import lru_cache
+from pathlib import Path
+
+_VK_STRUCTURE_TYPE_APPLICATION_INFO = 0
+_VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO = 1
+_VK_SUCCESS = 0
+_VK_INCOMPLETE = 5
+_VK_API_VERSION_1_0 = 1 << 22
+_VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR = 0x00000001
+_DEVICE_NAME_SIZE = 256
+
+_PORTABILITY_EXTENSION = b"VK_KHR_portability_enumeration"
+
+_DUMP_PREFIX = "FRAME2X_VULKAN="
+_DISABLE_ENV = "FRAME2X_NO_VULKAN_PROBE"
+_TIMEOUT_ENV = "FRAME2X_VULKAN_TIMEOUT"
+_DEFAULT_TIMEOUT = 2.0
+
+_DEVICE_KINDS = {
+    0: "其他",
+    1: "核显",
+    2: "独显",
+    3: "虚拟",
+    4: "软件渲染",
+}
+
+_LIBRARY_CANDIDATES = (
+    "libvulkan.so.1",
+    "libvulkan.so",
+    "vulkan-1.dll",
+    "libvulkan.dylib",
+    "libvulkan.1.dylib",
+)
+
+
+@dataclass(frozen=True)
+class VulkanDevice:
+    """One physical device exposed by the Vulkan loader."""
+
+    index: int
+    name: str
+    kind: int
+    vendor_id: int = 0
+    device_id: int = 0
+
+    def describe(self) -> str:
+        # Not showing for now
+        # label = _DEVICE_KINDS.get(self.kind)
+        # suffix = f"({label})" if label else ""
+        return f"{self.index}: {self.name}"
+
+
+class _VkApplicationInfo(ctypes.Structure):
+    _fields_ = [
+        ("sType", ctypes.c_int32),
+        ("pNext", ctypes.c_void_p),
+        ("pApplicationName", ctypes.c_char_p),
+        ("applicationVersion", ctypes.c_uint32),
+        ("pEngineName", ctypes.c_char_p),
+        ("engineVersion", ctypes.c_uint32),
+        ("apiVersion", ctypes.c_uint32),
+    ]
+
+
+class _VkInstanceCreateInfo(ctypes.Structure):
+    _fields_ = [
+        ("sType", ctypes.c_int32),
+        ("pNext", ctypes.c_void_p),
+        ("flags", ctypes.c_uint32),
+        ("pApplicationInfo", ctypes.POINTER(_VkApplicationInfo)),
+        ("enabledLayerCount", ctypes.c_uint32),
+        ("ppEnabledLayerNames", ctypes.POINTER(ctypes.c_char_p)),
+        ("enabledExtensionCount", ctypes.c_uint32),
+        ("ppEnabledExtensionNames", ctypes.POINTER(ctypes.c_char_p)),
+    ]
+
+
+def _loader_class() -> type[ctypes.CDLL]:
+    # Vulkan uses __stdcall entry points on 32-bit Windows; PySide6 itself is
+    # 64-bit, but keep the guard so a 32-bit interpreter cannot corrupt the stack.
+    if sys.platform == "win32" and ctypes.sizeof(ctypes.c_void_p) == 4:
+        return ctypes.WinDLL  # type: ignore[attr-defined,no-any-return]
+    return ctypes.CDLL
+
+
+def _library_names() -> list[str]:
+    names: list[str] = []
+    if sys.platform == "win32":
+        root = os.environ.get("SystemRoot") or os.environ.get("WINDIR")
+        if root:
+            names.append(str(Path(root) / "System32" / "vulkan-1.dll"))
+    found = ctypes.util.find_library("vulkan")
+    if found:
+        names.append(found)
+    names.extend(_LIBRARY_CANDIDATES)
+    return names
+
+
+@lru_cache(maxsize=1)
+def _load_loader() -> ctypes.CDLL | None:
+    factory = _loader_class()
+    seen: set[str] = set()
+    for name in _library_names():
+        if not name or name in seen:
+            continue
+        seen.add(name)
+        try:
+            library = factory(name)
+        except OSError:
+            continue
+        try:
+            library.vkCreateInstance.argtypes = [
+                ctypes.POINTER(_VkInstanceCreateInfo),
+                ctypes.c_void_p,
+                ctypes.POINTER(ctypes.c_void_p),
+            ]
+            library.vkCreateInstance.restype = ctypes.c_int
+            library.vkDestroyInstance.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+            library.vkDestroyInstance.restype = None
+            library.vkEnumeratePhysicalDevices.argtypes = [
+                ctypes.c_void_p,
+                ctypes.POINTER(ctypes.c_uint32),
+                ctypes.POINTER(ctypes.c_void_p),
+            ]
+            library.vkEnumeratePhysicalDevices.restype = ctypes.c_int
+            library.vkGetPhysicalDeviceProperties.argtypes = [
+                ctypes.c_void_p,
+                ctypes.c_void_p,
+            ]
+            library.vkGetPhysicalDeviceProperties.restype = None
+        except AttributeError:
+            continue
+        return library
+    return None
+
+
+def _create_instance(library: ctypes.CDLL) -> ctypes.c_void_p | None:
+    application = _VkApplicationInfo(
+        _VK_STRUCTURE_TYPE_APPLICATION_INFO,
+        None,
+        b"frame2x",
+        1,
+        b"frame2x",
+        1,
+        _VK_API_VERSION_1_0,
+    )
+    variants: list[tuple[int, int, object]] = [(0, 0, None)]
+    if sys.platform == "darwin":
+        # MoltenVK hides portable devices unless enumeration is opted in.
+        extensions = (ctypes.c_char_p * 1)(_PORTABILITY_EXTENSION)
+        names = ctypes.cast(extensions, ctypes.POINTER(ctypes.c_char_p))
+        variants.insert(0, (_VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR, 1, names))
+
+    for flags, extension_count, extension_names in variants:
+        create_info = _VkInstanceCreateInfo(
+            _VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,
+            None,
+            flags,
+            ctypes.pointer(application),
+            0,
+            None,
+            extension_count,
+            extension_names,
+        )
+        instance = ctypes.c_void_p()
+        result = library.vkCreateInstance(
+            ctypes.byref(create_info), None, ctypes.byref(instance)
+        )
+        if result == _VK_SUCCESS and instance.value:
+            return instance
+    return None
+
+
+def _enumerate() -> tuple[VulkanDevice, ...]:
+    library = _load_loader()
+    if library is None:
+        return ()
+    instance = _create_instance(library)
+    if instance is None:
+        return ()
+    try:
+        handles: ctypes.Array[ctypes.c_void_p] | None = None
+        for _attempt in range(3):
+            count = ctypes.c_uint32(0)
+            result = library.vkEnumeratePhysicalDevices(instance, ctypes.byref(count), None)
+            if result != _VK_SUCCESS or count.value == 0:
+                return ()
+            handles = (ctypes.c_void_p * count.value)()
+            result = library.vkEnumeratePhysicalDevices(
+                instance, ctypes.byref(count), handles
+            )
+            if result == _VK_SUCCESS:
+                break
+            if result != _VK_INCOMPLETE:
+                return ()
+        if handles is None:
+            return ()
+
+        devices: list[VulkanDevice] = []
+        for index, handle in enumerate(handles[: count.value]):
+            # VkPhysicalDeviceProperties is larger than the fields we read;
+            # a uint64 array is oversized and naturally 8-byte aligned.
+            buffer = (ctypes.c_uint64 * 256)()
+            library.vkGetPhysicalDeviceProperties(handle, ctypes.byref(buffer))
+            raw = bytes(buffer)
+            _api, _driver, vendor_id, device_id, kind = struct.unpack_from(
+                "=IIIIi", raw, 0
+            )
+            raw_name = raw[20 : 20 + _DEVICE_NAME_SIZE]
+            name = raw_name.split(b"\0", 1)[0].decode("utf-8", "replace").strip()
+            if not name:
+                name = f"Vulkan 设备 {index}"
+            devices.append(
+                VulkanDevice(
+                    index=index,
+                    name=name,
+                    kind=kind,
+                    vendor_id=vendor_id,
+                    device_id=device_id,
+                )
+            )
+        return tuple(devices)
+    finally:
+        library.vkDestroyInstance(instance, None)
+
+
+def _devices_to_payload(devices: tuple[VulkanDevice, ...]) -> str:
+    rows = [[d.index, d.name, d.kind, d.vendor_id, d.device_id] for d in devices]
+    return _DUMP_PREFIX + json.dumps(rows, ensure_ascii=False)
+
+
+def _payload_to_devices(payload: object) -> tuple[VulkanDevice, ...]:
+    if not isinstance(payload, list):
+        return ()
+    devices: list[VulkanDevice] = []
+    for item in payload:
+        if not isinstance(item, list) or len(item) != 5:
+            return ()
+        index, name, kind, vendor_id, device_id = item
+        if (
+            not isinstance(index, int)
+            or not isinstance(name, str)
+            or not isinstance(kind, int)
+            or not isinstance(vendor_id, int)
+            or not isinstance(device_id, int)
+        ):
+            return ()
+        devices.append(
+            VulkanDevice(
+                index=index,
+                name=name,
+                kind=kind,
+                vendor_id=int(vendor_id),
+                device_id=int(device_id),
+            )
+        )
+    return tuple(devices)
+
+
+def _probe_disabled() -> bool:
+    value = os.environ.get(_DISABLE_ENV, "")
+    return value.strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _probe_timeout() -> float:
+    raw = os.environ.get(_TIMEOUT_ENV)
+    if not raw:
+        return _DEFAULT_TIMEOUT
+    try:
+        value = float(raw)
+    except ValueError:
+        return _DEFAULT_TIMEOUT
+    return min(10.0, max(0.2, value))
+
+
+def _probe_subprocess(timeout: float) -> tuple[VulkanDevice, ...]:
+    if not sys.executable:
+        return ()
+    creationflags = (
+        getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
+    )
+    try:
+        completed = subprocess.run(
+            [sys.executable, str(Path(__file__).resolve())],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+            check=False,
+            env=dict(os.environ),
+            creationflags=creationflags,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return ()
+    if completed.returncode != 0:
+        return ()
+    for line in reversed(completed.stdout.splitlines()):
+        if not line.startswith(_DUMP_PREFIX):
+            continue
+        try:
+            payload = json.loads(line[len(_DUMP_PREFIX) :])
+        except json.JSONDecodeError:
+            return ()
+        return _payload_to_devices(payload)
+    return ()
+
+
+@lru_cache(maxsize=1)
+def list_vulkan_devices() -> tuple[VulkanDevice, ...]:
+    """Return the physical devices in Vulkan enumeration order.
+
+    The order matches ncnn's -g index.  Probing happens in a child process;
+    loader/driver failures, timeouts and disabled probing all degrade to an
+    empty tuple so node registration never breaks.
+    """
+
+    if _probe_disabled():
+        return ()
+    return _probe_subprocess(_probe_timeout())
+
+
+def gpu_choices() -> tuple[tuple[str, str], ...]:
+    """Build choice pairs for ncnn-vulkan device parameters."""
+
+    pairs: list[tuple[str, str]] = [
+        ("自动", "auto"),
+        ("CPU", "cpu"),
+    ]
+    devices = list_vulkan_devices()
+    if devices:
+        pairs.extend((device.describe(), str(device.index)) for device in devices)
+    else:
+        # Keep old workflows usable when the loader is unavailable: ncnn will
+        # still report a clear error if the selected device does not exist.
+        pairs.extend((f"GPU {index}", str(index)) for index in range(2))
+    return tuple(pairs)
+
+
+def _main() -> int:
+    try:
+        print(_devices_to_payload(_enumerate()))
+    except Exception:  # noqa: BLE001 - the child must always exit cleanly
+        print(_DUMP_PREFIX + "[]")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(_main())
