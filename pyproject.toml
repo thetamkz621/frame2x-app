@@ -3,7 +3,7 @@ requires = ["setuptools==84.2.1"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "frame2x"
+name = "frame2x-app"
 dynamic = ["version"]
 description = "Node-based video frame interpolation / upscaling workbench"
 requires-python = ">=3.10"
@@ -18,6 +18,8 @@ dev = [
 ]
 
 [project.scripts]
+frame2x-app = "frame2x.app:main"
+# Keep the short command as a compatibility alias for existing launchers.
 frame2x = "frame2x.app:main"
 frame2x-run = "frame2x.cli:main"
 

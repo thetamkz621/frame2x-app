@@ -33,7 +33,7 @@ from ..paths import default_workspace
 from . import theme
 from .canvas import NodeCanvas
 
-APP_TITLE = "frame2x"
+APP_TITLE = "frame2x-app"
 
 
 class RunBridge(QObject):
@@ -174,7 +174,7 @@ class MainWindow(QMainWindow):
         run_menu.addAction(self.action_cancel)
 
         help_menu = bar.addMenu("帮助")
-        about = help_menu.addAction("关于 frame2x")
+        about = help_menu.addAction("关于 frame2x-app")
         about.triggered.connect(self._show_about)
 
     def _create_toolbar(self) -> None:
@@ -454,7 +454,7 @@ class MainWindow(QMainWindow):
             self,
             "打开工作流",
             str(Path.home()),
-            "frame2x 工作流 (*.json);;所有文件 (*)",
+            "frame2x-app 工作流 (*.json);;所有文件 (*)",
             options=QFileDialog.Option.DontUseNativeDialog,
         )
         if not filename:
@@ -490,7 +490,7 @@ class MainWindow(QMainWindow):
             self,
             "另存为",
             str(Path.home() / "workflow.json"),
-            "frame2x 工作流 (*.json)",
+            "frame2x-app 工作流 (*.json)",
             options=QFileDialog.Option.DontUseNativeDialog,
         )
         if not filename:
@@ -561,8 +561,8 @@ class MainWindow(QMainWindow):
     def _show_about(self) -> None:
         QMessageBox.about(
             self,
-            "关于 frame2x",
-            f"frame2x {__version__}\n\n节点式视频拆分 / 插帧 / 超分 / 编码工作台。\n"
+            "关于 frame2x-app",
+            f"frame2x-app {__version__}\n\n节点式视频拆分 / 插帧 / 超分 / 编码工作台。\n"
             "FFmpeg · RIFE (ncnn-vulkan) · Real-CUGAN (ncnn-vulkan)",
         )
 

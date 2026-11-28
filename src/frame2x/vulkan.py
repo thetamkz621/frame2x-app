@@ -159,9 +159,9 @@ def _create_instance(library: ctypes.CDLL) -> ctypes.c_void_p | None:
     application = _VkApplicationInfo(
         _VK_STRUCTURE_TYPE_APPLICATION_INFO,
         None,
-        b"frame2x",
+        b"frame2x-app",
         1,
-        b"frame2x",
+        b"frame2x-app",
         1,
         _VK_API_VERSION_1_0,
     )

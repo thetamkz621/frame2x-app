@@ -10,11 +10,11 @@ from pathlib import Path
 def _user_data_root() -> Path:
     if os.name == "nt":  # pragma: no cover - exercised on Windows
         base = os.environ.get("LOCALAPPDATA") or os.environ.get("APPDATA")
-        return Path(base) / "frame2x" if base else Path.home() / "frame2x"
+        return Path(base) / "frame2x-app" if base else Path.home() / "frame2x-app"
     if sys.platform == "darwin":  # pragma: no cover
-        return Path.home() / "Library" / "Application Support" / "frame2x"
+        return Path.home() / "Library" / "Application Support" / "frame2x-app"
     base = os.environ.get("XDG_DATA_HOME")
-    return Path(base) / "frame2x" if base else Path.home() / ".local" / "share" / "frame2x"
+    return Path(base) / "frame2x-app" if base else Path.home() / ".local" / "share" / "frame2x-app"
 
 
 def default_workspace() -> Path:

@@ -21,7 +21,9 @@ def _log(node_id: str, label: str, message: str) -> None:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="frame2x-run", description="Run a frame2x workflow headlessly")
+    parser = argparse.ArgumentParser(
+        prog="frame2x-run", description="Run a frame2x-app workflow headlessly"
+    )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     parser.add_argument("workflow", type=Path, help="workflow .json file")
     parser.add_argument("--target", action="append", default=None, help="node id to run (repeatable)")

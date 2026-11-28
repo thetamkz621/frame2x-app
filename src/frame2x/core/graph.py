@@ -268,7 +268,7 @@ class WorkflowGraph:
     @classmethod
     def from_dict(cls, data: dict) -> WorkflowGraph:
         if data.get("format") not in (None, FORMAT_NAME):
-            raise GraphError("不是 frame2x 工作流文件")
+            raise GraphError("不是 frame2x-app 工作流文件")
         version = int(data.get("version", 1))
         if version > FORMAT_VERSION:
             raise GraphError(f"工作流版本 {version} 高于当前程序支持的版本 {FORMAT_VERSION}")
