@@ -14,9 +14,11 @@ from frame2x import (
 )
 from frame2x.core.data import FrameSequence, VideoData
 from frame2x.core.graph import (
+    GROUP_INPUT_NODE,
+    GROUP_OUTPUT_NODE,
     Edge,
     GroupDefinition,
-    GroupPort,
+    GroupEndpoint,
     NodeInstance,
     WorkflowGraph,
 )
@@ -31,13 +33,13 @@ def make_group_graph() -> WorkflowGraph:
     graph.groups["g1"] = GroupDefinition(
         id="g1",
         label="拆分组",
-        inputs=(GroupPort("video", "视频", "video", "split", "video"),),
-        outputs=(GroupPort("frames", "帧序列", "frame_sequence", "split", "frames"),),
-        nodes=(
-            NodeInstance("source", "video_source"),
-            NodeInstance("split", "frame_extract"),
+        inputs=(GroupEndpoint("video", "视频"),),
+        outputs=(GroupEndpoint("frames", "帧序列"),),
+        nodes=(NodeInstance("split", "frame_extract"),),
+        edges=(
+            Edge(GROUP_INPUT_NODE, "video", "split", "video"),
+            Edge("split", "frames", GROUP_OUTPUT_NODE, "frames"),
         ),
-        edges=(Edge("source", "video", "split", "video"),),
     )
     graph.add_node("g1", node_id="group")
     return graph
@@ -367,7 +369,9 @@ def test_create_group_from_selection_and_undo(app):
         assert [port.id for port in group.inputs] == ["in0"]
         assert [port.id for port in group.outputs] == ["out0"]
         assert len(group.nodes) == 2
-        assert len(group.edges) == 1
+        assert len(group.edges) == 3
+        assert group.input_targets("in0") == [("split", "video")]
+        assert group.output_source("out0") == ("rife", "frames")
         pairs = {
             (edge.source_node, edge.source_port, edge.target_node, edge.target_port)
             for edge in canvas.graph.edges

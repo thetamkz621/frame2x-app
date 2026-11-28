@@ -13,7 +13,15 @@ import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .graph import Edge, GraphError, GroupDefinition, NodeInstance, WorkflowGraph
+from .graph import (
+    GROUP_INPUT_NODE,
+    GROUP_OUTPUT_NODE,
+    Edge,
+    GraphError,
+    GroupDefinition,
+    NodeInstance,
+    WorkflowGraph,
+)
 
 SEPARATOR = "::"
 PRESET_FORMAT = "frame2x.group"
@@ -24,7 +32,7 @@ PRESET_VERSION = 1
 class _Expanded:
     nodes: dict[str, NodeInstance] = field(default_factory=dict)
     edges: list[Edge] = field(default_factory=list)
-    inputs: dict[str, tuple[str, str]] = field(default_factory=dict)
+    inputs: dict[str, list[tuple[str, str]]] = field(default_factory=dict)
     outputs: dict[str, tuple[str, str]] = field(default_factory=dict)
     leaves: list[str] = field(default_factory=list)
 
@@ -76,24 +84,33 @@ def _expand_group(
         except KeyError as exc:
             raise GraphError(f"节点组「{group.label}」的输出端口未映射: {port_id}") from exc
 
-    def input_of(local_id: str, port_id: str) -> tuple[str, str]:
+    def input_of(local_id: str, port_id: str) -> list[tuple[str, str]]:
         target = resolved.get(local_id)
         if target is None:
             raise GraphError(f"节点组「{group.label}」引用了不存在的内部节点")
         if isinstance(target, str):
-            return target, port_id
+            return [(target, port_id)]
         try:
             return target.inputs[port_id]
         except KeyError as exc:
             raise GraphError(f"节点组「{group.label}」的输入端口未映射: {port_id}") from exc
 
     for edge in group.edges:
+        if edge.source_node == GROUP_INPUT_NODE or edge.target_node == GROUP_OUTPUT_NODE:
+            continue
         source_node, source_port = output_of(edge.source_node, edge.source_port)
-        target_node, target_port = input_of(edge.target_node, edge.target_port)
-        result.edges.append(Edge(source_node, source_port, target_node, target_port))
+        for target_node, target_port in input_of(edge.target_node, edge.target_port):
+            result.edges.append(Edge(source_node, source_port, target_node, target_port))
 
-    result.inputs = {port.id: input_of(port.node_id, port.port_id) for port in group.inputs}
-    result.outputs = {port.id: output_of(port.node_id, port.port_id) for port in group.outputs}
+    for endpoint in group.inputs:
+        consumers: list[tuple[str, str]] = []
+        for local_id, port_id in group.input_targets(endpoint.id):
+            consumers.extend(input_of(local_id, port_id))
+        result.inputs[endpoint.id] = consumers
+    for endpoint in group.outputs:
+        source = group.output_source(endpoint.id)
+        if source is not None:
+            result.outputs[endpoint.id] = output_of(*source)
 
     sources = {edge.source_node for edge in result.edges}
     result.leaves = [node_id for node_id in result.nodes if node_id not in sources]
@@ -128,17 +145,17 @@ def resolve_group_output(
     port_id: str,
 ) -> tuple[str, str] | None:
     """Map a group output port to the flattened node id and port that produce it."""
-    port = next((item for item in group.outputs if item.id == port_id), None)
-    if port is None:
+    source = group.output_source(port_id)
+    if source is None:
         return None
-    inner = next((node for node in group.nodes if node.id == port.node_id), None)
+    inner = next((node for node in group.nodes if node.id == source[0]), None)
     if inner is None:
         return None
     flat_id = f"{instance_id}{SEPARATOR}{inner.id}"
     nested = graph.groups.get(inner.type)
     if nested is None:
-        return flat_id, port.port_id
-    return resolve_group_output(graph, flat_id, nested, port.port_id)
+        return flat_id, source[1]
+    return resolve_group_output(graph, flat_id, nested, source[1])
 
 
 def expand_workflow(graph: WorkflowGraph) -> tuple[WorkflowGraph, dict[str, list[str]]]:
@@ -180,14 +197,17 @@ def expand_workflow(graph: WorkflowGraph) -> tuple[WorkflowGraph, dict[str, list
                     f"节点组 {edge.source_node} 没有输出端口 {edge.source_port}"
                 ) from exc
         if isinstance(target, str):
-            target_node, target_port = target, edge.target_port
+            consumers = [(target, edge.target_port)]
         else:
             try:
-                target_node, target_port = target.inputs[edge.target_port]
+                consumers = target.inputs[edge.target_port]
             except KeyError as exc:
                 raise GraphError(
                     f"节点组 {edge.target_node} 没有输入端口 {edge.target_port}"
                 ) from exc
-        edges.append(Edge(source_node, source_port, target_node, target_port))
+        if not consumers:
+            raise GraphError(f"节点组 {edge.target_node} 的输入端口没有内部连接")
+        for target_node, target_port in consumers:
+            edges.append(Edge(source_node, source_port, target_node, target_port))
 
     return WorkflowGraph(nodes=nodes, edges=edges), targets

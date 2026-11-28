@@ -20,9 +20,11 @@ from PySide6.QtWidgets import QFrame, QGraphicsPathItem, QGraphicsView, QMenu
 
 from ..core.data import AudioData, FrameSequence, VideoData
 from ..core.graph import (
+    GROUP_INPUT_NODE,
+    GROUP_OUTPUT_NODE,
     Edge,
     GroupDefinition,
-    GroupPort,
+    GroupEndpoint,
     NodeInstance,
     WorkflowGraph,
     check_connection,
@@ -235,19 +237,22 @@ class NodeCanvas(QGraphicsView):
             if edge.source_node in selected and edge.target_node not in selected
         ]
 
-        inputs: list[GroupPort] = []
+        inputs: list[GroupEndpoint] = []
         input_edges: list[Edge] = []
+        endpoint_edges: list[Edge] = list(inner_edges)
         for index, edge in enumerate(incoming):
             definition = self.definition_for(graph.nodes[edge.target_node].type)
             port = definition.input_port(edge.target_port) if definition else None
             if port is None:
                 continue
-            inputs.append(
-                GroupPort(f"in{index}", port.label, port.type, edge.target_node, edge.target_port)
-            )
+            endpoint = GroupEndpoint(f"in{index}", port.label)
+            inputs.append(endpoint)
             input_edges.append(edge)
+            endpoint_edges.append(
+                Edge(GROUP_INPUT_NODE, endpoint.id, edge.target_node, edge.target_port)
+            )
 
-        outputs: list[GroupPort] = []
+        outputs: list[GroupEndpoint] = []
         seen: set[tuple[str, str]] = set()
         for edge in outgoing:
             key = (edge.source_node, edge.source_port)
@@ -258,8 +263,10 @@ class NodeCanvas(QGraphicsView):
             port = definition.output_port(edge.source_port) if definition else None
             if port is None:
                 continue
-            outputs.append(
-                GroupPort(f"out{len(outputs)}", port.label, port.type, *key)
+            endpoint = GroupEndpoint(f"out{len(outputs)}", port.label)
+            outputs.append(endpoint)
+            endpoint_edges.append(
+                Edge(edge.source_node, edge.source_port, GROUP_OUTPUT_NODE, endpoint.id)
             )
 
         positions = [graph.nodes[node_id].position for node_id in chosen]
@@ -273,7 +280,7 @@ class NodeCanvas(QGraphicsView):
             inputs=tuple(inputs),
             outputs=tuple(outputs),
             nodes=inner_nodes,
-            edges=inner_edges,
+            edges=tuple(endpoint_edges),
         )
         for node_id in chosen:
             graph.remove_node(node_id)
@@ -281,12 +288,17 @@ class NodeCanvas(QGraphicsView):
         for port, edge in zip(inputs, input_edges):
             graph.edges.append(Edge(edge.source_node, edge.source_port, node.id, port.id))
         for edge in outgoing:
-            port = next(
-                (p for p in outputs if (p.node_id, p.port_id) == (edge.source_node, edge.source_port)),
+            endpoint = next(
+                (
+                    endpoint
+                    for endpoint in outputs
+                    if graph.groups[group_id].output_source(endpoint.id)
+                    == (edge.source_node, edge.source_port)
+                ),
                 None,
             )
-            if port is not None:
-                graph.edges.append(Edge(node.id, port.id, edge.target_node, edge.target_port))
+            if endpoint is not None:
+                graph.edges.append(Edge(node.id, endpoint.id, edge.target_node, edge.target_port))
 
         self.rebuild()
         item = self.node_items.get(node.id)
@@ -349,6 +361,8 @@ class NodeCanvas(QGraphicsView):
                     node_id=new_id,
                 )
             for edge in group.edges:
+                if edge.source_node == GROUP_INPUT_NODE or edge.target_node == GROUP_OUTPUT_NODE:
+                    continue
                 self._graph.edges.append(
                     Edge(
                         id_map[edge.source_node],
@@ -358,16 +372,26 @@ class NodeCanvas(QGraphicsView):
                     )
                 )
             for edge in incoming:
-                port = next((p for p in group.inputs if p.id == edge.target_port), None)
-                if port is not None:
-                    self._graph.edges.append(
-                        Edge(edge.source_node, edge.source_port, id_map[port.node_id], port.port_id)
-                    )
+                for local_id, local_port in group.input_targets(edge.target_port):
+                    if local_id in id_map:
+                        self._graph.edges.append(
+                            Edge(
+                                edge.source_node,
+                                edge.source_port,
+                                id_map[local_id],
+                                local_port,
+                            )
+                        )
             for edge in outgoing:
-                port = next((p for p in group.outputs if p.id == edge.source_port), None)
-                if port is not None:
+                source = group.output_source(edge.source_port)
+                if source is not None and source[0] in id_map:
                     self._graph.edges.append(
-                        Edge(id_map[port.node_id], port.port_id, edge.target_node, edge.target_port)
+                        Edge(
+                            id_map[source[0]],
+                            source[1],
+                            edge.target_node,
+                            edge.target_port,
+                        )
                     )
             self._graph.remove_node(group_node_id)
             ungrouped += 1

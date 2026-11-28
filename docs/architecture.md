@@ -39,10 +39,11 @@ Nodes（不依赖 Qt）            内置节点的定义与执行器
 端口类型为 `video`、`frame_sequence`、`audio`。连接要求类型完全一致；每个输入端口
 最多一条边；连接前检查节点存在、端口存在、类型匹配和无环。
 
-节点组：`WorkflowGraph.groups` 用 `GroupDefinition` 保存可复用子图，包含内部节点、边和
-端口映射（`GroupPort` 指向内部节点端口并声明对外类型）。组实例的 `type` 就是组 id，
-编辑器通过 `GroupDefinition.as_definition()` 把它当作普通节点渲染。工作流格式因此为
-版本 2；没有节点组时不写 `groups` 字段。
+节点组：`WorkflowGraph.groups` 用 `GroupDefinition` 保存可复用子图，包含内部节点、边
+和组内哨兵节点（`__group_input__` / `__group_output__`）的端点。端点不存储类型，
+完全由内部连线推导；未连接的端点不对外暴露。组实例的 `type` 就是组 id，
+`WorkflowGraph.definition_for()` 会把推导出的端口当作普通节点定义返回。工作流格式
+因此为版本 3；没有节点组时不写 `groups` 字段。
 
 参数由 `ParamDef` 描述，`kind` 支持 `text`、`path`、`int`、`float`、`choice`、`bool`。
 `choices` 可以是静态元组，也可以是返回元组的函数；后者用于延迟 Vulkan 设备枚举等

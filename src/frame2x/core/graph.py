@@ -17,7 +17,12 @@ from typing import Any
 from .registry import NodeDefinition, PortDef
 
 FORMAT_NAME = "frame2x.workflow"
-FORMAT_VERSION = 2
+FORMAT_VERSION = 3
+
+# Virtual nodes that only exist inside a group definition. Edges may use them
+# as endpoints; they never appear in the graph and never execute.
+GROUP_INPUT_NODE = "__group_input__"
+GROUP_OUTPUT_NODE = "__group_output__"
 
 
 class GraphError(RuntimeError):
@@ -84,33 +89,22 @@ class Edge:
 
 
 @dataclass(frozen=True)
-class GroupPort:
-    """One exposed port of a group, mapped to an inner node port."""
+class GroupEndpoint:
+    """A socket on the group input/output node.
+
+    The type is not stored: it is derived from the internal connections, so an
+    unconnected endpoint simply does not appear on the outside of the group.
+    """
 
     id: str
     label: str
-    type: str
-    node_id: str
-    port_id: str
 
     def to_dict(self) -> dict:
-        return {
-            "id": self.id,
-            "label": self.label,
-            "type": self.type,
-            "node_id": self.node_id,
-            "port_id": self.port_id,
-        }
+        return {"id": self.id, "label": self.label}
 
     @classmethod
-    def from_dict(cls, data: dict) -> GroupPort:
-        return cls(
-            id=str(data["id"]),
-            label=str(data.get("label", data["id"])),
-            type=str(data["type"]),
-            node_id=str(data["node_id"]),
-            port_id=str(data["port_id"]),
-        )
+    def from_dict(cls, data: dict) -> GroupEndpoint:
+        return cls(id=str(data["id"]), label=str(data.get("label", data["id"])))
 
 
 @dataclass
@@ -121,8 +115,8 @@ class GroupDefinition:
     label: str
     description: str = ""
     color: str = "#6f5f8f"
-    inputs: tuple[GroupPort, ...] = ()
-    outputs: tuple[GroupPort, ...] = ()
+    inputs: tuple[GroupEndpoint, ...] = ()
+    outputs: tuple[GroupEndpoint, ...] = ()
     nodes: tuple[NodeInstance, ...] = ()
     edges: tuple[Edge, ...] = ()
 
@@ -132,8 +126,8 @@ class GroupDefinition:
             "label": self.label,
             "description": self.description,
             "color": self.color,
-            "inputs": [port.to_dict() for port in self.inputs],
-            "outputs": [port.to_dict() for port in self.outputs],
+            "inputs": [endpoint.to_dict() for endpoint in self.inputs],
+            "outputs": [endpoint.to_dict() for endpoint in self.outputs],
             "nodes": [node.to_dict() for node in self.nodes],
             "edges": [edge.to_dict() for edge in self.edges],
         }
@@ -145,24 +139,26 @@ class GroupDefinition:
             label=str(data.get("label", data["id"])),
             description=str(data.get("description", "")),
             color=str(data.get("color", "#6f5f8f")),
-            inputs=tuple(GroupPort.from_dict(raw) for raw in data.get("inputs") or []),
-            outputs=tuple(GroupPort.from_dict(raw) for raw in data.get("outputs") or []),
+            inputs=tuple(GroupEndpoint.from_dict(raw) for raw in data.get("inputs") or []),
+            outputs=tuple(GroupEndpoint.from_dict(raw) for raw in data.get("outputs") or []),
             nodes=tuple(NodeInstance.from_dict(raw) for raw in data.get("nodes") or []),
             edges=tuple(Edge.from_dict(raw) for raw in data.get("edges") or []),
         )
 
-    def as_definition(self) -> NodeDefinition:
-        """Present the group to the editor like a built-in node definition."""
-        return NodeDefinition(
-            type=self.id,
-            label=self.label,
-            category="节点组",
-            description=self.description,
-            inputs=tuple(PortDef(p.id, p.label, p.type) for p in self.inputs),
-            outputs=tuple(PortDef(p.id, p.label, p.type) for p in self.outputs),
-            color=self.color,
-            lifetime="temporary",
-        )
+    def input_targets(self, endpoint_id: str) -> list[tuple[str, str]]:
+        """Inner ports fed by one group input endpoint."""
+        return [
+            (edge.target_node, edge.target_port)
+            for edge in self.edges
+            if edge.source_node == GROUP_INPUT_NODE and edge.source_port == endpoint_id
+        ]
+
+    def output_source(self, endpoint_id: str) -> tuple[str, str] | None:
+        """Inner port that feeds one group output endpoint, if connected."""
+        for edge in self.edges:
+            if edge.target_node == GROUP_OUTPUT_NODE and edge.target_port == endpoint_id:
+                return edge.source_node, edge.source_port
+        return None
 
 
 @dataclass
@@ -292,10 +288,61 @@ class WorkflowGraph:
 
     # ------------------------------------------------------------------ validation
     def definition_for(self, node_type: str, registry) -> NodeDefinition | None:
+        return self._definition_for(node_type, registry, frozenset())
+
+    def _definition_for(
+        self, node_type: str, registry, stack: frozenset[str]
+    ) -> NodeDefinition | None:
         group = self.groups.get(node_type)
-        if group is not None:
-            return group.as_definition()
-        return registry.get(node_type)
+        if group is None:
+            return registry.get(node_type)
+        if group.id in stack:
+            return None
+        return self._group_definition(group, registry, stack | {group.id})
+
+    def _group_definition(
+        self, group: GroupDefinition, registry, stack: frozenset[str]
+    ) -> NodeDefinition:
+        """Build the external definition from typed endpoints.
+
+        An endpoint is exposed only when its internal connections determine a
+        single port type.
+        """
+        inputs: list[PortDef] = []
+        for endpoint in group.inputs:
+            types: set[str] = set()
+            for node_id, port_id in group.input_targets(endpoint.id):
+                node = next((node for node in group.nodes if node.id == node_id), None)
+                if node is None:
+                    continue
+                definition = self._definition_for(node.type, registry, stack)
+                port = definition.input_port(port_id) if definition is not None else None
+                if port is not None:
+                    types.add(port.type)
+            if len(types) == 1:
+                inputs.append(PortDef(endpoint.id, endpoint.label, types.pop()))
+        outputs: list[PortDef] = []
+        for endpoint in group.outputs:
+            source = group.output_source(endpoint.id)
+            if source is None:
+                continue
+            node = next((node for node in group.nodes if node.id == source[0]), None)
+            if node is None:
+                continue
+            definition = self._definition_for(node.type, registry, stack)
+            port = definition.output_port(source[1]) if definition is not None else None
+            if port is not None:
+                outputs.append(PortDef(endpoint.id, endpoint.label, port.type))
+        return NodeDefinition(
+            type=group.id,
+            label=group.label,
+            category="节点组",
+            description=group.description,
+            inputs=tuple(inputs),
+            outputs=tuple(outputs),
+            color=group.color,
+            lifetime="temporary",
+        )
 
     def validate(self, registry) -> list[str]:
         errors: list[str] = []
@@ -349,28 +396,84 @@ class WorkflowGraph:
 
     def _validate_group(self, group: GroupDefinition, registry) -> list[str]:
         errors: list[str] = []
-        inner = {node.id for node in group.nodes}
-        for port in (*group.inputs, *group.outputs):
-            if port.node_id not in inner:
-                errors.append(f"节点组「{group.label}」的端口 {port.id} 引用了不存在的内部节点")
-                continue
-            node = next(node for node in group.nodes if node.id == port.node_id)
-            definition = self.definition_for(node.type, registry)
-            if definition is None:
-                errors.append(f"节点组「{group.label}」包含未知节点类型: {node.type}")
-                continue
-            mapped = (
-                definition.input_port(port.port_id)
-                if port in group.inputs
-                else definition.output_port(port.port_id)
-            )
-            if mapped is None:
-                errors.append(f"节点组「{group.label}」的端口 {port.id} 映射到不存在的端口")
-            elif mapped.type != port.type:
-                errors.append(f"节点组「{group.label}」的端口 {port.id} 类型不一致")
+        name = f"节点组「{group.label}」"
+        inner_ids = {node.id for node in group.nodes}
+        input_ids = [endpoint.id for endpoint in group.inputs]
+        output_ids = [endpoint.id for endpoint in group.outputs]
+        for label, ids in (("输入", input_ids), ("输出", output_ids)):
+            if len(set(ids)) != len(ids):
+                errors.append(f"{name}存在重复的{label}端点 ID")
+        if GROUP_INPUT_NODE in inner_ids or GROUP_OUTPUT_NODE in inner_ids:
+            errors.append(f"{name}使用了保留节点 ID")
         for node in group.nodes:
-            if self.definition_for(node.type, registry) is None:
-                errors.append(f"节点组「{group.label}」包含未知节点类型: {node.type}")
+            if self._definition_for(node.type, registry, frozenset({group.id})) is None:
+                errors.append(f"{name}包含未知节点类型: {node.type}")
+
+        input_types: dict[str, set[str]] = {endpoint_id: set() for endpoint_id in input_ids}
+        output_types: dict[str, set[str]] = {endpoint_id: set() for endpoint_id in output_ids}
+        output_edges: dict[str, int] = {}
+        for edge in group.edges:
+            source_sentinel = edge.source_node == GROUP_INPUT_NODE
+            target_sentinel = edge.target_node == GROUP_OUTPUT_NODE
+            if source_sentinel:
+                if edge.source_port not in input_types:
+                    errors.append(f"{name}引用了不存在的输入端点: {edge.source_port}")
+                    continue
+            elif edge.source_node not in inner_ids:
+                errors.append(f"{name}的内部连接引用了不存在的节点: {edge.source_node}")
+                continue
+            if target_sentinel:
+                if edge.target_port not in output_types:
+                    errors.append(f"{name}引用了不存在的输出端点: {edge.target_port}")
+                    continue
+                output_edges[edge.target_port] = output_edges.get(edge.target_port, 0) + 1
+            elif edge.target_node not in inner_ids:
+                errors.append(f"{name}的内部连接引用了不存在的节点: {edge.target_node}")
+                continue
+
+            source_def = target_def = None
+            source_port = target_port = None
+            if not source_sentinel:
+                source_node = next(node for node in group.nodes if node.id == edge.source_node)
+                source_def = self._definition_for(
+                    source_node.type, registry, frozenset({group.id})
+                )
+                if source_def is not None:
+                    source_port = source_def.output_port(edge.source_port)
+                    if source_port is None:
+                        errors.append(f"{name}: 不存在的输出端口 {edge.source_port}")
+                        continue
+                    if target_sentinel:
+                        output_types[edge.target_port].add(source_port.type)
+            if not target_sentinel:
+                target_node = next(node for node in group.nodes if node.id == edge.target_node)
+                target_def = self._definition_for(
+                    target_node.type, registry, frozenset({group.id})
+                )
+                if target_def is not None:
+                    target_port = target_def.input_port(edge.target_port)
+                    if target_port is None:
+                        errors.append(f"{name}: 不存在的输入端口 {edge.target_port}")
+                        continue
+                    if source_sentinel:
+                        input_types[edge.source_port].add(target_port.type)
+            if (
+                source_port is not None
+                and target_port is not None
+                and source_port.type != target_port.type
+            ):
+                errors.append(
+                    f"{name}: 内部端口类型不匹配 ({source_port.type} → {target_port.type})"
+                )
+
+        for endpoint_id, types in input_types.items():
+            if len(types) > 1:
+                errors.append(f"{name}: 输入端点 {endpoint_id} 连接了不同类型的端口")
+        for endpoint_id, types in output_types.items():
+            if len(types) > 1:
+                errors.append(f"{name}: 输出端点 {endpoint_id} 连接了不同类型的端口")
+            if output_edges.get(endpoint_id, 0) > 1:
+                errors.append(f"{name}: 输出端点 {endpoint_id} 只能连接一条内部连线")
         return errors
 
     def check(self, registry) -> None:

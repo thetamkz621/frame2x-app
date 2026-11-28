@@ -4,10 +4,12 @@ import pytest
 
 from frame2x.core.executor import ExecutionContext, NodeExecutor
 from frame2x.core.graph import (
+    GROUP_INPUT_NODE,
+    GROUP_OUTPUT_NODE,
     Edge,
     GraphError,
     GroupDefinition,
-    GroupPort,
+    GroupEndpoint,
     NodeInstance,
     WorkflowGraph,
 )
@@ -17,7 +19,14 @@ from frame2x.core.groups import (
     resolve_group_output,
     save_group_preset,
 )
-from frame2x.core.registry import VIDEO, NodeDefinition, NodeRegistry, ParamDef, PortDef
+from frame2x.core.registry import (
+    FRAME_SEQUENCE,
+    VIDEO,
+    NodeDefinition,
+    NodeRegistry,
+    ParamDef,
+    PortDef,
+)
 from frame2x.core.scheduler import Scheduler
 
 
@@ -30,34 +39,34 @@ def make_registry(calls=None) -> NodeRegistry:
                 calls.append(node.id)
             return {"out": node.id}
 
-    registry.register(
-        NodeDefinition(
-            type="task",
-            label="Task",
-            inputs=(PortDef("in", "In", VIDEO, optional=True),),
-            outputs=(PortDef("out", "Out", VIDEO),),
-            params=(ParamDef("quality", "Quality", "int", 10),),
-            executor=Exec,
+    for node_type, port_type in (("task", VIDEO), ("frame_task", FRAME_SEQUENCE)):
+        registry.register(
+            NodeDefinition(
+                type=node_type,
+                label=node_type,
+                inputs=(PortDef("in", "In", port_type, optional=True),),
+                outputs=(PortDef("out", "Out", port_type),),
+                params=(ParamDef("quality", "Quality", "int", 10),),
+                executor=Exec,
+            )
         )
-    )
     return registry
 
 
-def inner_graph() -> tuple[NodeInstance, NodeInstance, Edge]:
+def make_group(group_id="g1") -> GroupDefinition:
     first = NodeInstance("n1", "task")
     second = NodeInstance("n2", "task")
-    return first, second, Edge("n1", "out", "n2", "in")
-
-
-def make_group(group_id="g1") -> GroupDefinition:
-    first, second, edge = inner_graph()
     return GroupDefinition(
         id=group_id,
         label="链",
-        inputs=(GroupPort("in", "输入", VIDEO, "n1", "in"),),
-        outputs=(GroupPort("out", "输出", VIDEO, "n2", "out"),),
+        inputs=(GroupEndpoint("in", "输入"),),
+        outputs=(GroupEndpoint("out", "输出"),),
         nodes=(first, second),
-        edges=(edge,),
+        edges=(
+            Edge(GROUP_INPUT_NODE, "in", "n1", "in"),
+            Edge("n1", "out", "n2", "in"),
+            Edge("n2", "out", GROUP_OUTPUT_NODE, "out"),
+        ),
     )
 
 
@@ -83,18 +92,12 @@ def test_group_json_round_trip(tmp_path):
     assert loaded.to_dict() == graph.to_dict()
     group = loaded.groups["g1"]
     assert group.label == "链"
-    assert group.inputs[0].node_id == "n1"
-    assert [edge.to_dict() for edge in group.edges] == [Edge("n1", "out", "n2", "in").to_dict()]
+    assert [endpoint.id for endpoint in group.inputs] == ["in"]
+    assert group.output_source("out") == ("n2", "out")
+    assert group.input_targets("in") == [("n1", "in")]
 
 
-def test_group_preset_round_trip(tmp_path):
-    group = make_group()
-    path = save_group_preset(group, tmp_path / "preset.json")
-    loaded = load_group_preset(path)
-    assert loaded.to_dict() == group.to_dict()
-
-
-def test_version_one_files_still_load(tmp_path):
+def test_plain_version_one_file_still_loads(tmp_path):
     path = tmp_path / "old.json"
     path.write_text(
         '{"format": "frame2x.workflow", "version": 1, "nodes": [], "edges": []}',
@@ -102,7 +105,7 @@ def test_version_one_files_still_load(tmp_path):
     )
     graph = WorkflowGraph.load(path)
     assert graph.groups == {}
-    assert graph.to_dict()["version"] == 2
+    assert graph.to_dict()["version"] == 3
 
 
 def test_expansion_rewires_boundary_edges():
@@ -122,11 +125,57 @@ def test_expansion_rewires_boundary_edges():
     assert targets["group"] == ["group::n2"]
 
 
-def test_group_output_resolves_to_the_inner_node():
-    graph = make_outer()
-    target = resolve_group_output(graph, "group", graph.groups["g1"], "out")
-    assert target == ("group::n2", "out")
-    assert resolve_group_output(graph, "group", graph.groups["g1"], "missing") is None
+def test_input_endpoint_can_feed_several_inner_nodes():
+    split = NodeInstance("n1", "task")
+    copy = NodeInstance("n2", "task")
+    group = GroupDefinition(
+        id="g1",
+        label="扇出",
+        inputs=(GroupEndpoint("in", "输入"),),
+        outputs=(
+            GroupEndpoint("a", "A"),
+            GroupEndpoint("b", "B"),
+        ),
+        nodes=(split, copy),
+        edges=(
+            Edge(GROUP_INPUT_NODE, "in", "n1", "in"),
+            Edge(GROUP_INPUT_NODE, "in", "n2", "in"),
+            Edge("n1", "out", GROUP_OUTPUT_NODE, "a"),
+            Edge("n2", "out", GROUP_OUTPUT_NODE, "b"),
+        ),
+    )
+    graph = WorkflowGraph()
+    graph.add_node("task", node_id="src")
+    graph.add_node("g1", node_id="group")
+    graph.groups["g1"] = group
+    graph.edges.append(Edge("src", "out", "group", "in"))
+
+    expanded, _ = expand_workflow(graph)
+    pairs = {
+        (edge.source_node, edge.source_port, edge.target_node, edge.target_port)
+        for edge in expanded.edges
+    }
+    assert pairs == {
+        ("src", "out", "group::n1", "in"),
+        ("src", "out", "group::n2", "in"),
+    }
+
+
+def test_unconnected_endpoint_is_not_exposed():
+    group = GroupDefinition(
+        id="g1",
+        label="空",
+        inputs=(GroupEndpoint("in", "输入"),),
+        outputs=(GroupEndpoint("out", "输出"),),
+        nodes=(),
+        edges=(),
+    )
+    graph = WorkflowGraph()
+    graph.groups["g1"] = group
+    definition = graph.definition_for("g1", make_registry())
+    assert definition is not None
+    assert definition.inputs == ()
+    assert definition.outputs == ()
 
 
 def test_nested_groups_expand_with_compound_ids():
@@ -134,13 +183,17 @@ def test_nested_groups_expand_with_compound_ids():
     outer_group = GroupDefinition(
         id="g2",
         label="外层",
-        inputs=(GroupPort("in", "输入", VIDEO, "n3", "in"),),
-        outputs=(GroupPort("out", "输出", VIDEO, "n4", "out"),),
+        inputs=(GroupEndpoint("in", "输入"),),
+        outputs=(GroupEndpoint("out", "输出"),),
         nodes=(
             NodeInstance("n3", "g1"),
             NodeInstance("n4", "task"),
         ),
-        edges=(Edge("n3", "out", "n4", "in"),),
+        edges=(
+            Edge(GROUP_INPUT_NODE, "in", "n3", "in"),
+            Edge("n3", "out", "n4", "in"),
+            Edge("n4", "out", GROUP_OUTPUT_NODE, "out"),
+        ),
     )
     graph = WorkflowGraph()
     graph.groups = {"g1": inner, "g2": outer_group}
@@ -167,9 +220,13 @@ def test_group_cycle_is_rejected():
     cyclic = GroupDefinition(
         id="g1",
         label="环",
-        inputs=(GroupPort("in", "输入", VIDEO, "n1", "in"),),
-        outputs=(GroupPort("out", "输出", VIDEO, "n1", "out"),),
+        inputs=(GroupEndpoint("in", "输入"),),
+        outputs=(GroupEndpoint("out", "输出"),),
         nodes=(NodeInstance("n1", "g1"),),
+        edges=(
+            Edge(GROUP_INPUT_NODE, "in", "n1", "in"),
+            Edge("n1", "out", GROUP_OUTPUT_NODE, "out"),
+        ),
     )
     graph = WorkflowGraph()
     graph.groups = {"g1": cyclic}
@@ -183,6 +240,26 @@ def test_validation_accepts_group_ports():
     graph.check(make_registry())
 
 
+def test_mixed_endpoint_types_are_rejected():
+    group = GroupDefinition(
+        id="g1",
+        label="混合",
+        inputs=(GroupEndpoint("in", "输入"),),
+        nodes=(
+            NodeInstance("n1", "task"),
+            NodeInstance("n2", "frame_task"),
+        ),
+        edges=(
+            Edge(GROUP_INPUT_NODE, "in", "n1", "in"),
+            Edge(GROUP_INPUT_NODE, "in", "n2", "in"),
+        ),
+    )
+    graph = WorkflowGraph()
+    graph.groups["g1"] = group
+    errors = graph.validate(make_registry())
+    assert any("不同类型的端口" in error for error in errors)
+
+
 def test_scheduler_executes_a_group(tmp_path):
     calls: list[str] = []
     registry = make_registry(calls)
@@ -191,7 +268,7 @@ def test_scheduler_executes_a_group(tmp_path):
     assert report.state == "succeeded"
     assert sorted(calls) == ["group::n1", "group::n2", "sink", "src"]
     assert "group::n2" in report.outputs
-    assert "group" not in report.records  # the container itself has no record
+    assert "group" not in report.records
 
 
 def test_targets_inside_a_group_run_only_the_needed_part(tmp_path):
@@ -202,3 +279,17 @@ def test_targets_inside_a_group_run_only_the_needed_part(tmp_path):
     assert report.state == "succeeded"
     # src is an ancestor of the group's exposed input, so it must run too
     assert sorted(calls) == ["group::n1", "group::n2", "src"]
+
+
+def test_group_output_resolves_to_the_inner_node():
+    graph = make_outer()
+    target = resolve_group_output(graph, "group", graph.groups["g1"], "out")
+    assert target == ("group::n2", "out")
+    assert resolve_group_output(graph, "group", graph.groups["g1"], "missing") is None
+
+
+def test_group_preset_round_trip(tmp_path):
+    group = make_group()
+    path = save_group_preset(group, tmp_path / "preset.json")
+    loaded = load_group_preset(path)
+    assert loaded.to_dict() == group.to_dict()

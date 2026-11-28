@@ -28,7 +28,7 @@ def test_json_format_is_readable(tmp_path):
     path = graph.save(tmp_path / "flow.json")
     data = json.loads(path.read_text(encoding="utf-8"))
     assert data["format"] == "frame2x.workflow"
-    assert data["version"] == 2
+    assert data["version"] == 3
     assert isinstance(data["nodes"], list)
     assert isinstance(data["edges"], list)
     # groups are omitted when a workflow does not use them
