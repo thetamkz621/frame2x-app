@@ -431,6 +431,7 @@ class NodeItem(QGraphicsObject):
             "queued": "等待执行",
             "running": "执行中…",
             "succeeded": "完成",
+            "cached": "缓存命中",
             "failed": "失败",
             "cancelled": "已取消",
             "blocked": "已阻断",

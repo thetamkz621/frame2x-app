@@ -40,5 +40,6 @@ REGISTRY.register(
         executor=VideoSourceExecutor,
         lifetime="manual",
         color="#4d6a8f",
+        tools=("ffprobe",),
     )
 )

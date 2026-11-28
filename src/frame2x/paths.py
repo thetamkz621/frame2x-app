@@ -22,6 +22,6 @@ def default_workspace() -> Path:
     override = os.environ.get("FRAME2X_WORKSPACE")
     root = Path(override).expanduser() if override else _user_data_root()
     root = root.resolve()
-    for name in ("runs", "outputs", "tmp"):
+    for name in ("runs", "cache", "outputs", "tmp"):
         (root / name).mkdir(parents=True, exist_ok=True)
     return root

@@ -145,5 +145,6 @@ REGISTRY.register(
         executor=VideoSplitExecutor,
         lifetime="temporary",
         color="#5b7f57",
+        tools=("ffmpeg", "ffprobe"),
     )
 )

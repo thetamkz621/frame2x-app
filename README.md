@@ -16,6 +16,7 @@ Real-CUGAN 超分和视频编码等节点组成，可编辑、保存并执行 DA
 - 端口按类型连接，支持 Video、FrameSequence、Audio 三种数据类型。
 - DAG 拓扑校验、失败阻断、取消运行、进度和日志。
 - 视频拆分同时输出帧序列和独立音轨；编码节点默认直接复制音轨。
+- 输出缓存：参数与输入未变时跳过节点，只重新执行受影响的部分。
 - 深色 / 浅色主题，可在「视图 → 外观」切换并记住选择。
 - ncnn 节点显示检测到的 Vulkan 设备名称。
 - 工作流保存为带版本号的 JSON；提供无界面执行入口。
@@ -130,11 +131,15 @@ tools/
 每次运行在 `runs/<run-id>/<node-id>/` 下保存中间文件。应用不会自动删除它们；
 「文件 → 清理中间产物…」删除整个 `runs/` 目录，最终输出不受影响。
 
+节点结果按参数、输入和工具版本缓存在 `cache/<key>/`。再次运行未变化的部分会直接
+复用结果；清理 `runs/` 后这些缓存会失效并重新执行。
+
 ## 无界面运行
 
 ```bash
 frame2x-run workflow.json
 frame2x-run workflow.json --target <node-id> --workspace ./work
+frame2x-run workflow.json --no-cache    # 忽略缓存，强制重新执行
 ```
 
 日志写入 stderr，退出码：成功 0，运行失败 1，文件或图错误 2。
@@ -156,7 +161,7 @@ FRAME2X_E2E=1 .venv/bin/python -m pytest tests/test_e2e.py
 
 ```text
 src/frame2x/
-  core/     图模型、注册表、数据对象、调度器、进程执行
+  core/     图模型、注册表、数据对象、调度器、缓存、进程执行
   nodes/    内置节点定义与执行器
   gui/      PySide6 画布、节点、主窗口、主题
   cli.py    无界面运行入口

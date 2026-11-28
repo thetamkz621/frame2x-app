@@ -30,6 +30,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--workspace", type=Path, default=None, help="workspace directory")
     parser.add_argument("--workers", type=int, default=3, help="maximum concurrent nodes")
     parser.add_argument("--quiet", action="store_true", help="only print the final summary")
+    parser.add_argument(
+        "--no-cache", action="store_true", help="ignore cached node results and force execution"
+    )
     return parser
 
 
@@ -47,6 +50,7 @@ def main(argv: list[str] | None = None) -> int:
         workspace=args.workspace or default_workspace(),
         hooks=hooks,
         max_workers=args.workers,
+        use_cache=not args.no_cache,
     )
     try:
         report = scheduler.run(graph, targets=args.target)

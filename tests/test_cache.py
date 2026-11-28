@@ -1,0 +1,263 @@
+from __future__ import annotations
+
+import json
+import os
+
+from frame2x.core import cache as cache_module
+from frame2x.core.cache import OutputCache, fingerprint
+from frame2x.core.data import AudioData, FrameSequence, VideoData
+from frame2x.core.executor import ExecutionContext, NodeExecutor
+from frame2x.core.graph import WorkflowGraph
+from frame2x.core.registry import (
+    VIDEO,
+    NodeDefinition,
+    NodeRegistry,
+    ParamDef,
+    PortDef,
+)
+from frame2x.core.scheduler import NodeState, Scheduler
+
+
+def make_definition(**overrides) -> NodeDefinition:
+    values = {
+        "type": "demo",
+        "label": "Demo",
+        "outputs": (PortDef("out", "Out", VIDEO),),
+        "params": (
+            ParamDef("source", "Source", "path", "", path_mode="open_file"),
+            ParamDef("output", "Output", "path", "outputs/out.mp4", path_mode="save_file"),
+            ParamDef("quality", "Quality", "int", 10),
+            ParamDef("model", "Model", "choice", "auto", choices=(("Auto", "auto"),)),
+        ),
+    }
+    values.update(overrides)
+    return NodeDefinition(**values)
+
+
+def make_frames(directory, count=2) -> FrameSequence:
+    directory.mkdir(parents=True, exist_ok=True)
+    for number in range(1, count + 1):
+        (directory / f"frame_{number:08d}.png").write_bytes(b"png")
+    return FrameSequence(
+        directory=directory,
+        fps=12.0,
+        width=64,
+        height=32,
+        frame_count=count,
+        pattern="frame_%08d.png",
+        first_number=1,
+        contiguous=True,
+    )
+
+
+# ---------------------------------------------------------------- fingerprint
+def test_fingerprint_is_order_insensitive_and_parameter_sensitive(tmp_path):
+    definition = make_definition()
+    first = fingerprint(definition, {"quality": 10, "model": "auto"}, {}, tmp_path)
+    second = fingerprint(definition, {"model": "auto", "quality": 10}, {}, tmp_path)
+    assert first == second
+    assert first != fingerprint(definition, {"quality": 11, "model": "auto"}, {}, tmp_path)
+    assert first != fingerprint(
+        definition, {"quality": 10, "model": "auto"}, {"in": "abc"}, tmp_path
+    )
+
+
+def test_input_file_changes_invalidate(tmp_path):
+    definition = make_definition()
+    source = tmp_path / "in.mp4"
+    source.write_bytes(b"one")
+    params = {"source": str(source), "quality": 10}
+    before = fingerprint(definition, params, {}, tmp_path)
+    source.write_bytes(b"a much longer file")
+    assert fingerprint(definition, params, {}, tmp_path) != before
+
+
+def test_output_destination_is_not_part_of_the_key(tmp_path):
+    definition = make_definition()
+    source = tmp_path / "in.mp4"
+    source.write_bytes(b"one")
+    output = tmp_path / "out.mp4"
+    params = {"source": str(source), "output": str(output), "quality": 10}
+    before = fingerprint(definition, params, {}, tmp_path)
+    output.write_bytes(b"an encoded result")
+    assert fingerprint(definition, params, {}, tmp_path) == before
+
+
+def test_tool_binary_changes_invalidate(tmp_path, monkeypatch):
+    binary = tmp_path / "tool"
+    binary.write_bytes(b"v1")
+    definition = make_definition(tools=("fake",))
+    monkeypatch.setattr(cache_module.tools, "binary_path", lambda key: binary)
+    before = fingerprint(definition, {"quality": 10}, {}, tmp_path)
+    binary.write_bytes(b"version two")
+    os.utime(binary, (1, 1))
+    assert fingerprint(definition, {"quality": 10}, {}, tmp_path) != before
+
+
+# ------------------------------------------------------------------- manifests
+def test_manifest_round_trip_preserves_typed_outputs(tmp_path):
+    cache = OutputCache(tmp_path)
+    definition = make_definition()
+    params = {"quality": 10}
+    frames = make_frames(tmp_path / "frames")
+    video_path = tmp_path / "out.mp4"
+    video_path.write_bytes(b"video")
+    audio_path = tmp_path / "audio.m4a"
+    audio_path.write_bytes(b"audio")
+    outputs = {
+        "frames": frames,
+        "video": VideoData(path=video_path, width=64, height=32, fps=12.0, frame_count=2),
+        "audio": AudioData(path=audio_path, codec="aac", sample_rate=48000, channels=2),
+        "none": None,
+    }
+    key = cache.fingerprint(definition, params, {})
+    cache.store(key, definition, params, {}, outputs)
+
+    manifest = json.loads((cache.root / key / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["format"] == "frame2x.cache"
+    assert manifest["key"] == key
+
+    loaded = cache.load(key)
+    assert loaded is not None
+    assert isinstance(loaded["frames"], FrameSequence)
+    assert loaded["frames"].directory == frames.directory
+    assert len(loaded["frames"].frame_paths()) == 2
+    assert isinstance(loaded["video"], VideoData)
+    assert loaded["video"].path == video_path
+    assert isinstance(loaded["audio"], AudioData)
+    assert loaded["audio"].codec == "aac"
+    assert loaded["none"] is None
+
+
+def test_missing_artefact_or_running_frames_is_a_miss(tmp_path):
+    cache = OutputCache(tmp_path)
+    definition = make_definition()
+    params = {"quality": 10}
+    frames = make_frames(tmp_path / "frames")
+    video_path = tmp_path / "out.mp4"
+    video_path.write_bytes(b"video")
+    key = cache.fingerprint(definition, params, {})
+    cache.store(key, definition, params, {}, {"frames": frames, "video": VideoData(path=video_path)})
+
+    video_path.unlink()
+    assert cache.load(key) is None
+
+    video_path.write_bytes(b"video")
+    for number in range(1, 3):
+        (frames.directory / f"frame_{number:08d}.png").unlink()
+    assert cache.load(key) is None
+
+
+def test_overwritten_output_is_a_miss(tmp_path):
+    cache = OutputCache(tmp_path)
+    definition = make_definition()
+    params = {"quality": 10}
+    video_path = tmp_path / "out.mp4"
+    video_path.write_bytes(b"first encode")
+    key = cache.fingerprint(definition, params, {})
+    cache.store(key, definition, params, {}, {"video": VideoData(path=video_path)})
+    assert cache.load(key) is not None
+
+    video_path.write_bytes(b"a later encode with other settings")
+    assert cache.load(key) is None
+
+
+def test_corrupt_or_foreign_manifest_is_a_miss(tmp_path):
+    cache = OutputCache(tmp_path)
+    definition = make_definition()
+    params = {"quality": 10}
+    key = cache.fingerprint(definition, params, {})
+    cache.store(key, definition, params, {}, {"value": "ok"})
+    assert cache.load(key) == {"value": "ok"}
+
+    manifest = cache.root / key / "manifest.json"
+    manifest.write_text("{", encoding="utf-8")
+    assert cache.load(key) is None
+
+    manifest.write_text(json.dumps({"format": "other", "key": key}), encoding="utf-8")
+    assert cache.load(key) is None
+
+
+def test_disabled_cache_never_reads_or_writes(tmp_path):
+    cache = OutputCache(tmp_path, enabled=False)
+    definition = make_definition()
+    params = {"quality": 10}
+    key = cache.fingerprint(definition, params, {})
+    cache.store(key, definition, params, {}, {"value": "ok"})
+    assert cache.load(key) is None
+    assert not cache.root.exists()
+
+
+# ------------------------------------------------------------------- scheduler
+class FileExecutor(NodeExecutor):
+    def __init__(self, calls):
+        self.calls = calls
+
+    def run(self, node, parameters, inputs, ctx: ExecutionContext) -> dict:
+        target = ctx.workspace / f"{node.id}.bin"
+        target.write_bytes(b"result")
+        self.calls.append(node.id)
+        return {"out": VideoData(path=target)}
+
+
+def build_chain(calls) -> tuple[NodeRegistry, WorkflowGraph]:
+    registry = NodeRegistry()
+
+    class Exec(FileExecutor):
+        def __init__(self):
+            super().__init__(calls)
+
+    registry.register(
+        NodeDefinition(
+            type="task",
+            label="Task",
+            inputs=(PortDef("in", "In", VIDEO, optional=True),),
+            outputs=(PortDef("out", "Out", VIDEO),),
+            params=(ParamDef("quality", "Quality", "int", 10),),
+            executor=Exec,
+        )
+    )
+    graph = WorkflowGraph()
+    for node_id in ("a", "b", "c"):
+        graph.add_node("task", node_id=node_id)
+    graph.connect("a", "out", "b", "in")
+    graph.connect("b", "out", "c", "in")
+    return registry, graph
+
+
+def test_second_run_is_served_from_cache(tmp_path):
+    calls: list[str] = []
+    registry, graph = build_chain(calls)
+    first = Scheduler(registry=registry, workspace=tmp_path).run(graph)
+    assert sorted(calls) == ["a", "b", "c"]
+    assert first.state == "succeeded"
+
+    calls.clear()
+    second = Scheduler(registry=registry, workspace=tmp_path).run(graph)
+    assert calls == []
+    assert second.state == "succeeded"
+    assert all(record.state is NodeState.CACHED for record in second.records.values())
+    assert "out" in second.outputs["c"]
+    assert second.outputs["a"]["out"].path.exists()
+
+
+def test_changed_parameter_reruns_only_that_node_and_downstream(tmp_path):
+    calls: list[str] = []
+    registry, graph = build_chain(calls)
+    Scheduler(registry=registry, workspace=tmp_path).run(graph)
+
+    calls.clear()
+    graph.nodes["b"].parameters = {"quality": 11}
+    report = Scheduler(registry=registry, workspace=tmp_path).run(graph)
+    assert sorted(calls) == ["b", "c"]
+    assert report.records["a"].state is NodeState.CACHED
+    assert report.records["b"].state is NodeState.SUCCEEDED
+
+
+def test_cache_can_be_disabled_per_scheduler(tmp_path):
+    calls: list[str] = []
+    registry, graph = build_chain(calls)
+    Scheduler(registry=registry, workspace=tmp_path).run(graph)
+    calls.clear()
+    Scheduler(registry=registry, workspace=tmp_path, use_cache=False).run(graph)
+    assert sorted(calls) == ["a", "b", "c"]

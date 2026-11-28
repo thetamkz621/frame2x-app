@@ -205,5 +205,6 @@ REGISTRY.register(
         executor=EncodeExecutor,
         lifetime="persistent",
         color="#4f7a80",
+        tools=("ffmpeg", "ffprobe"),
     )
 )

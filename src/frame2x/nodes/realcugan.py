@@ -123,6 +123,7 @@ REGISTRY.register(
         ),
         executor=RealCuganExecutor,
         lifetime="temporary",
+        tools=("realcugan", "ffprobe"),
         color="#7a4f7f",
     )
 )

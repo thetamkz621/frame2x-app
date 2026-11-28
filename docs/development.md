@@ -63,6 +63,8 @@ docs/        架构与开发文档
 2. 执行器实现 `run(node, parameters, inputs, ctx)`，返回输出端口到数据对象的字典。
 3. 在 `src/frame2x/nodes/__init__.py` 导入模块，触发注册。
 4. 添加单元测试；调用外部工具时添加端到端测试。
+5. 调用外部程序时在 `NodeDefinition.tools` 中声明键名（`ffmpeg`、`rife` 等），
+   缓存键会包含该程序的大小与修改时间；替换工具后旧结果自动失效。
 
 ```python
 from ..core.executor import ExecutionContext, NodeExecutor
@@ -88,6 +90,7 @@ REGISTRY.register(
         outputs=(PortDef("frames", "帧序列", FRAME_SEQUENCE),),
         executor=MyExecutor,
         color="#4f7a80",
+        tools=("ffmpeg",),
     )
 )
 ```
@@ -99,6 +102,7 @@ REGISTRY.register(
 - 长任务检查 `ctx.check_cancel()`，外部命令优先使用 `run_process`。
 - 可预期失败抛 `ExecutionError`；不要抛出裸异常。
 - GPU 节点设置 `gpu = True`，调度器会串行化。
+- 输出应可重复：缓存按参数、输入、程序版本与工具指纹判断是否复用。
 - 不在工作线程操作 Qt。
 
 ## 6. 参数与端口

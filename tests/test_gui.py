@@ -252,7 +252,9 @@ def test_status_and_progress_rendering(app):
         window.canvas.set_node_state(node_id, "running", "执行中")
         window.canvas.set_node_progress(node_id, 0.4)
         window.canvas.set_node_state(node_id, "succeeded", "6 帧 · 128x96 · 8 fps")
+        window.canvas.set_node_state(node_id, "cached", "缓存命中")
         app.processEvents()
-        assert window.canvas.node_states[node_id][0] == "succeeded"
+        assert window.canvas.node_states[node_id][0] == "cached"
+        assert theme.STATUS_COLORS["cached"] != theme.STATUS_COLORS["succeeded"]
     finally:
         close_window(window)

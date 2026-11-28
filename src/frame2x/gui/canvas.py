@@ -187,7 +187,7 @@ class NodeCanvas(QGraphicsView):
 
     def on_node_parameters_changed(self, node_id: str) -> None:
         current = self.node_states.get(node_id)
-        if current is not None and current[0] in {"succeeded", "failed", "cancelled"}:
+        if current is not None and current[0] in {"succeeded", "cached", "failed", "cancelled"}:
             self.node_states[node_id] = ("stale", "参数已修改，需重新运行")
             item = self.node_items.get(node_id)
             if item is not None:

@@ -67,6 +67,9 @@ class NodeDefinition:
     executor: type | None = None
     lifetime: str = "temporary"  # temporary | persistent | manual
     color: str = "#3f6f8f"
+    # External binaries whose version affects the output; used by the cache
+    # fingerprint so replacing a tool invalidates cached results.
+    tools: tuple[str, ...] = ()
 
     def input_port(self, port_id: str) -> PortDef | None:
         return next((p for p in self.inputs if p.id == port_id), None)

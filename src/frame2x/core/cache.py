@@ -1,0 +1,283 @@
+"""Content-addressed output cache for node results.
+
+A fingerprint is derived from the node type, the effective parameters, the
+fingerprints of the inputs, the application version and the resolved external
+binaries. Results are stored as manifests under <workspace>/cache/<key>/
+together with the typed output objects. A manifest only counts as a hit while
+every recorded artefact still exists on disk.
+
+The cache is deliberately conservative: any read or write problem, unknown
+output type or malformed manifest is treated as a miss, never as a run failure.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import hashlib
+import json
+import os
+import time
+from pathlib import Path
+from typing import Any
+
+from .. import __version__ as APP_VERSION
+from .. import tools
+from .data import AudioData, FrameSequence, VideoData, scan_image_files
+from .registry import NodeDefinition
+
+CACHE_FORMAT = "frame2x.cache"
+CACHE_VERSION = 1
+MANIFEST_NAME = "manifest.json"
+
+_DATA_TYPES = {cls.__name__: cls for cls in (VideoData, AudioData, FrameSequence)}
+
+
+class UncacheableError(Exception):
+    """An output value cannot be represented in a manifest."""
+
+
+# ------------------------------------------------------------------ signatures
+def _resolve(value: str | Path, workspace: Path) -> Path:
+    path = Path(str(value)).expanduser()
+    if not path.is_absolute():
+        path = workspace / path
+    return path.resolve()
+
+
+def _stat_signature(path: Path) -> dict | None:
+    try:
+        stat = path.stat()
+    except OSError:
+        return None
+    return {"path": str(path), "size": stat.st_size, "mtime_ns": stat.st_mtime_ns}
+
+
+def parameter_signature(
+    definition: NodeDefinition, parameters: dict, workspace: str | Path
+) -> dict:
+    """Fingerprint file-backed parameters.
+
+    Only inputs are inspected: a save_file destination does not exist before the
+    first run, so including it would make the first and second run produce
+    different keys and the cache would never hit.
+    """
+    workspace = Path(workspace)
+    signature: dict[str, dict] = {}
+    for param in definition.params:
+        if param.kind not in {"path", "choice"}:
+            continue
+        if param.kind == "path" and param.path_mode == "save_file":
+            continue
+        value = parameters.get(param.id)
+        if not isinstance(value, (str, os.PathLike)) or not str(value):
+            continue
+        stat = _stat_signature(_resolve(value, workspace))
+        if stat is not None:
+            signature[param.id] = stat
+    return signature
+
+
+def tool_signature(definition: NodeDefinition) -> dict[str, dict | str]:
+    """Fingerprint the external binaries a node depends on."""
+    signature: dict[str, dict | str] = {}
+    for key in definition.tools:
+        path = tools.binary_path(key)
+        if path is None:
+            signature[key] = ""
+            continue
+        stat = _stat_signature(Path(path))
+        signature[key] = stat if stat is not None else {"path": str(path)}
+    return signature
+
+
+def _json_value(value: Any) -> Any:
+    if isinstance(value, Path):
+        return str(value)
+    if isinstance(value, dict):
+        return {str(key): _json_value(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_value(item) for item in value]
+    return value
+
+
+def fingerprint(
+    definition: NodeDefinition,
+    parameters: dict,
+    input_keys: dict[str, str],
+    workspace: str | Path,
+) -> str:
+    """Stable key for one node result.
+
+    input_keys maps input port ids to the keys of the upstream nodes, so a chain
+    invalidates itself without hashing frame contents.
+    """
+    payload = {
+        "format": CACHE_FORMAT,
+        "version": CACHE_VERSION,
+        "app": APP_VERSION,
+        "type": definition.type,
+        "parameters": _json_value(dict(sorted(parameters.items()))),
+        "input_files": parameter_signature(definition, parameters, workspace),
+        "tools": tool_signature(definition),
+        "inputs": {key: input_keys[key] for key in sorted(input_keys)},
+    }
+    encoded = json.dumps(
+        payload, sort_keys=True, ensure_ascii=False, separators=(",", ":"), default=str
+    )
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()[:32]
+
+
+# -------------------------------------------------------------- serialisation
+def _encode_value(value: Any) -> Any:
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    if isinstance(value, Path):
+        return {"$path": str(value)}
+    if isinstance(value, (list, tuple)):
+        return [_encode_value(item) for item in value]
+    if isinstance(value, dict):
+        return {str(key): _encode_value(item) for key, item in value.items()}
+    if dataclasses.is_dataclass(value) and type(value).__name__ in _DATA_TYPES:
+        fields = {}
+        for field in dataclasses.fields(value):
+            if field.name.startswith("_"):
+                continue  # FrameSequence._paths is a cache, rebuilt by rescanning
+            fields[field.name] = _encode_value(getattr(value, field.name))
+        return {"$type": type(value).__name__, "fields": fields}
+    raise UncacheableError(f"无法缓存的输出类型: {type(value).__name__}")
+
+
+def _decode_value(payload: Any) -> Any:
+    if isinstance(payload, list):
+        return [_decode_value(item) for item in payload]
+    if not isinstance(payload, dict):
+        return payload
+    if "$path" in payload:
+        return Path(payload["$path"])
+    if "$type" in payload:
+        name = payload["$type"]
+        cls = _DATA_TYPES.get(name)
+        if cls is None:
+            raise UncacheableError(f"未知的数据类型: {name}")
+        fields = payload.get("fields", {})
+        return cls(**{key: _decode_value(value) for key, value in fields.items()})
+    return {key: _decode_value(item) for key, item in payload.items()}
+
+
+def _artefact_snapshot(outputs: dict) -> dict[str, dict]:
+    """Record the on-disk identity of every output artefact.
+
+    The manifest is only a hit while those files are unchanged: a shared
+    destination (for example the encode output path) can be overwritten by a
+    later run with different parameters.
+    """
+    snapshot: dict[str, dict] = {}
+    for name, value in outputs.items():
+        if isinstance(value, (VideoData, AudioData)):
+            path = value.path
+        elif isinstance(value, FrameSequence):
+            path = value.directory
+        else:
+            continue
+        stat = _stat_signature(Path(path))
+        if stat is not None:
+            snapshot[name] = stat
+    return snapshot
+
+
+def artifacts_present(value: Any) -> bool:
+    """Cheap check that a decoded output still points at real files."""
+    if isinstance(value, (VideoData, AudioData)):
+        return value.path.is_file()
+    if isinstance(value, FrameSequence):
+        if value.frame_count <= 0 or not value.directory.is_dir():
+            return False
+        if not value.pattern:
+            return bool(scan_image_files(value.directory))
+        try:
+            first = value.directory / (value.pattern % value.first_number)
+            last_number = value.first_number + value.frame_count - 1
+            last = value.directory / (value.pattern % last_number)
+        except (TypeError, ValueError):
+            return False
+        return first.is_file() and last.is_file()
+    return True
+
+
+# ------------------------------------------------------------------- the store
+class OutputCache:
+    """Reads and writes manifests in <workspace>/cache."""
+
+    def __init__(self, workspace: str | Path, enabled: bool = True) -> None:
+        self.workspace = Path(workspace)
+        self.root = self.workspace / "cache"
+        self.enabled = enabled
+
+    def fingerprint(
+        self, definition: NodeDefinition, parameters: dict, input_keys: dict[str, str]
+    ) -> str:
+        return fingerprint(definition, parameters, input_keys, self.workspace)
+
+    def load(self, key: str) -> dict | None:
+        if not self.enabled or not key:
+            return None
+        path = self.root / key / MANIFEST_NAME
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        if (
+            not isinstance(data, dict)
+            or data.get("format") != CACHE_FORMAT
+            or data.get("version") != CACHE_VERSION
+            or data.get("key") != key
+        ):
+            return None
+        raw_outputs = data.get("outputs")
+        if not isinstance(raw_outputs, dict):
+            return None
+        try:
+            outputs = {name: _decode_value(item) for name, item in raw_outputs.items()}
+        except (UncacheableError, TypeError, ValueError):
+            return None
+        if not all(artifacts_present(value) for value in outputs.values()):
+            return None
+        recorded = data.get("artefacts") or {}
+        if not isinstance(recorded, dict):
+            return None
+        for stat in recorded.values():
+            if not isinstance(stat, dict) or _stat_signature(Path(stat.get("path", ""))) != stat:
+                return None
+        return outputs
+
+    def store(
+        self,
+        key: str,
+        definition: NodeDefinition,
+        parameters: dict,
+        input_keys: dict[str, str],
+        outputs: dict,
+    ) -> None:
+        if not self.enabled or not key:
+            return
+        encoded = {name: _encode_value(value) for name, value in outputs.items()}
+        manifest = {
+            "format": CACHE_FORMAT,
+            "version": CACHE_VERSION,
+            "key": key,
+            "created_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+            "app_version": APP_VERSION,
+            "node": {"type": definition.type, "label": definition.label},
+            "parameters": _json_value(parameters),
+            "inputs": dict(input_keys),
+            "outputs": encoded,
+            "artefacts": _artefact_snapshot(outputs),
+        }
+        directory = self.root / key
+        directory.mkdir(parents=True, exist_ok=True)
+        target = directory / MANIFEST_NAME
+        temporary = directory / f".{MANIFEST_NAME}.{os.getpid()}.tmp"
+        temporary.write_text(
+            json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+        os.replace(temporary, target)

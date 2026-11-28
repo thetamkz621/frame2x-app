@@ -4,6 +4,10 @@ Every run builds an execution plan from the target nodes (terminal nodes by
 default), executes independent nodes concurrently and reports state changes
 through plain callbacks so the GUI stays decoupled from the engine.
 
+Results are looked up in the output cache before a node is submitted: a valid
+manifest turns the node into CACHED without starting any external process, and
+successful nodes write their manifest for the next run.
+
 Node parameters and upstream outputs are snapshotted on the scheduler thread
 before a node is submitted, so editing the graph while a run is in progress can
 never change the inputs of a running node.
@@ -21,6 +25,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
 
+from .cache import OutputCache, UncacheableError
 from .data import AudioData, FrameSequence, VideoData
 from .executor import ExecutionContext, ExecutionError, NodeCancelled
 from .graph import GraphError, WorkflowGraph
@@ -36,6 +41,7 @@ class NodeState(str, Enum):
     QUEUED = "queued"
     RUNNING = "running"
     SUCCEEDED = "succeeded"
+    CACHED = "cached"
     FAILED = "failed"
     CANCELLED = "cancelled"
     BLOCKED = "blocked"
@@ -113,6 +119,7 @@ class Scheduler:
         hooks: SchedulerHooks | None = None,
         max_workers: int = 3,
         gpu_slots: int = 1,
+        use_cache: bool = True,
     ) -> None:
         self.registry = registry
         self.workspace = Path(workspace) if workspace else None
@@ -121,6 +128,7 @@ class Scheduler:
         self.gpu_semaphore = threading.BoundedSemaphore(max(1, int(gpu_slots)))
         self._cancel = threading.Event()
         self._run_id = ""
+        self.use_cache = use_cache
 
     # ------------------------------------------------------------------ control
     def cancel(self) -> None:
@@ -180,6 +188,12 @@ class Scheduler:
         outputs: dict[str, dict] = {}
         failures: dict[str, str] = {}
         cancelled_nodes: set[str] = set()
+        cache = OutputCache(workspace, enabled=self.use_cache)
+        node_keys: dict[str, str] = {}
+        # node_id -> (key, definition, parameters, input keys); a manifest is
+        # only written after the node actually succeeds.
+        cache_jobs: dict[str, tuple[str, object, dict, dict[str, str]]] = {}
+        finished_states = {NodeState.SUCCEEDED, NodeState.CACHED}
 
         def mark_cancelled(node_id: str) -> None:
             record = records[node_id]
@@ -215,8 +229,9 @@ class Scheduler:
                     node_id
                     for node_id in order
                     if node_id in pending
-                    and all(records[dep].state == NodeState.SUCCEEDED for dep in deps[node_id])
+                    and all(records[dep].state in finished_states for dep in deps[node_id])
                 ]
+                progressed = False
                 while ready and len(running) < self.max_workers and not self._cancel.is_set():
                     node_id = ready.pop(0)
                     if node_id not in pending:
@@ -227,6 +242,7 @@ class Scheduler:
                     definition = self.registry.require(node.type)
                     parameters = self.registry.effective_parameters(definition, node.parameters)
                     inputs: dict = {}
+                    input_keys: dict[str, str] = {}
                     snapshot_error = ""
                     for edge in subset.edges:
                         if edge.target_node != node_id:
@@ -236,12 +252,33 @@ class Scheduler:
                             snapshot_error = f"上游节点 {records[edge.source_node].label} 没有可用输出"
                             break
                         inputs[edge.target_port] = upstream[edge.source_port]
+                        input_keys[edge.target_port] = node_keys.get(edge.source_node, "")
                     if snapshot_error:
                         record.state = NodeState.BLOCKED
                         record.message = snapshot_error
                         self.hooks.state(node_id, NodeState.BLOCKED, snapshot_error)
                         propagate_blocked(node_id)
                         continue
+                    key = (
+                        cache.fingerprint(definition, parameters, input_keys)
+                        if all(input_keys.values())
+                        else ""
+                    )
+                    cached = cache.load(key)
+                    if cached is not None:
+                        node_keys[node_id] = key
+                        record.outputs = cached
+                        outputs[node_id] = cached
+                        record.state = NodeState.CACHED
+                        record.message = summarize_outputs(cached) or "缓存命中"
+                        self.hooks.progress(node_id, 1.0)
+                        self.hooks.state(node_id, NodeState.CACHED, record.message)
+                        self.hooks.emit_log(
+                            node_id, record.label, f"命中输出缓存（{key[:12]}），跳过执行"
+                        )
+                        progressed = True
+                        continue
+                    cache_jobs[node_id] = (key, definition, parameters, input_keys)
                     record.state = NodeState.RUNNING
                     record.started_at = time.monotonic()
                     record.message = "执行中"
@@ -259,6 +296,10 @@ class Scheduler:
                     running[future] = node_id
 
                 if not running:
+                    if pending and progressed:
+                        # every ready node came from the cache: recompute the
+                        # ready set with the newly available outputs
+                        continue
                     if pending:
                         for node_id in sorted(pending):
                             record = records[node_id]
@@ -296,6 +337,23 @@ class Scheduler:
                     else:
                         record.outputs = result or {}
                         outputs[node_id] = record.outputs
+                        job = cache_jobs.pop(node_id, None)
+                        if job is not None:
+                            job_key, job_definition, job_parameters, job_inputs = job
+                            node_keys[node_id] = job_key
+                            if record.outputs:
+                                try:
+                                    cache.store(
+                                        job_key,
+                                        job_definition,
+                                        job_parameters,
+                                        job_inputs,
+                                        record.outputs,
+                                    )
+                                except (OSError, UncacheableError) as exc:
+                                    self.hooks.emit_log(
+                                        node_id, record.label, f"缓存未写入: {exc}"
+                                    )
                         record.state = NodeState.SUCCEEDED
                         record.message = summarize_outputs(record.outputs) or "完成"
                         self.hooks.progress(node_id, 1.0)

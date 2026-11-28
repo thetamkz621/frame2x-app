@@ -128,5 +128,6 @@ REGISTRY.register(
         executor=RifeExecutor,
         lifetime="temporary",
         color="#8a5f3f",
+        tools=("rife", "ffprobe"),
     )
 )

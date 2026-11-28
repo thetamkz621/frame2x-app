@@ -370,8 +370,9 @@ class MainWindow(QMainWindow):
         self.canvas.set_node_state(node_id, state, message)
         previous = self._node_states.get(node_id)
         self._node_states[node_id] = state
-        if state in {"succeeded", "failed", "cancelled", "blocked"} and previous not in {
+        if state in {"succeeded", "cached", "failed", "cancelled", "blocked"} and previous not in {
             "succeeded",
+            "cached",
             "failed",
             "cancelled",
             "blocked",
@@ -399,8 +400,14 @@ class MainWindow(QMainWindow):
             for node_id, record in report.records.items():
                 self.canvas.set_node_state(node_id, record.state.value, record.message)
         if state == "succeeded":
-            self.status_label.setText(f"运行成功 · {elapsed:.1f}s")
-            self._append_log("运行", f"完成，用时 {elapsed:.1f}s")
+            cached = (
+                sum(1 for record in report.records.values() if record.state.value == "cached")
+                if report is not None
+                else 0
+            )
+            suffix = f" · {cached} 个命中缓存" if cached else ""
+            self.status_label.setText(f"运行成功 · {elapsed:.1f}s{suffix}")
+            self._append_log("运行", f"完成，用时 {elapsed:.1f}s{suffix}")
         elif state == "cancelled":
             self.status_label.setText("已取消")
             self._append_log("运行", "运行已取消")
