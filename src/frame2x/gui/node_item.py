@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..core.graph import NodeInstance
+from ..core.graph import GROUP_INPUT_NODE, GROUP_OUTPUT_NODE, NodeInstance
 from ..core.registry import NodeDefinition, NodeRegistry, ParamDef
 from . import theme
 from .node_info import NodeInfoPanel, create_node_info
@@ -519,7 +519,10 @@ class NodeItem(QGraphicsObject):
 
     def mouseDoubleClickEvent(self, event) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
-            self.canvas.open_output(self.node.id)
+            if self.node.type in self.canvas.root_graph.groups:
+                self.canvas.enter_group(self.node.id)
+            elif self.node.type not in (GROUP_INPUT_NODE, GROUP_OUTPUT_NODE):
+                self.canvas.open_output(self.node.id)
             event.accept()
             return
         super().mouseDoubleClickEvent(event)
@@ -528,6 +531,11 @@ class NodeItem(QGraphicsObject):
         from PySide6.QtWidgets import QMenu
 
         menu = QMenu()
+        if self.node.type in (GROUP_INPUT_NODE, GROUP_OUTPUT_NODE):
+            menu.addAction("组边界节点").setEnabled(False)
+            menu.exec(event.screenPos())
+            event.accept()
+            return
         action_run = menu.addAction("运行到此节点")
         action_rerun = menu.addAction("重跑此节点（忽略缓存）")
         action_open = menu.addAction("打开输出")

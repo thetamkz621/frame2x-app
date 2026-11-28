@@ -78,6 +78,7 @@ class MainWindow(QMainWindow):
         self.canvas.run_node_requested.connect(self._run_node)
         self.canvas.rerun_node_requested.connect(self._rerun_node)
         self.canvas.scene().selectionChanged.connect(self._update_preview)
+        self.canvas.context_changed.connect(self._on_context_changed)
 
         self._bridge = RunBridge()
         self._bridge.node_state.connect(self._on_node_state)
@@ -137,6 +138,8 @@ class MainWindow(QMainWindow):
         self.action_cancel = self._action("取消运行", self.cancel_run, "Ctrl+.", style.SP_MediaStop)
         self.action_cancel.setEnabled(False)
 
+        self.action_back = self._action("返回上级组", self.canvas.exit_group, "Alt+Up")
+        self.action_back.setEnabled(False)
         self.action_fit = self._action("适应视图", self.canvas.fit_view, "Ctrl+0")
         self.action_zoom_in = self._action("放大", self.canvas.zoom_in, "Ctrl+=")
         self.action_zoom_out = self._action("缩小", self.canvas.zoom_out, "Ctrl+-")
@@ -204,6 +207,8 @@ class MainWindow(QMainWindow):
         edit_menu.addAction(self.action_group_import)
 
         self.view_menu = bar.addMenu("视图")
+        self.view_menu.addAction(self.action_back)
+        self.view_menu.addSeparator()
         self.view_menu.addAction(self.action_fit)
         self.view_menu.addAction(self.action_zoom_in)
         self.view_menu.addAction(self.action_zoom_out)
@@ -258,7 +263,14 @@ class MainWindow(QMainWindow):
                 action.triggered.connect(
                     lambda _checked=False, node_type=definition.type: self.canvas.add_node(node_type)
                 )
-        groups = sorted(self.canvas.graph.groups.values(), key=lambda group: group.label)
+        groups = sorted(
+            (
+                group
+                for group in self.canvas.root_graph.groups.values()
+                if group.id not in self.canvas.path
+            ),
+            key=lambda group: group.label,
+        )
         if groups:
             submenu = self.add_menu.addMenu("节点组")
             for group in groups:
@@ -338,17 +350,20 @@ class MainWindow(QMainWindow):
         if not selected:
             self.preview_panel.show_message("选择一个帧序列节点并运行，首帧会显示在这里")
             return
+        if self.canvas.path:
+            self.preview_panel.show_message("组编辑中暂不显示预览，返回上级后可查看结果")
+            return
         item = selected[0]
         outputs = self.canvas.node_outputs.get(item.node.id) or {}
         frames = next(
             (value for value in outputs.values() if isinstance(value, FrameSequence)), None
         )
         if frames is None:
-            group = self.canvas.graph.groups.get(item.node.type)
+            group = self.canvas.root_graph.groups.get(item.node.type)
             if group is not None:
                 for port in group.outputs:
                     target = resolve_group_output(
-                        self.canvas.graph, item.node.id, group, port.id
+                        self.canvas.root_graph, item.node.id, group, port.id
                     )
                     value = (
                         self.canvas.node_outputs.get(target[0], {}).get(target[1])
@@ -364,7 +379,14 @@ class MainWindow(QMainWindow):
             return
         self.preview_panel.show_frames(item.definition.label, frames)
 
+    def _on_context_changed(self, breadcrumb: str) -> None:
+        self.path_label.setText(f"位置: {breadcrumb}")
+        self.action_back.setEnabled(breadcrumb != "根")
+        self._update_preview()
+
     def _create_status_bar(self) -> None:
+        self.path_label = QLabel("位置: 根")
+        self.path_label.setObjectName("workspaceLabel")
         self.status_label = QLabel("就绪")
         self.status_label.setMinimumWidth(260)
         self.progress_bar = QProgressBar()
@@ -377,6 +399,7 @@ class MainWindow(QMainWindow):
         self.workspace_label.setToolTip(str(self.workspace))
         self.workspace_label.setMaximumWidth(520)
         bar = self.statusBar()
+        bar.addWidget(self.path_label, 0)
         bar.addWidget(self.status_label, 0)
         bar.addWidget(self.progress_bar, 0)
         bar.addPermanentWidget(self.workspace_label, 1)
@@ -443,14 +466,14 @@ class MainWindow(QMainWindow):
     def export_group_preset(self) -> None:
         group = None
         for node_id in self.canvas.selected_node_ids():
-            node = self.canvas.graph.nodes.get(node_id)
-            if node is not None and node.type in self.canvas.graph.groups:
-                group = self.canvas.graph.groups[node.type]
+            node = self.canvas.root_graph.nodes.get(node_id)
+            if node is not None and node.type in self.canvas.root_graph.groups:
+                group = self.canvas.root_graph.groups[node.type]
                 break
         if group is None:
             self._show_hint("先选择一个节点组节点")
             return
-        if any(node.type in self.canvas.graph.groups for node in group.nodes):
+        if any(node.type in self.canvas.root_graph.groups for node in group.nodes):
             self._show_hint("包含嵌套节点组的预设暂不支持导出")
             return
         directory = self.workspace / "groups"
@@ -527,11 +550,11 @@ class MainWindow(QMainWindow):
             self._show_hint("已有运行在进行中")
             return
         if targets is None:
-            targets = self.canvas.graph.terminal_nodes()
+            targets = self.canvas.root_graph.terminal_nodes()
         if not targets:
             self._show_hint("工作流中没有可运行的节点")
             return
-        snapshot = WorkflowGraph.from_dict(self.canvas.graph.to_dict())
+        snapshot = WorkflowGraph.from_dict(self.canvas.root_graph.to_dict())
         plan_graph = snapshot
         plan_targets = list(targets)
         if snapshot.groups:
@@ -725,7 +748,7 @@ class MainWindow(QMainWindow):
         if self._current_path is None:
             return self.save_workflow_as()
         try:
-            self.canvas.graph.save(self._current_path)
+            self.canvas.root_graph.save(self._current_path)
         except OSError as exc:
             QMessageBox.critical(self, "保存失败", str(exc))
             return False
@@ -749,7 +772,7 @@ class MainWindow(QMainWindow):
         if path.suffix.lower() != ".json":
             path = path.with_suffix(".json")
         try:
-            self.canvas.graph.save(path)
+            self.canvas.root_graph.save(path)
         except OSError as exc:
             QMessageBox.critical(self, "保存失败", str(exc))
             return False

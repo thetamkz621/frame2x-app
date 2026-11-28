@@ -67,6 +67,7 @@ _THEMES: dict[str, dict] = {
             "video": "#c58bd8",
             "frame_sequence": "#5fc4b4",
             "audio": "#e5c07b",
+            "any": "#9aa1a9",
         },
         "status": {
             "idle": "#6b7280",
@@ -132,6 +133,7 @@ _THEMES: dict[str, dict] = {
             "video": "#8e44ad",
             "frame_sequence": "#0f8a7a",
             "audio": "#a86b00",
+            "any": "#707780",
         },
         "status": {
             "idle": "#8a919b",

@@ -15,6 +15,9 @@ from typing import Any
 VIDEO = "video"
 FRAME_SEQUENCE = "frame_sequence"
 AUDIO = "audio"
+# Editor-only placeholder for a group endpoint whose type is not determined
+# yet. Never appears outside a group definition.
+ANY = "any"
 
 
 @dataclass(frozen=True)

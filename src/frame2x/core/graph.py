@@ -535,16 +535,25 @@ def check_connection(
     source_port: str,
     target_node: str,
     target_port: str,
+    resolver=None,
 ) -> str | None:
-    """Return an error message when a connection is not allowed."""
+    """Return an error message when a connection is not allowed.
+
+    resolver lets the canvas supply definitions for editor-only nodes such as
+    the group input/output boundaries.
+    """
     source = graph.nodes.get(source_node)
     target = graph.nodes.get(target_node)
     if source is None or target is None:
         return "连接引用了不存在的节点"
     if source_node == target_node:
         return "节点不能连接到自身"
-    source_def = graph.definition_for(source.type, registry)
-    target_def = graph.definition_for(target.type, registry)
+    if resolver is not None:
+        source_def = resolver(source.type)
+        target_def = resolver(target.type)
+    else:
+        source_def = graph.definition_for(source.type, registry)
+        target_def = graph.definition_for(target.type, registry)
     if source_def is None or target_def is None:
         return "节点类型未注册"
     out_port = source_def.output_port(source_port)
@@ -553,7 +562,7 @@ def check_connection(
         return f"不存在的输出端口: {source_port}"
     if in_port is None:
         return f"不存在的输入端口: {target_port}"
-    if out_port.type != in_port.type:
+    if out_port.type != in_port.type and "any" not in (out_port.type, in_port.type):
         return f"端口类型不匹配: {out_port.type} → {in_port.type}"
     if graph.would_create_cycle(source_node, target_node):
         return "连接会形成循环"

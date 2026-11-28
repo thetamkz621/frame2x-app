@@ -32,7 +32,7 @@ from ..core.graph import (
     new_node_id,
 )
 from ..core.groups import resolve_group_output
-from ..core.registry import REGISTRY, NodeRegistry
+from ..core.registry import ANY, REGISTRY, NodeDefinition, NodeRegistry, PortDef
 from . import theme
 from .commands import GraphSnapshotCommand
 from .edge_item import EdgeItem
@@ -42,6 +42,7 @@ from .node_item import NodeItem
 class NodeCanvas(QGraphicsView):
     graph_changed = Signal()
     status_message = Signal(str)
+    context_changed = Signal(str)
     run_node_requested = Signal(str)
     rerun_node_requested = Signal(str)
 
@@ -53,6 +54,8 @@ class NodeCanvas(QGraphicsView):
         workspace: Path | None = None,
     ) -> None:
         super().__init__(parent)
+        self._root = graph
+        self._path: tuple[str, ...] = ()
         self._graph = graph
         self._registry = registry
         self.workspace = Path(workspace) if workspace is not None else Path.cwd()
@@ -94,7 +97,88 @@ class NodeCanvas(QGraphicsView):
     # ------------------------------------------------------------------ graph
     @property
     def graph(self) -> WorkflowGraph:
+        """Graph of the current context (root workflow or one group)."""
         return self._graph
+
+    @property
+    def root_graph(self) -> WorkflowGraph:
+        return self._root
+
+    @property
+    def path(self) -> tuple[str, ...]:
+        return self._path
+
+    def breadcrumb(self) -> str:
+        labels = ["根"]
+        for group_id in self._path:
+            group = self._root.groups.get(group_id)
+            labels.append(group.label if group is not None else group_id)
+        return " / ".join(labels)
+
+    def _build_view(self) -> WorkflowGraph:
+        if not self._path:
+            return self._root
+        group = self._root.groups.get(self._path[-1])
+        if group is None:
+            self._path = ()
+            return self._root
+        nodes = {
+            node.id: NodeInstance(
+                node.id, node.type, (float(node.position[0]), float(node.position[1])),
+                dict(node.parameters),
+            )
+            for node in group.nodes
+        }
+        xs = [node.position[0] for node in nodes.values()] or [0.0]
+        ys = [node.position[1] for node in nodes.values()] or [0.0]
+        center_y = (min(ys) + max(ys)) / 2.0
+        nodes[GROUP_INPUT_NODE] = NodeInstance(
+            GROUP_INPUT_NODE, GROUP_INPUT_NODE, (min(xs) - 360.0, center_y - 80.0)
+        )
+        nodes[GROUP_OUTPUT_NODE] = NodeInstance(
+            GROUP_OUTPUT_NODE, GROUP_OUTPUT_NODE, (max(xs) + 360.0, center_y - 80.0)
+        )
+        return WorkflowGraph(nodes=nodes, edges=list(group.edges), groups=self._root.groups)
+
+    def _commit_view(self) -> None:
+        if not self._path:
+            return
+        group = self._root.groups.get(self._path[-1])
+        if group is None:
+            return
+        nodes = tuple(
+            NodeInstance(
+                node.id, node.type, (float(node.position[0]), float(node.position[1])),
+                dict(node.parameters),
+            )
+            for node in self._graph.nodes.values()
+            if node.id not in (GROUP_INPUT_NODE, GROUP_OUTPUT_NODE)
+        )
+        self._root.groups[group.id] = replace(group, nodes=nodes, edges=tuple(self._graph.edges))
+
+    def enter_group(self, node_id: str) -> bool:
+        node = self._graph.nodes.get(node_id)
+        if node is None or node.type not in self._root.groups:
+            return False
+        if node.type in self._path:
+            self.status_message.emit("不能进入正在编辑的节点组")
+            return False
+        self._path = (*self._path, node.type)
+        self._graph = self._build_view()
+        self.rebuild()
+        self.fit_view()
+        self.context_changed.emit(self.breadcrumb())
+        return True
+
+    def exit_group(self) -> bool:
+        if not self._path:
+            return False
+        self._path = self._path[:-1]
+        self._graph = self._build_view()
+        self.rebuild()
+        self.fit_view()
+        self.context_changed.emit(self.breadcrumb())
+        return True
 
     def refresh_theme(self) -> None:
         self.setBackgroundBrush(QColor(theme.BACKGROUND))
@@ -102,6 +186,8 @@ class NodeCanvas(QGraphicsView):
         self.viewport().update()
 
     def set_graph(self, graph: WorkflowGraph) -> None:
+        self._root = graph
+        self._path = ()
         self._graph = graph
         self.undo_stack.clear()
         self.node_states.clear()
@@ -109,6 +195,7 @@ class NodeCanvas(QGraphicsView):
         self.node_outputs.clear()
         self.rebuild()
         self.fit_view()
+        self.context_changed.emit(self.breadcrumb())
 
     def rebuild(self) -> None:
         self.cancel_link(record=False)
@@ -129,7 +216,45 @@ class NodeCanvas(QGraphicsView):
         self._rebuild_edges()
 
     def definition_for(self, node_type: str):
-        return self._graph.definition_for(node_type, self._registry)
+        if node_type in (GROUP_INPUT_NODE, GROUP_OUTPUT_NODE):
+            return self._group_io_definition(node_type)
+        return self._root.definition_for(node_type, self._registry)
+
+    def _group_io_definition(self, node_type: str) -> NodeDefinition:
+        group = self._root.groups.get(self._path[-1]) if self._path else None
+        input_ports: tuple[PortDef, ...] = ()
+        output_ports: tuple[PortDef, ...] = ()
+        if group is not None:
+            derived = self._root.definition_for(group.id, self._registry)
+            typed = {port.id: port.type for port in derived.inputs} if derived else {}
+            input_ports = tuple(
+                PortDef(endpoint.id, endpoint.label, typed.get(endpoint.id, ANY))
+                for endpoint in group.inputs
+            )
+            typed_out = {port.id: port.type for port in derived.outputs} if derived else {}
+            output_ports = tuple(
+                PortDef(endpoint.id, endpoint.label, typed_out.get(endpoint.id, ANY))
+                for endpoint in group.outputs
+            )
+        if node_type == GROUP_INPUT_NODE:
+            return NodeDefinition(
+                type=GROUP_INPUT_NODE,
+                label="组输入",
+                category="节点组",
+                description="组的外部输入；每个端点对应组外的一个输入端口。",
+                outputs=input_ports,
+                color="#6b7f9e",
+                lifetime="temporary",
+            )
+        return NodeDefinition(
+            type=GROUP_OUTPUT_NODE,
+            label="组输出",
+            category="节点组",
+            description="组的外部输出；每个端点对应组外的一个输出端口。",
+            inputs=output_ports,
+            color="#7f6b9e",
+            lifetime="temporary",
+        )
 
     def add_node(self, node_type: str) -> str | None:
         definition = self.definition_for(node_type)
@@ -157,6 +282,11 @@ class NodeCanvas(QGraphicsView):
         return node.id
 
     def delete_nodes(self, node_ids: list[str]) -> None:
+        node_ids = [
+            node_id
+            for node_id in node_ids
+            if node_id not in (GROUP_INPUT_NODE, GROUP_OUTPUT_NODE)
+        ]
         before = self.snapshot()
         changed = False
         for node_id in node_ids:
@@ -175,7 +305,10 @@ class NodeCanvas(QGraphicsView):
     def delete_selected(self) -> None:
         before = self.snapshot()
         node_ids = [
-            item.node.id for item in self._scene.selectedItems() if isinstance(item, NodeItem)
+            item.node.id
+            for item in self._scene.selectedItems()
+            if isinstance(item, NodeItem)
+            and item.node.id not in (GROUP_INPUT_NODE, GROUP_OUTPUT_NODE)
         ]
         edges = [item.edge for item in self._scene.selectedItems() if isinstance(item, EdgeItem)]
         if not node_ids and not edges:
@@ -409,7 +542,13 @@ class NodeCanvas(QGraphicsView):
         _text: str = "连接",
     ) -> str | None:
         error = check_connection(
-            self._graph, self._registry, source_node, source_port, target_node, target_port
+            self._graph,
+            self._registry,
+            source_node,
+            source_port,
+            target_node,
+            target_port,
+            resolver=self.definition_for,
         )
         if error:
             self.status_message.emit(error)
@@ -441,7 +580,8 @@ class NodeCanvas(QGraphicsView):
 
     # ----------------------------------------------------------------- history
     def snapshot(self) -> dict:
-        return self._graph.to_dict()
+        self._commit_view()
+        return {"path": list(self._path), "graph": self._root.to_dict()}
 
     def _push_edit(
         self, before: dict | None, text: str, merge_key: str = ""
@@ -455,10 +595,14 @@ class NodeCanvas(QGraphicsView):
         self.on_graph_changed()
 
     def apply_history(self, data: dict) -> None:
-        self._graph = WorkflowGraph.from_dict(data)
+        self._root = WorkflowGraph.from_dict(data["graph"])
+        path = tuple(data.get("path") or ())
+        self._path = path if path and path[-1] in self._root.groups else ()
+        self._graph = self._build_view()
         self.node_states.clear()
         self.node_progress.clear()
         self.rebuild()
+        self.context_changed.emit(self.breadcrumb())
         self.on_graph_changed()
 
     def begin_move(self) -> None:
@@ -806,7 +950,14 @@ class NodeCanvas(QGraphicsView):
                 action.triggered.connect(
                     lambda _checked=False, node_type=definition.type: self.add_node(node_type)
                 )
-        groups = sorted(self._graph.groups.values(), key=lambda group: group.label)
+        groups = sorted(
+            (
+                group
+                for group in self._root.groups.values()
+                if group.id not in self._path
+            ),
+            key=lambda group: group.label,
+        )
         if groups:
             submenu = menu.addMenu("节点组")
             for group in groups:

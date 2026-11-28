@@ -425,6 +425,108 @@ def test_ungroup_restores_inner_nodes_and_edges(app):
         close_window(window)
 
 
+def test_enter_group_shows_boundaries_and_returns(app):
+    window = MainWindow()
+    try:
+        canvas = window.canvas
+        canvas.set_graph(make_group_graph())
+        assert canvas.enter_group("group")
+        assert canvas.path == ("g1",)
+        assert GROUP_INPUT_NODE in canvas.graph.nodes
+        assert GROUP_OUTPUT_NODE in canvas.graph.nodes
+        assert "split" in canvas.graph.nodes
+        assert "group" not in canvas.graph.nodes
+
+        input_item = canvas.node_items[GROUP_INPUT_NODE]
+        output_item = canvas.node_items[GROUP_OUTPUT_NODE]
+        assert [port.id for port in input_item.definition.outputs] == ["video"]
+        assert [port.id for port in output_item.definition.inputs] == ["frames"]
+        assert window.path_label.text() == "位置: 根 / 拆分组"
+        assert window.action_back.isEnabled()
+
+        canvas.delete_selected()  # no selection: no-op, boundaries stay
+        canvas.delete_nodes([GROUP_INPUT_NODE, GROUP_OUTPUT_NODE])
+        assert GROUP_INPUT_NODE in canvas.graph.nodes
+        assert GROUP_OUTPUT_NODE in canvas.graph.nodes
+
+        assert canvas.exit_group()
+        assert canvas.path == ()
+        assert "group" in canvas.graph.nodes
+        assert window.action_back.isEnabled() is False
+    finally:
+        close_window(window)
+
+
+def test_editing_inside_group_rewires_boundary_output(app):
+    window = MainWindow()
+    try:
+        canvas = window.canvas
+        canvas.set_graph(make_group_graph())
+        assert canvas.enter_group("group")
+
+        rife = canvas.add_node("rife")
+        assert canvas.connect_ports("split", "frames", rife, "frames") is None
+        assert canvas.connect_ports(rife, "frames", GROUP_OUTPUT_NODE, "frames") is None
+
+        assert canvas.exit_group()
+        group = canvas.root_graph.groups["g1"]
+        assert group.output_source("frames") == (rife, "frames")
+        definition = canvas.definition_for("g1")
+        assert [port.id for port in definition.outputs] == ["frames"]
+
+        canvas.undo_stack.undo()
+        canvas.undo_stack.undo()
+        canvas.undo_stack.undo()
+        assert canvas.root_graph.groups["g1"].output_source("frames") == (
+            "split",
+            "frames",
+        )
+    finally:
+        close_window(window)
+
+
+def test_group_editing_keeps_undo_in_context(app):
+    window = MainWindow()
+    try:
+        canvas = window.canvas
+        canvas.set_graph(make_editable_chain())
+        canvas.node_items["split"].setSelected(True)
+        canvas.node_items["rife"].setSelected(True)
+        group_node = canvas.create_group("中间处理")
+        group_id = canvas.graph.nodes[group_node].type
+
+        assert canvas.enter_group(group_node)
+        inner_id = next(
+            node.id for node in canvas.graph.nodes.values() if node.type == "rife"
+        )
+        item = canvas.node_items[inner_id]
+        original = item.node.parameters.get("multiplier")
+        item._set_param("multiplier", "4")
+
+        saved = next(
+            node for node in canvas.root_graph.groups[group_id].nodes if node.id == inner_id
+        )
+        assert saved.parameters["multiplier"] == "4"
+
+        canvas.undo_stack.undo()
+        assert canvas.path == (group_id,)
+        assert canvas.graph.nodes[inner_id].parameters.get("multiplier") == original
+    finally:
+        close_window(window)
+
+
+def test_add_menu_hides_the_group_being_edited(app):
+    window = MainWindow()
+    try:
+        canvas = window.canvas
+        canvas.set_graph(make_group_graph())
+        assert canvas.enter_group("group")
+        window._populate_add_menu()
+        assert "节点组" not in [action.text() for action in window.add_menu.actions()]
+    finally:
+        close_window(window)
+
+
 def test_group_node_renders_ports_and_is_addable(app):
     window = MainWindow()
     try:
