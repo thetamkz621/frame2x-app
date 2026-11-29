@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import uuid
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -315,7 +315,7 @@ class WorkflowGraph:
                 node = next((node for node in group.nodes if node.id == node_id), None)
                 if node is None:
                     continue
-                definition = self._definition_for(node.type, registry, stack)
+                definition = self.node_definition(node, registry, stack)
                 port = definition.input_port(port_id) if definition is not None else None
                 if port is not None:
                     types.add(port.type)
@@ -329,7 +329,7 @@ class WorkflowGraph:
             node = next((node for node in group.nodes if node.id == source[0]), None)
             if node is None:
                 continue
-            definition = self._definition_for(node.type, registry, stack)
+            definition = self.node_definition(node, registry, stack)
             port = definition.output_port(source[1]) if definition is not None else None
             if port is not None:
                 outputs.append(PortDef(endpoint.id, endpoint.label, port.type))
@@ -344,10 +344,20 @@ class WorkflowGraph:
             lifetime="temporary",
         )
 
+    def node_definition(
+        self, node: NodeInstance, registry, stack: frozenset[str] = frozenset()
+    ) -> NodeDefinition | None:
+        """Definition with ports resolved from the instance's parameters."""
+        definition = self._definition_for(node.type, registry, stack)
+        if definition is None or definition.port_builder is None:
+            return definition
+        inputs, outputs = definition.port_builder(dict(node.parameters))
+        return replace(definition, inputs=tuple(inputs), outputs=tuple(outputs))
+
     def validate(self, registry) -> list[str]:
         errors: list[str] = []
         for node in self.nodes.values():
-            if self.definition_for(node.type, registry) is None:
+            if self.node_definition(node, registry) is None:
                 errors.append(f"未知的节点类型: {node.type}")
         for group in self.groups.values():
             errors.extend(self._validate_group(group, registry))
@@ -357,8 +367,8 @@ class WorkflowGraph:
             if source is None or target is None:
                 errors.append("连接引用了不存在的节点")
                 continue
-            source_def = self.definition_for(source.type, registry)
-            target_def = self.definition_for(target.type, registry)
+            source_def = self.node_definition(source, registry)
+            target_def = self.node_definition(target, registry)
             if source_def is None or target_def is None:
                 continue
             source_port = source_def.output_port(edge.source_port)
@@ -381,7 +391,7 @@ class WorkflowGraph:
                 errors.append(f"输入端口被重复连接: {edge.target_node}.{edge.target_port}")
             seen_inputs.add(key)
         for node in self.nodes.values():
-            definition = self.definition_for(node.type, registry)
+            definition = self.node_definition(node, registry)
             if definition is None:
                 continue
             incoming = self.incoming(node.id)
@@ -406,7 +416,7 @@ class WorkflowGraph:
         if GROUP_INPUT_NODE in inner_ids or GROUP_OUTPUT_NODE in inner_ids:
             errors.append(f"{name}使用了保留节点 ID")
         for node in group.nodes:
-            if self._definition_for(node.type, registry, frozenset({group.id})) is None:
+            if self.node_definition(node, registry, frozenset({group.id})) is None:
                 errors.append(f"{name}包含未知节点类型: {node.type}")
 
         input_types: dict[str, set[str]] = {endpoint_id: set() for endpoint_id in input_ids}
@@ -435,8 +445,8 @@ class WorkflowGraph:
             source_port = target_port = None
             if not source_sentinel:
                 source_node = next(node for node in group.nodes if node.id == edge.source_node)
-                source_def = self._definition_for(
-                    source_node.type, registry, frozenset({group.id})
+                source_def = self.node_definition(
+                    source_node, registry, frozenset({group.id})
                 )
                 if source_def is not None:
                     source_port = source_def.output_port(edge.source_port)
@@ -447,8 +457,8 @@ class WorkflowGraph:
                         output_types[edge.target_port].add(source_port.type)
             if not target_sentinel:
                 target_node = next(node for node in group.nodes if node.id == edge.target_node)
-                target_def = self._definition_for(
-                    target_node.type, registry, frozenset({group.id})
+                target_def = self.node_definition(
+                    target_node, registry, frozenset({group.id})
                 )
                 if target_def is not None:
                     target_port = target_def.input_port(edge.target_port)
@@ -549,11 +559,11 @@ def check_connection(
     if source_node == target_node:
         return "节点不能连接到自身"
     if resolver is not None:
-        source_def = resolver(source.type)
-        target_def = resolver(target.type)
+        source_def = resolver(source)
+        target_def = resolver(target)
     else:
-        source_def = graph.definition_for(source.type, registry)
-        target_def = graph.definition_for(target.type, registry)
+        source_def = graph.node_definition(source, registry)
+        target_def = graph.node_definition(target, registry)
     if source_def is None or target_def is None:
         return "节点类型未注册"
     out_port = source_def.output_port(source_port)

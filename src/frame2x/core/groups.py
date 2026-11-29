@@ -269,7 +269,7 @@ def prune_group_edges(graph: WorkflowGraph, registry) -> int:
         }
 
         def node_definition(node, defs=definitions):
-            return defs.get(node.type) or registry.get(node.type)
+            return defs.get(node.type) or graph.node_definition(node, registry)
 
         def keep(edges, nodes, defs=definitions):
             nonlocal dropped

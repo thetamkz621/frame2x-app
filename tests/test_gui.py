@@ -711,6 +711,44 @@ def test_export_nested_group_preset_from_menu(app, tmp_path, monkeypatch):
         close_window(window)
 
 
+def test_command_output_type_updates_ports_and_edges(app):
+    window = MainWindow()
+    try:
+        graph = WorkflowGraph()
+        graph.add_node("video_source", node_id="src")
+        graph.add_node("custom_command", node_id="cmd")
+        graph.add_node("frame_extract", node_id="split")
+        graph.nodes["cmd"].parameters = {
+            "template": "",
+            "output_type": "video",
+            "output": "",
+        }
+        graph.edges = [
+            Edge("src", "video", "cmd", "video"),
+            Edge("cmd", "out", "split", "video"),
+        ]
+        canvas = window.canvas
+        canvas.set_graph(graph)
+        item = canvas.node_items["cmd"]
+        assert [(port.id, port.type) for port in item.definition.outputs] == [
+            ("out", "video")
+        ]
+
+        item._set_param("output_type", "none")
+        assert canvas.node_items["cmd"].definition.outputs == ()
+        assert canvas.graph.edges == [Edge("src", "video", "cmd", "video")]
+
+        canvas.undo_stack.undo()
+        assert canvas.graph.nodes["cmd"].parameters["output_type"] == "video"
+        assert any(edge.source_node == "cmd" for edge in canvas.graph.edges)
+        assert [
+            (port.id, port.type)
+            for port in canvas.node_items["cmd"].definition.outputs
+        ] == [("out", "video")]
+    finally:
+        close_window(window)
+
+
 def test_blank_context_menu_offers_back_inside_group(app):
     window = MainWindow()
     try:

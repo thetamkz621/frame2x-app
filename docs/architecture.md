@@ -171,8 +171,11 @@ Nodes（不依赖 Qt）            内置节点的定义与执行器
 | RIFE 插帧 | FrameSequence | FrameSequence | 2x/4x；4x 为两遍 2x |
 | Real-CUGAN 超分 | FrameSequence | FrameSequence | 2x/3x/4x，降噪、tile、TTA |
 | 视频编码 | FrameSequence + 可选 Audio | Video | image2 或 concat；音频默认 copy |
+| 自定义命令 | 可选 Video/FrameSequence/Audio | 按参数一个产物 | 模板变量；不经 shell；实验节点 |
 
 编码节点支持 libx265/libx264、preset、CRF、8/10-bit 像素格式、帧率覆盖和额外参数。
+自定义命令节点的输出端口由 `output_type` 参数动态生成（`NodeDefinition.port_builder`），
+命令模板经变量代入后用 `shlex` 拆分执行，`cwd` 为工作区。
 libx264 与 10-bit 组合会在执行前拒绝。MP4/MOV 输出且音轨编码不能直接复制时会提示
 改用 AAC 或 `.mkv`。
 

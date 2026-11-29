@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from frame2x import nodes, tools  # noqa: F401 - import registers built-in nodes
-from frame2x.core.data import AudioData
+from frame2x.core.data import AudioData, VideoData
 from frame2x.core.graph import Edge, WorkflowGraph
 from frame2x.core.registry import REGISTRY
 from frame2x.core.scheduler import Scheduler
@@ -54,6 +54,38 @@ def build_workflow(source: str, output: str) -> WorkflowGraph:
         )
     graph.edges.append(Edge(with_audio[1], "audio", with_audio[4], "audio"))
     return graph
+
+
+def test_custom_command_video_output(tmp_path):
+    ffmpeg = tools.binary_path("ffmpeg")
+    if ffmpeg is None:
+        pytest.skip("FFmpeg not available")
+
+    source = tmp_path / "source.mp4"
+    _make_source(ffmpeg, source, with_audio=False)
+    output = tmp_path / "command.mp4"
+
+    graph = WorkflowGraph()
+    source_node = graph.add_node("video_source", node_id="src")
+    source_node.parameters = REGISTRY.default_parameters(REGISTRY.require("video_source"))
+    source_node.parameters["path"] = str(source)
+    command = graph.add_node("custom_command", node_id="cmd")
+    command.parameters = {
+        "template": (
+            f'"{ffmpeg}" -y -hide_banner -loglevel error -i "{{video}}" '
+            f'-c:v libx264 -preset veryfast -pix_fmt yuv420p "{{output}}"'
+        ),
+        "output_type": "video",
+        "output": str(output),
+    }
+    graph.edges.append(Edge("src", "video", "cmd", "video"))
+    assert graph.validate(REGISTRY) == []
+
+    report = Scheduler(registry=REGISTRY, workspace=tmp_path / "ws").run(graph)
+    assert report.state == "succeeded", report.error
+    video = report.outputs["cmd"]["out"]
+    assert isinstance(video, VideoData)
+    assert output.is_file() and output.stat().st_size > 0
 
 
 def test_full_pipeline(tmp_path):

@@ -73,6 +73,11 @@ class NodeDefinition:
     # External binaries whose version affects the output; used by the cache
     # fingerprint so replacing a tool invalidates cached results.
     tools: tuple[str, ...] = ()
+    # Optional hook that derives ports from a node's parameters (used by the
+    # experimental command node, whose output type is configurable).
+    port_builder: (
+        Callable[[dict[str, Any]], tuple[tuple[PortDef, ...], tuple[PortDef, ...]]] | None
+    ) = None
 
     def input_port(self, port_id: str) -> PortDef | None:
         return next((p for p in self.inputs if p.id == port_id), None)

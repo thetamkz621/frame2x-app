@@ -364,7 +364,7 @@ class NodeCanvas(QGraphicsView):
         self.edge_items.clear()
         self._scene.clear()
         for node in self._graph.nodes.values():
-            definition = self.definition_for(node.type)
+            definition = self.definition_for(node.type, node)
             if definition is None:
                 continue
             item = NodeItem(node, definition, self)
@@ -377,9 +377,11 @@ class NodeCanvas(QGraphicsView):
         self._rebuild_edges()
         self._boundary_signature = self._endpoint_signature()
 
-    def definition_for(self, node_type: str):
+    def definition_for(self, node_type: str, node=None):
         if node_type in (GROUP_INPUT_NODE, GROUP_OUTPUT_NODE):
             return self._group_io_definition(node_type)
+        if node is not None:
+            return self._root.node_definition(node, self._registry)
         return self._root.definition_for(node_type, self._registry)
 
     def _group_io_definition(self, node_type: str) -> NodeDefinition:
@@ -432,7 +434,7 @@ class NodeCanvas(QGraphicsView):
             position=position,
             parameters=self._registry.default_parameters(definition),
         )
-        item = NodeItem(node, definition, self)
+        item = NodeItem(node, self.definition_for(node.type, node), self)
         item.setPos(QPointF(*position))
         self._scene.addItem(item)
         self.node_items[node.id] = item
@@ -712,7 +714,7 @@ class NodeCanvas(QGraphicsView):
             source_port,
             target_node,
             target_port,
-            resolver=self.definition_for,
+            resolver=lambda node: self.definition_for(node.type, node),
         )
         if error:
             self.status_message.emit(error)
@@ -732,12 +734,92 @@ class NodeCanvas(QGraphicsView):
             item = self.node_items.get(node_id)
             if item is not None:
                 item.set_status("stale", "参数已修改，需重新运行")
+        node = self._graph.nodes.get(node_id)
+        item = self.node_items.get(node_id)
+        if node is not None and item is not None:
+            resolved = self.definition_for(node.type, node)
+            if resolved is not None and self._port_signature(resolved) != self._port_signature(
+                item.definition
+            ):
+                dropped = self._prune_node_edges(node_id, resolved)
+                self._refresh_node_item(node_id, resolved)
+                if dropped:
+                    self.status_message.emit(f"已断开 {dropped} 条与该节点端口不兼容的连线")
+
         pending = self._param_edit
         self._param_edit = None
         if pending is not None and pending[1].startswith(f"{node_id}:"):
             self._push_edit(pending[0], "修改参数", merge_key=pending[1])
         else:
             self.on_graph_changed()
+
+    @staticmethod
+    def _port_signature(definition) -> tuple:
+        return (
+            tuple((port.id, port.type) for port in definition.inputs),
+            tuple((port.id, port.type) for port in definition.outputs),
+        )
+
+    def _prune_node_edges(self, node_id: str, definition) -> int:
+        valid_inputs = {port.id: port.type for port in definition.inputs}
+        valid_outputs = {port.id: port.type for port in definition.outputs}
+        kept = []
+        dropped = 0
+        for edge in self._graph.edges:
+            ok = True
+            if edge.source_node == node_id:
+                port_type = valid_outputs.get(edge.source_port)
+                target = self._graph.nodes.get(edge.target_node)
+                target_def = (
+                    self.definition_for(target.type, target) if target is not None else None
+                )
+                target_port = (
+                    target_def.input_port(edge.target_port) if target_def is not None else None
+                )
+                if port_type is None or (
+                    target_port is not None and target_port.type != port_type
+                ):
+                    ok = False
+            elif edge.target_node == node_id:
+                port_type = valid_inputs.get(edge.target_port)
+                source = self._graph.nodes.get(edge.source_node)
+                source_def = (
+                    self.definition_for(source.type, source) if source is not None else None
+                )
+                source_port = (
+                    source_def.output_port(edge.source_port) if source_def is not None else None
+                )
+                if port_type is None or (
+                    source_port is not None and source_port.type != port_type
+                ):
+                    ok = False
+            if ok:
+                kept.append(edge)
+            else:
+                dropped += 1
+        self._graph.edges = kept
+        return dropped
+
+    def _refresh_node_item(self, node_id: str, definition=None) -> None:
+        item = self.node_items.get(node_id)
+        node = self._graph.nodes.get(node_id)
+        if item is None or node is None:
+            return
+        definition = definition or self.definition_for(node.type, node)
+        if definition is None:
+            return
+        position = item.pos()
+        selected = item.isSelected()
+        self._scene.removeItem(item)
+        fresh = NodeItem(node, definition, self)
+        fresh.setPos(position)
+        self._scene.addItem(fresh)
+        self.node_items[node_id] = fresh
+        fresh.setSelected(selected)
+        state = self.node_states.get(node_id)
+        if state is not None:
+            fresh.set_status(state[0], state[1])
+        self._rebuild_edges()
 
     def begin_parameter_edit(self, node_id: str, param_id: str) -> None:
         self._param_edit = (self.snapshot(), f"{node_id}:{param_id}")
@@ -808,7 +890,7 @@ class NodeCanvas(QGraphicsView):
         node = self._graph.nodes.get(edge.source_node)
         if node is None:
             return theme.TEXT_MUTED
-        definition = self.definition_for(node.type)
+        definition = self.definition_for(node.type, node)
         if definition is None:
             return theme.TEXT_MUTED
         port = definition.output_port(edge.source_port)
