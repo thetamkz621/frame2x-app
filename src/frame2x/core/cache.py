@@ -16,6 +16,7 @@ import dataclasses
 import hashlib
 import json
 import os
+import shutil
 import threading
 import time
 from pathlib import Path
@@ -29,6 +30,18 @@ from .registry import NodeDefinition
 CACHE_FORMAT = "frame2x.cache"
 CACHE_VERSION = 1
 MANIFEST_NAME = "manifest.json"
+DEFAULT_CACHE_LIMIT_BYTES = 8 * 1024**3
+
+
+def cache_limit_bytes() -> int:
+    """Cache size budget; 0 or less disables automatic eviction."""
+    raw = os.environ.get("FRAME2X_CACHE_MAX_BYTES")
+    if raw is None or not raw.strip():
+        return DEFAULT_CACHE_LIMIT_BYTES
+    try:
+        return int(raw)
+    except ValueError:
+        return DEFAULT_CACHE_LIMIT_BYTES
 
 _DATA_TYPES = {cls.__name__: cls for cls in (VideoData, AudioData, FrameSequence)}
 
@@ -209,10 +222,16 @@ def artifacts_present(value: Any) -> bool:
 class OutputCache:
     """Reads and writes manifests in <workspace>/cache."""
 
-    def __init__(self, workspace: str | Path, enabled: bool = True) -> None:
+    def __init__(
+        self,
+        workspace: str | Path,
+        enabled: bool = True,
+        limit_bytes: int | None = None,
+    ) -> None:
         self.workspace = Path(workspace)
         self.root = self.workspace / "cache"
         self.enabled = enabled
+        self.limit_bytes = cache_limit_bytes() if limit_bytes is None else int(limit_bytes)
         self._locks: dict[str, threading.Lock] = {}
         self._locks_guard = threading.Lock()
 
@@ -254,6 +273,10 @@ class OutputCache:
             return None
         if not all(artifacts_present(value) for value in outputs.values()):
             return None
+        try:
+            os.utime(path, None)  # LRU: a hit keeps this entry fresh
+        except OSError:
+            pass
         recorded = data.get("artefacts") or {}
         if not isinstance(recorded, dict):
             return None
@@ -293,3 +316,54 @@ class OutputCache:
             json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8"
         )
         os.replace(temporary, target)
+
+    # ------------------------------------------------------------- eviction
+    @staticmethod
+    def _directory_size(path: Path) -> int:
+        total = 0
+        try:
+            for item in path.rglob("*"):
+                if item.is_file():
+                    try:
+                        total += item.stat().st_size
+                    except OSError:
+                        continue
+        except OSError:
+            return total
+        return total
+
+    def enforce_limit(self, keep: set[str] | None = None) -> list[str]:
+        """Evict least-recently-used entries until the cache fits the budget.
+
+        Entries used by the current run are never evicted, even when they
+        alone exceed the budget.
+        """
+        if not self.enabled or self.limit_bytes <= 0 or not self.root.is_dir():
+            return []
+        keep = keep or set()
+        entries: list[tuple[float, str, int]] = []
+        total = 0
+        for directory in self.root.iterdir():
+            manifest = directory / MANIFEST_NAME
+            if not directory.is_dir() or not manifest.is_file():
+                continue
+            size = self._directory_size(directory)
+            total += size
+            try:
+                stamp = manifest.stat().st_mtime
+            except OSError:
+                stamp = 0.0
+            entries.append((stamp, directory.name, size))
+        evicted: list[str] = []
+        for _, key, size in sorted(entries):
+            if total <= self.limit_bytes:
+                break
+            if key in keep:
+                continue
+            try:
+                shutil.rmtree(self.root / key)
+            except OSError:
+                continue
+            total -= size
+            evicted.append(key)
+        return evicted

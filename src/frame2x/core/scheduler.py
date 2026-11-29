@@ -123,6 +123,7 @@ class Scheduler:
         max_workers: int = 3,
         gpu_slots: int = 1,
         use_cache: bool = True,
+        cache_limit_bytes: int | None = None,
     ) -> None:
         self.registry = registry
         self.workspace = Path(workspace) if workspace else None
@@ -132,6 +133,7 @@ class Scheduler:
         self._cancel = threading.Event()
         self._run_id = ""
         self.use_cache = use_cache
+        self.cache_limit_bytes = cache_limit_bytes
 
     # ------------------------------------------------------------------ control
     def cancel(self) -> None:
@@ -210,8 +212,11 @@ class Scheduler:
         outputs: dict[str, dict] = {}
         failures: dict[str, str] = {}
         cancelled_nodes: set[str] = set()
-        cache = OutputCache(workspace, enabled=self.use_cache)
+        cache = OutputCache(
+            workspace, enabled=self.use_cache, limit_bytes=self.cache_limit_bytes
+        )
         node_keys: dict[str, str] = {}
+        used_keys: set[str] = set()
         finished_states = {NodeState.SUCCEEDED, NodeState.CACHED}
 
         def mark_cancelled(node_id: str) -> None:
@@ -286,6 +291,7 @@ class Scheduler:
                     cached = None if node_id in forced else cache.load(key)
                     if cached is not None:
                         node_keys[node_id] = key
+                        used_keys.add(key)
                         record.outputs = cached
                         outputs[node_id] = cached
                         record.state = NodeState.CACHED
@@ -298,6 +304,8 @@ class Scheduler:
                         progressed = True
                         continue
                     node_keys[node_id] = key
+                    if key:
+                        used_keys.add(key)
                     work_dir = cache.products_dir(key) if key else run_dir / node_id
                     cache_job = (cache, key, input_keys, node_id not in forced) if key else None
                     record.state = NodeState.RUNNING
@@ -364,6 +372,11 @@ class Scheduler:
                         self.hooks.progress(node_id, 1.0)
                         self.hooks.state(node_id, NodeState.SUCCEEDED, record.message)
 
+        evicted = cache.enforce_limit(used_keys)
+        if evicted:
+            self.hooks.emit_log(
+                "", "缓存", f"已淘汰 {len(evicted)} 个旧缓存条目"
+            )
         ended = time.monotonic()
         if failures:
             state = "failed"

@@ -308,6 +308,57 @@ def test_force_reruns_only_the_given_node(tmp_path):
     assert report.records["c"].state is NodeState.CACHED
 
 
+def test_cache_evicts_least_recent_entries(tmp_path):
+    cache = OutputCache(tmp_path)
+    definition = make_definition()
+    keys = []
+    for quality in (1, 2):
+        key = cache.fingerprint(definition, {"quality": quality}, {})
+        cache.store(key, definition, {"quality": quality}, {}, {"value": quality})
+        products = cache.root / key / "products"
+        products.mkdir(exist_ok=True)
+        (products / "payload.bin").write_bytes(b"x" * 4096)
+        keys.append(key)
+
+    manifest = cache.root / keys[0] / "manifest.json"
+    os.utime(manifest, (1, 1))
+    cache.limit_bytes = cache._directory_size(cache.root / keys[1]) + 16
+    evicted = cache.enforce_limit()
+    assert evicted == [keys[0]]
+    assert not (cache.root / keys[0]).exists()
+    assert (cache.root / keys[1]).exists()
+
+
+def test_cache_keeps_current_run_entries(tmp_path):
+    cache = OutputCache(tmp_path)
+    definition = make_definition()
+    keys = []
+    for quality in (1, 2):
+        key = cache.fingerprint(definition, {"quality": quality}, {})
+        cache.store(key, definition, {"quality": quality}, {}, {"value": quality})
+        products = cache.root / key / "products"
+        products.mkdir(exist_ok=True)
+        (products / "payload.bin").write_bytes(b"x" * 4096)
+        keys.append(key)
+
+    os.utime(cache.root / keys[0] / "manifest.json", (1, 1))
+    cache.limit_bytes = 16
+    evicted = cache.enforce_limit({keys[0]})
+    assert keys[0] not in evicted
+    assert keys[1] in evicted
+
+
+def test_cache_hit_refreshes_manifest_time(tmp_path):
+    cache = OutputCache(tmp_path)
+    definition = make_definition()
+    key = cache.fingerprint(definition, {"quality": 1}, {})
+    cache.store(key, definition, {"quality": 1}, {}, {"value": "ok"})
+    manifest = cache.root / key / "manifest.json"
+    os.utime(manifest, (1, 1))
+    assert cache.load(key) == {"value": "ok"}
+    assert manifest.stat().st_mtime > 1
+
+
 def test_cache_can_be_disabled_per_scheduler(tmp_path):
     calls: list[str] = []
     registry, graph = build_chain(calls)
