@@ -41,6 +41,7 @@ from ..core.groups import (
 )
 from ..core.registry import ANY, REGISTRY, NodeDefinition, NodeRegistry, PortDef
 from . import theme
+from .breadcrumb import BreadcrumbLabel
 from .commands import GraphSnapshotCommand
 from .edge_item import EdgeItem
 from .node_item import NodeItem
@@ -99,7 +100,24 @@ class NodeCanvas(QGraphicsView):
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setFrameShape(QFrame.Shape.NoFrame)
         self.setBackgroundBrush(QColor(theme.BACKGROUND))
+        self.breadcrumb_label = BreadcrumbLabel(self)
+        self.breadcrumb_label.activated.connect(self.jump_to)
+        self.context_changed.connect(self._sync_breadcrumb)
+        self._sync_breadcrumb()
         self.rebuild()
+
+    # -------------------------------------------------------------- breadcrumb
+    def _sync_breadcrumb(self) -> None:
+        label = getattr(self, "breadcrumb_label", None)
+        if label is None:
+            return
+        label.set_segments(self.breadcrumb_segments())
+        label.move(12, 10)
+        label.raise_()
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._sync_breadcrumb()
 
     # ------------------------------------------------------------------ graph
     @property
@@ -390,6 +408,7 @@ class NodeCanvas(QGraphicsView):
     def refresh_theme(self) -> None:
         self.setBackgroundBrush(QColor(theme.BACKGROUND))
         self.rebuild()
+        self._sync_breadcrumb()
         self.viewport().update()
 
     def set_graph(self, graph: WorkflowGraph) -> None:

@@ -1,4 +1,4 @@
-"""Clickable group-path breadcrumb for the status bar."""
+"""Clickable group-path breadcrumb overlaid on the canvas."""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ class BreadcrumbLabel(QLabel):
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
-        self.setObjectName("workspaceLabel")
+        self.setObjectName("canvasBreadcrumb")
         self.setTextFormat(Qt.TextFormat.RichText)
         self.setOpenExternalLinks(False)
         self.linkActivated.connect(self._on_link)
@@ -39,6 +39,7 @@ class BreadcrumbLabel(QLabel):
                     f'text-decoration:none;">{text}</a>'
                 )
         self.setText("位置: " + " / ".join(parts))
+        self.adjustSize()
 
     def plain_text(self) -> str:
         return " / ".join(label for _, label in self._segments)

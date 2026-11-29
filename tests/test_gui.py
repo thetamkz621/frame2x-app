@@ -444,7 +444,7 @@ def test_enter_group_shows_boundaries_and_returns(app):
         output_item = canvas.node_items[GROUP_OUTPUT_NODE]
         assert [port.id for port in input_item.definition.outputs] == ["video"]
         assert [port.id for port in output_item.definition.inputs] == ["frames"]
-        assert window.path_label.plain_text() == "根 / 拆分组"
+        assert window.canvas.breadcrumb_label.plain_text() == "根 / 拆分组"
         assert window.action_back.isEnabled()
 
         canvas.delete_selected()  # no selection: no-op, boundaries stay
@@ -726,15 +726,15 @@ def test_breadcrumb_jumps_to_an_ancestor(app):
         canvas.set_graph(graph)
         assert canvas.enter_group("a_inst")
         assert canvas.enter_group("b_inst")
-        assert window.path_label.plain_text() == "根 / 外层 / 内层"
+        assert window.canvas.breadcrumb_label.plain_text() == "根 / 外层 / 内层"
 
-        window.path_label.linkActivated.emit("1")
+        window.canvas.breadcrumb_label.linkActivated.emit("1")
         assert canvas.path == ("gOuter",)
-        assert window.path_label.plain_text() == "根 / 外层"
+        assert window.canvas.breadcrumb_label.plain_text() == "根 / 外层"
 
-        window.path_label.linkActivated.emit("0")
+        window.canvas.breadcrumb_label.linkActivated.emit("0")
         assert canvas.path == ()
-        assert window.path_label.plain_text() == "根"
+        assert window.canvas.breadcrumb_label.plain_text() == "根"
     finally:
         close_window(window)
 

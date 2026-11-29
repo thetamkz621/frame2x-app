@@ -207,6 +207,10 @@ QDockWidget { color: @text_soft; }
 QDockWidget::title { background: @surface; padding: 6px; }
 QLabel { background: transparent; }
 QLabel#workspaceLabel { color: @text_muted; }
+QLabel#canvasBreadcrumb {
+    background: @surface; color: @text_muted; border: 1px solid @border;
+    border-radius: 4px; padding: 3px 8px;
+}
 QScrollBar:vertical { background: @background; width: 12px; margin: 0; }
 QScrollBar::handle:vertical { background: @scroll_handle; min-height: 24px; border-radius: 6px; }
 QScrollBar:horizontal { background: @background; height: 12px; margin: 0; }
