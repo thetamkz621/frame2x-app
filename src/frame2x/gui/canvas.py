@@ -32,6 +32,7 @@ from ..core.graph import (
     new_node_id,
 )
 from ..core.groups import (
+    SEPARATOR,
     GroupPreset,
     clone_preset,
     discover_group_presets,
@@ -113,6 +114,26 @@ class NodeCanvas(QGraphicsView):
     @property
     def path(self) -> tuple[str, ...]:
         return self._path
+
+    def _instance_prefix(self) -> str:
+        """Expanded id prefix of the group instance chain being edited."""
+        prefix = ""
+        nodes: dict = self._root.nodes
+        for group_id in self._path:
+            instance = next(
+                (node for node in nodes.values() if node.type == group_id), None
+            )
+            if instance is None:
+                return ""
+            prefix += f"{instance.id}{SEPARATOR}"
+            group = self._root.groups.get(group_id)
+            nodes = {node.id: node for node in group.nodes} if group is not None else {}
+        return prefix
+
+    def expanded_node_id(self, node_id: str) -> str:
+        """Map an editor node id to the id used by the last run's outputs."""
+        prefix = self._instance_prefix()
+        return f"{prefix}{node_id}" if prefix else node_id
 
     def breadcrumb(self) -> str:
         labels = ["根"]

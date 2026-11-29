@@ -346,11 +346,9 @@ class MainWindow(QMainWindow):
         if not selected:
             self.preview_panel.show_message("选择一个帧序列节点并运行，首帧会显示在这里")
             return
-        if self.canvas.path:
-            self.preview_panel.show_message("组编辑中暂不显示预览，返回上级后可查看结果")
-            return
         item = selected[0]
-        outputs = self.canvas.node_outputs.get(item.node.id) or {}
+        output_id = self.canvas.expanded_node_id(item.node.id)
+        outputs = self.canvas.node_outputs.get(output_id) or {}
         frames = next(
             (value for value in outputs.values() if isinstance(value, FrameSequence)), None
         )
@@ -359,7 +357,7 @@ class MainWindow(QMainWindow):
             if group is not None:
                 for port in group.outputs:
                     target = resolve_group_output(
-                        self.canvas.root_graph, item.node.id, group, port.id
+                        self.canvas.root_graph, output_id, group, port.id
                     )
                     value = (
                         self.canvas.node_outputs.get(target[0], {}).get(target[1])

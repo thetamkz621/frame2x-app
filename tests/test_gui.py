@@ -24,7 +24,7 @@ from frame2x.core.graph import (
     NodeInstance,
     WorkflowGraph,
 )
-from frame2x.core.groups import GroupPreset, save_group_preset
+from frame2x.core.groups import GroupPreset, load_group_preset, save_group_preset
 from frame2x.core.scheduler import NodeRecord, NodeState
 from frame2x.gui import node_info, theme
 from frame2x.gui.main_window import MainWindow
@@ -627,6 +627,86 @@ def test_group_node_renders_ports(app):
         item = window.canvas.node_items["group"]
         assert [port.id for port in item.definition.inputs] == ["video"]
         assert [port.id for port in item.definition.outputs] == ["frames"]
+    finally:
+        close_window(window)
+
+
+def test_preview_inside_group_editor(app, tmp_path):
+    window = MainWindow()
+    try:
+        window.show()
+        app.processEvents()
+        frames = make_frame_sequence(tmp_path / "frames")
+        canvas = window.canvas
+        canvas.set_graph(make_group_graph())
+        assert canvas.enter_group("group")
+        canvas.node_outputs = {"group::split": {"frames": frames}}
+        canvas.node_items["split"].setSelected(True)
+        app.processEvents()
+        assert canvas.expanded_node_id("split") == "group::split"
+        assert "1 帧" in window.preview_panel.detail.text()
+    finally:
+        close_window(window)
+
+
+def test_nested_group_editor_maps_expanded_ids(app, tmp_path):
+    window = MainWindow()
+    try:
+        window.show()
+        app.processEvents()
+        inner = GroupDefinition(
+            id="gInner",
+            label="内层",
+            nodes=(NodeInstance("n1", "frame_extract"),),
+        )
+        outer = GroupDefinition(
+            id="gOuter",
+            label="外层",
+            nodes=(NodeInstance("b_inst", "gInner"),),
+        )
+        graph = WorkflowGraph()
+        graph.groups = {"gInner": inner, "gOuter": outer}
+        graph.add_node("gOuter", node_id="a_inst")
+        canvas = window.canvas
+        canvas.set_graph(graph)
+        assert canvas.enter_group("a_inst")
+        assert canvas.enter_group("b_inst")
+        assert canvas.path == ("gOuter", "gInner")
+        assert canvas.expanded_node_id("n1") == "a_inst::b_inst::n1"
+
+        frames = make_frame_sequence(tmp_path / "frames")
+        canvas.node_outputs = {"a_inst::b_inst::n1": {"frames": frames}}
+        canvas.node_items["n1"].setSelected(True)
+        app.processEvents()
+        assert "1 帧" in window.preview_panel.detail.text()
+    finally:
+        close_window(window)
+
+
+def test_export_nested_group_preset_from_menu(app, tmp_path, monkeypatch):
+    window = MainWindow()
+    try:
+        inner = GroupDefinition(id="gInner", label="内层")
+        outer = GroupDefinition(
+            id="gOuter",
+            label="外层",
+            nodes=(NodeInstance("b_inst", "gInner"),),
+        )
+        graph = WorkflowGraph()
+        graph.groups = {"gInner": inner, "gOuter": outer}
+        graph.add_node("gOuter", node_id="outer")
+        window.canvas.set_graph(graph)
+        window.canvas.node_items["outer"].setSelected(True)
+
+        target = tmp_path / "nested.json"
+        monkeypatch.setattr(
+            "frame2x.gui.main_window.QFileDialog.getSaveFileName",
+            lambda *args, **kwargs: (str(target), ""),
+        )
+        window.export_group_preset()
+        preset = load_group_preset(target)
+        assert {group.id for group in preset.groups} == {"gInner", "gOuter"}
+        assert preset.root == "gOuter"
     finally:
         close_window(window)
 
