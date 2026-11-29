@@ -444,7 +444,7 @@ def test_enter_group_shows_boundaries_and_returns(app):
         output_item = canvas.node_items[GROUP_OUTPUT_NODE]
         assert [port.id for port in input_item.definition.outputs] == ["video"]
         assert [port.id for port in output_item.definition.inputs] == ["frames"]
-        assert window.path_label.text() == "位置: 根 / 拆分组"
+        assert window.path_label.plain_text() == "根 / 拆分组"
         assert window.action_back.isEnabled()
 
         canvas.delete_selected()  # no selection: no-op, boundaries stay
@@ -707,6 +707,34 @@ def test_export_nested_group_preset_from_menu(app, tmp_path, monkeypatch):
         preset = load_group_preset(target)
         assert {group.id for group in preset.groups} == {"gInner", "gOuter"}
         assert preset.root == "gOuter"
+    finally:
+        close_window(window)
+
+
+def test_breadcrumb_jumps_to_an_ancestor(app):
+    window = MainWindow()
+    try:
+        graph = WorkflowGraph()
+        graph.groups["gOuter"] = GroupDefinition(
+            id="gOuter",
+            label="外层",
+            nodes=(NodeInstance("b_inst", "gInner"),),
+        )
+        graph.groups["gInner"] = GroupDefinition(id="gInner", label="内层")
+        graph.add_node("gOuter", node_id="a_inst")
+        canvas = window.canvas
+        canvas.set_graph(graph)
+        assert canvas.enter_group("a_inst")
+        assert canvas.enter_group("b_inst")
+        assert window.path_label.plain_text() == "根 / 外层 / 内层"
+
+        window.path_label.linkActivated.emit("1")
+        assert canvas.path == ("gOuter",)
+        assert window.path_label.plain_text() == "根 / 外层"
+
+        window.path_label.linkActivated.emit("0")
+        assert canvas.path == ()
+        assert window.path_label.plain_text() == "根"
     finally:
         close_window(window)
 

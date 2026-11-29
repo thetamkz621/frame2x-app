@@ -39,6 +39,7 @@ from ..core.registry import REGISTRY
 from ..core.scheduler import Scheduler, SchedulerHooks
 from ..paths import default_workspace
 from . import theme
+from .breadcrumb import BreadcrumbLabel
 from .canvas import NodeCanvas
 from .node_item import NodeItem
 from .preview import PreviewPanel
@@ -172,6 +173,7 @@ class MainWindow(QMainWindow):
         theme.save_mode(mode)
         self.canvas.refresh_theme()
         self.preview_panel.refresh_theme()
+        self.path_label.set_segments(self.canvas.breadcrumb_segments())
         self._update_preview()
         self._sync_theme_actions()
         self._append_log("界面", f"已切换到{theme.MODE_LABELS[mode]}模式")
@@ -374,13 +376,13 @@ class MainWindow(QMainWindow):
         self.preview_panel.show_frames(item.definition.label, frames)
 
     def _on_context_changed(self, breadcrumb: str) -> None:
-        self.path_label.setText(f"位置: {breadcrumb}")
-        self.action_back.setEnabled(breadcrumb != "根")
+        self.path_label.set_segments(self.canvas.breadcrumb_segments())
+        self.action_back.setEnabled(bool(self.canvas.path))
         self._update_preview()
 
     def _create_status_bar(self) -> None:
-        self.path_label = QLabel("位置: 根")
-        self.path_label.setObjectName("workspaceLabel")
+        self.path_label = BreadcrumbLabel()
+        self.path_label.activated.connect(self.canvas.jump_to)
         self.status_label = QLabel("就绪")
         self.status_label.setMinimumWidth(260)
         self.progress_bar = QProgressBar()

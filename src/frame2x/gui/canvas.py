@@ -136,11 +136,26 @@ class NodeCanvas(QGraphicsView):
         return f"{prefix}{node_id}" if prefix else node_id
 
     def breadcrumb(self) -> str:
-        labels = ["根"]
-        for group_id in self._path:
+        return " / ".join(label for _, label in self.breadcrumb_segments())
+
+    def breadcrumb_segments(self) -> list[tuple[int, str]]:
+        """(path index, label) pairs; index 0 is the root workflow."""
+        segments = [(0, "根")]
+        for index, group_id in enumerate(self._path, start=1):
             group = self._root.groups.get(group_id)
-            labels.append(group.label if group is not None else group_id)
-        return " / ".join(labels)
+            segments.append((index, group.label if group is not None else group_id))
+        return segments
+
+    def jump_to(self, index: int) -> bool:
+        """Jump to an ancestor level from the breadcrumb (0 = root)."""
+        if index < 0 or index >= len(self._path):
+            return False
+        self._path = self._path[:index]
+        self._graph = self._build_view()
+        self.rebuild()
+        self.fit_view()
+        self.context_changed.emit(self.breadcrumb())
+        return True
 
     def _build_view(self) -> WorkflowGraph:
         if not self._path:
