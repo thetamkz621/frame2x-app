@@ -4,6 +4,8 @@ import pytest
 
 pytest.importorskip("PySide6")
 
+from dataclasses import replace
+
 from PySide6.QtGui import QColor, QPalette, QPixmap
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QComboBox, QLineEdit, QPushButton
@@ -22,6 +24,7 @@ from frame2x.core.graph import (
     NodeInstance,
     WorkflowGraph,
 )
+from frame2x.core.groups import GroupPreset, save_group_preset
 from frame2x.core.scheduler import NodeRecord, NodeState
 from frame2x.gui import node_info, theme
 from frame2x.gui.main_window import MainWindow
@@ -596,30 +599,34 @@ def test_group_editing_keeps_undo_in_context(app):
         close_window(window)
 
 
-def test_add_menu_hides_the_group_being_edited(app):
+def test_document_groups_are_not_offered_for_adding(app):
     window = MainWindow()
     try:
         canvas = window.canvas
-        canvas.set_graph(make_group_graph())
-        assert canvas.enter_group("group")
+        graph = make_group_graph()
+        graph.groups["g2"] = GroupDefinition(id="g2", label="另一个")
+        canvas.set_graph(graph)
         window._populate_add_menu()
         assert "节点组" not in [action.text() for action in window.add_menu.actions()]
+        submenu = next(
+            action.menu()
+            for action in window.add_menu.actions()
+            if action.text() == "节点组预设"
+        )
+        labels = [action.text() for action in submenu.actions()]
+        assert "拆分组" not in labels
+        assert "另一个" not in labels
     finally:
         close_window(window)
 
 
-def test_group_node_renders_ports_and_is_addable(app):
+def test_group_node_renders_ports(app):
     window = MainWindow()
     try:
         window.canvas.set_graph(make_group_graph())
         item = window.canvas.node_items["group"]
         assert [port.id for port in item.definition.inputs] == ["video"]
         assert [port.id for port in item.definition.outputs] == ["frames"]
-
-        added = window.canvas.add_node("g1")
-        assert added in window.canvas.node_items
-        window._populate_add_menu()
-        assert "节点组" in [action.text() for action in window.add_menu.actions()]
     finally:
         close_window(window)
 
@@ -664,21 +671,55 @@ def test_group_state_aggregation(app):
         close_window(window)
 
 
-def test_group_preset_collision_gets_a_new_id(app):
+def test_instantiated_presets_are_independent_copies(app):
     window = MainWindow()
     try:
         canvas = window.canvas
         canvas.set_graph(WorkflowGraph())
-        group = GroupDefinition(id="g1", label="预设")
-        first = canvas.add_group_definition(group)
-        second = canvas.add_group_definition(group)
-        assert canvas.graph.nodes[first].type == "g1"
-        assert canvas.graph.nodes[second].type == "g1"
+        preset = GroupPreset(
+            root="g1", groups=(GroupDefinition(id="g1", label="预设"),)
+        )
+        first = canvas.instantiate_preset(preset)
+        second = canvas.instantiate_preset(preset)
+        first_type = canvas.root_graph.nodes[first].type
+        second_type = canvas.root_graph.nodes[second].type
+        assert first_type != second_type
+        assert first_type != "g1" and second_type != "g1"
 
-        changed = GroupDefinition(id="g1", label="另一个预设")
-        third = canvas.add_group_definition(changed)
-        assert canvas.graph.nodes[third].type != "g1"
-        assert canvas.graph.groups[canvas.graph.nodes[third].type].label == "另一个预设"
+        canvas.root_graph.groups[first_type] = replace(
+            canvas.root_graph.groups[first_type], label="改过"
+        )
+        assert canvas.root_graph.groups[second_type].label == "预设"
+        assert preset.groups[0].label == "预设"
+    finally:
+        close_window(window)
+
+
+def test_workspace_preset_appears_in_menu_and_instantiates(app, tmp_path):
+    window = MainWindow()
+    try:
+        workspace = tmp_path / "ws"
+        workspace.mkdir()
+        window.workspace = workspace
+        window.canvas.workspace = workspace
+        graph = WorkflowGraph()
+        graph.groups["gLocal"] = GroupDefinition(id="gLocal", label="本地预设")
+        save_group_preset(graph, "gLocal", workspace / "groups" / "local.json")
+
+        window._populate_add_menu()
+        submenu = next(
+            action.menu()
+            for action in window.add_menu.actions()
+            if action.text() == "节点组预设"
+        )
+        action = next(item for item in submenu.actions() if item.text() == "本地预设")
+        action.trigger()
+
+        labels = [
+            group.label
+            for group in window.canvas.root_graph.groups.values()
+        ]
+        assert "本地预设" in labels
     finally:
         close_window(window)
 

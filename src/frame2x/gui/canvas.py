@@ -31,7 +31,13 @@ from ..core.graph import (
     new_group_id,
     new_node_id,
 )
-from ..core.groups import prune_group_edges, resolve_group_output
+from ..core.groups import (
+    GroupPreset,
+    clone_preset,
+    discover_group_presets,
+    prune_group_edges,
+    resolve_group_output,
+)
 from ..core.registry import ANY, REGISTRY, NodeDefinition, NodeRegistry, PortDef
 from . import theme
 from .commands import GraphSnapshotCommand
@@ -575,24 +581,26 @@ class NodeCanvas(QGraphicsView):
         self._push_edit(before, "创建节点组")
         return node.id
 
-    def add_group_definition(self, group: GroupDefinition) -> str:
-        """Insert a group definition (for example from a preset) as a new node."""
+    def available_presets(self) -> list[tuple[Path, GroupPreset]]:
+        return discover_group_presets(self.workspace)
+
+    def instantiate_preset(self, preset: GroupPreset) -> str | None:
+        """Add a private copy of a preset; later edits never touch the preset."""
+        if not preset.groups:
+            return None
         before = self.snapshot()
-        definition = group
-        existing = self._graph.groups.get(group.id)
-        if existing is not None and existing.to_dict() != group.to_dict():
-            definition = replace(group, id=new_group_id())
-        self._graph.groups[definition.id] = definition
+        definitions, root_id = clone_preset(preset)
+        self._root.groups.update(definitions)
         center = self.mapToScene(self.viewport().rect().center())
         node = self._graph.add_node(
-            definition.id,
+            root_id,
             position=(center.x() - NodeItem.WIDTH / 2, center.y() - 80.0),
         )
         self.rebuild()
         item = self.node_items.get(node.id)
         if item is not None:
             item.setSelected(True)
-        self._push_edit(before, "添加节点组")
+        self._push_edit(before, "添加节点组预设")
         return node.id
 
     def ungroup(self, node_ids: list[str] | None = None) -> int:
@@ -1091,21 +1099,17 @@ class NodeCanvas(QGraphicsView):
                 action.triggered.connect(
                     lambda _checked=False, node_type=definition.type: self.add_node(node_type)
                 )
-        groups = sorted(
-            (
-                group
-                for group in self._root.groups.values()
-                if group.id not in self._path
-            ),
-            key=lambda group: group.label,
-        )
-        if groups:
-            submenu = menu.addMenu("节点组")
-            for group in groups:
-                action = submenu.addAction(group.label)
-                action.setToolTip(group.description or "工作流内的节点组")
+        presets = self.available_presets()
+        submenu = menu.addMenu("节点组预设")
+        if not presets:
+            empty = submenu.addAction("暂无节点组预设")
+            empty.setEnabled(False)
+        else:
+            for path, preset in presets:
+                action = submenu.addAction(preset.label)
+                action.setToolTip(str(path))
                 action.triggered.connect(
-                    lambda _checked=False, node_type=group.id: self.add_node(node_type)
+                    lambda _checked=False, item=preset: self.instantiate_preset(item)
                 )
 
     def contextMenuEvent(self, event) -> None:

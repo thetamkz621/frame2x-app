@@ -16,6 +16,8 @@ from frame2x.core.graph import (
     WorkflowGraph,
 )
 from frame2x.core.groups import (
+    clone_preset,
+    discover_group_presets,
     expand_workflow,
     load_group_preset,
     prune_group_edges,
@@ -329,7 +331,54 @@ def test_group_output_resolves_to_the_inner_node():
 
 
 def test_group_preset_round_trip(tmp_path):
+    graph = WorkflowGraph()
     group = make_group()
-    path = save_group_preset(group, tmp_path / "preset.json")
-    loaded = load_group_preset(path)
-    assert loaded.to_dict() == group.to_dict()
+    graph.groups[group.id] = group
+    path = save_group_preset(graph, group.id, tmp_path / "preset.json")
+    preset = load_group_preset(path)
+    assert preset.root == "g1"
+    assert preset.label == "链"
+    assert [item.to_dict() for item in preset.groups] == [group.to_dict()]
+
+
+def test_preset_bundle_includes_nested_groups(tmp_path):
+    inner = make_group("g1")
+    outer = GroupDefinition(
+        id="g2",
+        label="外层",
+        inputs=(GroupEndpoint("in", "输入"),),
+        outputs=(GroupEndpoint("out", "输出"),),
+        nodes=(NodeInstance("n3", "g1"),),
+        edges=(
+            Edge(GROUP_INPUT_NODE, "in", "n3", "in"),
+            Edge("n3", "out", GROUP_OUTPUT_NODE, "out"),
+        ),
+    )
+    graph = WorkflowGraph()
+    graph.groups = {"g1": inner, "g2": outer}
+    path = save_group_preset(graph, "g2", tmp_path / "nested.json")
+    preset = load_group_preset(path)
+    assert {group.id for group in preset.groups} == {"g1", "g2"}
+
+    cloned, root_id = clone_preset(preset)
+    assert root_id != "g2"
+    assert set(cloned) == {root_id, next(iter(set(cloned) - {root_id}))}
+    assert all(group.id not in {"g1", "g2"} for group in cloned.values())
+    cloned_outer = cloned[root_id]
+    inner_type = cloned_outer.nodes[0].type
+    assert inner_type in cloned
+    assert inner_type != "g1"
+    # edges and endpoint ids are preserved inside the copy
+    assert cloned_outer.output_source("out") == ("n3", "out")
+
+
+def test_preset_discovery_reads_user_directory(tmp_path):
+    graph = WorkflowGraph()
+    graph.groups["g1"] = GroupDefinition(id="g1", label="本地预设")
+    directory = tmp_path / "groups"
+    save_group_preset(graph, "g1", directory / "local.json")
+
+    found = discover_group_presets(tmp_path)
+    labels = {preset.label for _, preset in found}
+    assert "本地预设" in labels
+    assert {"拆分并编码", "插帧 + 超分"} <= labels

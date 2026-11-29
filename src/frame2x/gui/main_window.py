@@ -263,21 +263,17 @@ class MainWindow(QMainWindow):
                 action.triggered.connect(
                     lambda _checked=False, node_type=definition.type: self.canvas.add_node(node_type)
                 )
-        groups = sorted(
-            (
-                group
-                for group in self.canvas.root_graph.groups.values()
-                if group.id not in self.canvas.path
-            ),
-            key=lambda group: group.label,
-        )
-        if groups:
-            submenu = self.add_menu.addMenu("节点组")
-            for group in groups:
-                action = submenu.addAction(group.label)
-                action.setToolTip(group.description or "工作流内的节点组")
+        presets = self.canvas.available_presets()
+        submenu = self.add_menu.addMenu("节点组预设")
+        if not presets:
+            empty = submenu.addAction("暂无节点组预设")
+            empty.setEnabled(False)
+        else:
+            for path, preset in presets:
+                action = submenu.addAction(preset.label)
+                action.setToolTip(str(path))
                 action.triggered.connect(
-                    lambda _checked=False, node_type=group.id: self.canvas.add_node(node_type)
+                    lambda _checked=False, item=preset: self.canvas.instantiate_preset(item)
                 )
 
     def _create_log_dock(self) -> None:
@@ -473,9 +469,6 @@ class MainWindow(QMainWindow):
         if group is None:
             self._show_hint("先选择一个节点组节点")
             return
-        if any(node.type in self.canvas.root_graph.groups for node in group.nodes):
-            self._show_hint("包含嵌套节点组的预设暂不支持导出")
-            return
         directory = self.workspace / "groups"
         directory.mkdir(parents=True, exist_ok=True)
         filename, _ = QFileDialog.getSaveFileName(
@@ -487,8 +480,8 @@ class MainWindow(QMainWindow):
         if not filename:
             return
         try:
-            path = save_group_preset(group, filename)
-        except OSError as exc:
+            path = save_group_preset(self.canvas.root_graph, group.id, filename)
+        except (OSError, GraphError) as exc:
             QMessageBox.critical(self, "无法保存预设", str(exc))
             return
         self._append_log("编辑", f"已保存节点组预设: {path}")
@@ -504,13 +497,14 @@ class MainWindow(QMainWindow):
         if not filename:
             return
         try:
-            group = load_group_preset(filename)
+            preset = load_group_preset(filename)
         except (OSError, GraphError, ValueError) as exc:
             QMessageBox.critical(self, "无法读取预设", str(exc))
             return
-        self.canvas.add_group_definition(group)
-        self._append_log("编辑", f"已添加节点组「{group.label}」")
-        self._show_hint(f"已添加节点组「{group.label}」")
+        if self.canvas.instantiate_preset(preset) is None:
+            return
+        self._append_log("编辑", f"已添加节点组预设「{preset.label}」")
+        self._show_hint(f"已添加节点组预设「{preset.label}」")
 
     def ungroup_selected(self) -> None:
         count = self.canvas.ungroup()

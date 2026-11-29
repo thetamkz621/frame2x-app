@@ -1,0 +1,65 @@
+{
+  "format": "frame2x.group",
+  "version": 2,
+  "root": "preset_extract_encode",
+  "groups": [
+    {
+      "id": "preset_extract_encode",
+      "label": "拆分并编码",
+      "description": "视频拆分后直接编码，常用最小链路。",
+      "color": "#5b7f57",
+      "inputs": [
+        {
+          "id": "video",
+          "label": "视频"
+        }
+      ],
+      "outputs": [
+        {
+          "id": "video",
+          "label": "视频"
+        }
+      ],
+      "nodes": [
+        {
+          "id": "split",
+          "type": "frame_extract",
+          "position": [
+            0,
+            0
+          ],
+          "parameters": {}
+        },
+        {
+          "id": "encode",
+          "type": "encode_video",
+          "position": [
+            360,
+            0
+          ],
+          "parameters": {}
+        }
+      ],
+      "edges": [
+        {
+          "source_node": "__group_input__",
+          "source_port": "video",
+          "target_node": "split",
+          "target_port": "video"
+        },
+        {
+          "source_node": "split",
+          "source_port": "frames",
+          "target_node": "encode",
+          "target_port": "frames"
+        },
+        {
+          "source_node": "encode",
+          "source_port": "video",
+          "target_node": "__group_output__",
+          "target_port": "video"
+        }
+      ]
+    }
+  ]
+}

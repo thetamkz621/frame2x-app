@@ -1,0 +1,65 @@
+{
+  "format": "frame2x.group",
+  "version": 2,
+  "root": "preset_interpolate_upscale",
+  "groups": [
+    {
+      "id": "preset_interpolate_upscale",
+      "label": "插帧 + 超分",
+      "description": "RIFE 2x 插帧后接 Real-CUGAN 2x 超分。",
+      "color": "#8a5f3f",
+      "inputs": [
+        {
+          "id": "frames",
+          "label": "帧序列"
+        }
+      ],
+      "outputs": [
+        {
+          "id": "frames",
+          "label": "帧序列"
+        }
+      ],
+      "nodes": [
+        {
+          "id": "rife",
+          "type": "rife",
+          "position": [
+            0,
+            0
+          ],
+          "parameters": {}
+        },
+        {
+          "id": "cugan",
+          "type": "realcugan",
+          "position": [
+            360,
+            0
+          ],
+          "parameters": {}
+        }
+      ],
+      "edges": [
+        {
+          "source_node": "__group_input__",
+          "source_port": "frames",
+          "target_node": "rife",
+          "target_port": "frames"
+        },
+        {
+          "source_node": "rife",
+          "source_port": "frames",
+          "target_node": "cugan",
+          "target_port": "frames"
+        },
+        {
+          "source_node": "cugan",
+          "source_port": "frames",
+          "target_node": "__group_output__",
+          "target_port": "frames"
+        }
+      ]
+    }
+  ]
+}

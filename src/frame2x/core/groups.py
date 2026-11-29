@@ -10,9 +10,11 @@ group definitions is reported instead of recursing forever.
 from __future__ import annotations
 
 import json
+import os
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
+from ..tools import APP_ROOT
 from .graph import (
     GROUP_INPUT_NODE,
     GROUP_OUTPUT_NODE,
@@ -21,11 +23,28 @@ from .graph import (
     GroupDefinition,
     NodeInstance,
     WorkflowGraph,
+    new_group_id,
 )
 
 SEPARATOR = "::"
 PRESET_FORMAT = "frame2x.group"
-PRESET_VERSION = 1
+PRESET_VERSION = 2
+
+
+@dataclass(frozen=True)
+class GroupPreset:
+    """A saved group plus every nested group definition it needs."""
+
+    root: str
+    groups: tuple[GroupDefinition, ...] = ()
+    source: Path | None = None
+
+    @property
+    def label(self) -> str:
+        for group in self.groups:
+            if group.id == self.root:
+                return group.label
+        return self.root
 
 
 @dataclass
@@ -117,25 +136,102 @@ def _expand_group(
     return result
 
 
-def save_group_preset(group: GroupDefinition, path: str | Path) -> Path:
+def collect_group_definitions(
+    graph: WorkflowGraph, group_id: str
+) -> tuple[GroupDefinition, ...]:
+    """A group and every group definition nested inside it."""
+    collected: list[GroupDefinition] = []
+    seen: set[str] = set()
+
+    def visit(identifier: str) -> None:
+        if identifier in seen:
+            return
+        seen.add(identifier)
+        group = graph.groups.get(identifier)
+        if group is None:
+            raise GraphError(f"节点组定义不存在: {identifier}")
+        for node in group.nodes:
+            if node.type in graph.groups:
+                visit(node.type)
+        collected.append(group)
+
+    visit(group_id)
+    return tuple(collected)
+
+
+def save_group_preset(graph: WorkflowGraph, group_id: str, path: str | Path) -> Path:
     target = Path(path).expanduser().resolve()
     target.parent.mkdir(parents=True, exist_ok=True)
-    payload = {"format": PRESET_FORMAT, "version": PRESET_VERSION, "group": group.to_dict()}
+    groups = collect_group_definitions(graph, group_id)
+    payload = {
+        "format": PRESET_FORMAT,
+        "version": PRESET_VERSION,
+        "root": group_id,
+        "groups": [group.to_dict() for group in groups],
+    }
     target.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
     return target
 
 
-def load_group_preset(path: str | Path) -> GroupDefinition:
-    data = json.loads(Path(path).expanduser().read_text(encoding="utf-8"))
+def load_group_preset(path: str | Path) -> GroupPreset:
+    source = Path(path).expanduser().resolve()
+    data = json.loads(source.read_text(encoding="utf-8"))
     if data.get("format") != PRESET_FORMAT:
         raise GraphError("不是 frame2x-app 节点组预设")
-    version = int(data.get("version", 1))
-    if version > PRESET_VERSION:
-        raise GraphError(f"节点组预设版本 {version} 高于当前程序支持的版本")
-    raw = data.get("group")
-    if not isinstance(raw, dict):
-        raise GraphError("节点组预设缺少 group 内容")
-    return GroupDefinition.from_dict(raw)
+    version = int(data.get("version", 0))
+    if version != PRESET_VERSION:
+        raise GraphError(f"不支持的节点组预设版本: {version}（请用当前版本重新保存）")
+    raw_groups = data.get("groups")
+    root = data.get("root")
+    if not isinstance(raw_groups, list) or not isinstance(root, str):
+        raise GraphError("节点组预设缺少 groups 或 root")
+    groups = tuple(GroupDefinition.from_dict(raw) for raw in raw_groups)
+    if len({group.id for group in groups}) != len(groups):
+        raise GraphError("节点组预设包含重复的组 ID")
+    if root not in {group.id for group in groups}:
+        raise GraphError("节点组预设的 root 不在 groups 中")
+    return GroupPreset(root=root, groups=groups, source=source)
+
+
+def clone_preset(preset: GroupPreset) -> tuple[dict[str, GroupDefinition], str]:
+    """Copy a preset into fresh definitions so edits stay per instance."""
+    mapping = {group.id: new_group_id() for group in preset.groups}
+    cloned: dict[str, GroupDefinition] = {}
+    for group in preset.groups:
+        nodes = tuple(
+            replace(node, type=mapping.get(node.type, node.type)) for node in group.nodes
+        )
+        identifier = mapping[group.id]
+        cloned[identifier] = replace(group, id=identifier, nodes=nodes)
+    return cloned, mapping[preset.root]
+
+
+def preset_directories(workspace: str | Path) -> list[Path]:
+    roots: list[Path] = []
+    env_root = os.environ.get("FRAME2X_GROUP_PRESETS")
+    if env_root:
+        roots.append(Path(env_root).expanduser())
+    roots.append(APP_ROOT / "presets" / "groups")
+    roots.append(Path(workspace) / "groups")
+    unique: list[Path] = []
+    for root in roots:
+        resolved = root.resolve()
+        if resolved not in unique:
+            unique.append(resolved)
+    return unique
+
+
+def discover_group_presets(workspace: str | Path) -> list[tuple[Path, GroupPreset]]:
+    found: list[tuple[Path, GroupPreset]] = []
+    for directory in preset_directories(workspace):
+        if not directory.is_dir():
+            continue
+        for path in sorted(directory.glob("*.json")):
+            try:
+                found.append((path, load_group_preset(path)))
+            except (OSError, GraphError, ValueError, KeyError):
+                continue
+    return found
 
 
 def resolve_group_output(
