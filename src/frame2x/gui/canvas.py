@@ -256,6 +256,37 @@ class NodeCanvas(QGraphicsView):
         self._push_edit(before, text)
         return endpoint.id
 
+    def move_endpoint(self, node_type: str, endpoint_id: str, offset: int) -> bool:
+        group = self._current_group()
+        if group is None or offset == 0:
+            return False
+        if node_type == GROUP_INPUT_NODE:
+            endpoints = list(group.inputs)
+            field = "inputs"
+        elif node_type == GROUP_OUTPUT_NODE:
+            endpoints = list(group.outputs)
+            field = "outputs"
+        else:
+            return False
+        index = next(
+            (position for position, endpoint in enumerate(endpoints) if endpoint.id == endpoint_id),
+            None,
+        )
+        if index is None:
+            return False
+        target = index + offset
+        if target < 0 or target >= len(endpoints):
+            self.status_message.emit("端点已经在边界")
+            return False
+        endpoints[index], endpoints[target] = endpoints[target], endpoints[index]
+        before = self.snapshot()
+        updated = replace(group, **{field: tuple(endpoints)})
+        self._root.groups[group.id] = updated
+        self._graph = self._build_view()
+        self.rebuild()
+        self._push_edit(before, "调整端点顺序")
+        return True
+
     def rename_endpoint(self, node_type: str, endpoint_id: str, label: str) -> bool:
         group = self._current_group()
         if group is None:

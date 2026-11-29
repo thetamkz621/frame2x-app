@@ -545,10 +545,17 @@ class NodeItem(QGraphicsObject):
                     if is_input
                     else self.definition.output_port(port_id)
                 )
+                action_up = menu.addAction("上移端点")
+                action_down = menu.addAction("下移端点")
+                menu.addSeparator()
                 action_rename = menu.addAction("重命名端点…")
                 action_delete = menu.addAction("删除端点")
                 chosen = menu.exec(event.screenPos())
-                if chosen is action_rename:
+                if chosen is action_up:
+                    self.canvas.move_endpoint(self.node.type, port_id, -1)
+                elif chosen is action_down:
+                    self.canvas.move_endpoint(self.node.type, port_id, 1)
+                elif chosen is action_rename:
                     label, accepted = QInputDialog.getText(
                         self.canvas,
                         "重命名端点",

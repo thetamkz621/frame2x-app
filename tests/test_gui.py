@@ -711,6 +711,48 @@ def test_export_nested_group_preset_from_menu(app, tmp_path, monkeypatch):
         close_window(window)
 
 
+def test_group_endpoints_can_be_reordered(app):
+    window = MainWindow()
+    try:
+        graph = WorkflowGraph()
+        graph.groups["g1"] = GroupDefinition(
+            id="g1",
+            label="两个输入",
+            inputs=(GroupEndpoint("e1", "一"), GroupEndpoint("e2", "二")),
+            nodes=(
+                NodeInstance("n1", "frame_extract"),
+                NodeInstance("n2", "frame_extract"),
+            ),
+            edges=(
+                Edge(GROUP_INPUT_NODE, "e1", "n1", "video"),
+                Edge(GROUP_INPUT_NODE, "e2", "n2", "video"),
+            ),
+        )
+        graph.add_node("g1", node_id="group")
+        canvas = window.canvas
+        canvas.set_graph(graph)
+        assert canvas.enter_group("group")
+        assert [port.id for port in canvas.definition_for("g1").inputs] == ["e1", "e2"]
+
+        assert canvas.move_endpoint(GROUP_INPUT_NODE, "e2", -1) is True
+        assert [endpoint.id for endpoint in canvas.root_graph.groups["g1"].inputs] == [
+            "e2",
+            "e1",
+        ]
+        assert [
+            port.id for port in canvas.node_items[GROUP_INPUT_NODE].definition.outputs
+        ] == ["e2", "e1"]
+        assert canvas.move_endpoint(GROUP_INPUT_NODE, "e2", -1) is False
+
+        canvas.undo_stack.undo()
+        assert [endpoint.id for endpoint in canvas.root_graph.groups["g1"].inputs] == [
+            "e1",
+            "e2",
+        ]
+    finally:
+        close_window(window)
+
+
 def test_blank_context_menu_offers_back_inside_group(app):
     window = MainWindow()
     try:
