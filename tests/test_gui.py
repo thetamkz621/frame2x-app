@@ -711,6 +711,20 @@ def test_export_nested_group_preset_from_menu(app, tmp_path, monkeypatch):
         close_window(window)
 
 
+def test_blank_context_menu_offers_back_inside_group(app):
+    window = MainWindow()
+    try:
+        canvas = window.canvas
+        canvas.set_graph(make_group_graph())
+        assert canvas.enter_group("group")
+        assert "返回上级组" in [a.text() for a in canvas._build_blank_menu().actions()]
+
+        assert canvas.exit_group()
+        assert "返回上级组" not in [a.text() for a in canvas._build_blank_menu().actions()]
+    finally:
+        close_window(window)
+
+
 def test_group_preview_uses_the_inner_frame_output(app, tmp_path):
     window = MainWindow()
     try:

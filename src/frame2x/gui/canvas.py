@@ -1111,6 +1111,19 @@ class NodeCanvas(QGraphicsView):
             painter.drawLines(major_lines)
 
     # ------------------------------------------------------------------ menus
+    def _build_blank_menu(self) -> QMenu:
+        menu = QMenu(self)
+        if self._path:
+            back = menu.addAction("返回上级组")
+            back.setToolTip("Alt+Up")
+            back.triggered.connect(self.exit_group)
+            menu.addSeparator()
+        self._build_add_menu(menu)
+        menu.addSeparator()
+        fit = menu.addAction("适应视图")
+        fit.triggered.connect(self.fit_view)
+        return menu
+
     def _build_add_menu(self, menu: QMenu) -> None:
         for category, definitions in self._registry.by_category().items():
             submenu = menu.addMenu(category)
@@ -1145,12 +1158,7 @@ class NodeCanvas(QGraphicsView):
             action.triggered.connect(lambda: self._delete_edge(item.edge))
             menu.exec(event.globalPos())
             return
-        menu = QMenu(self)
-        self._build_add_menu(menu)
-        menu.addSeparator()
-        fit = menu.addAction("适应视图")
-        fit.triggered.connect(self.fit_view)
-        menu.exec(event.globalPos())
+        self._build_blank_menu().exec(event.globalPos())
 
     def _delete_edge(self, edge: Edge) -> None:
         before = self.snapshot()
