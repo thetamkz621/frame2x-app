@@ -27,7 +27,7 @@ from frame2x.core.graph import (
 from frame2x.core.groups import GroupPreset, load_group_preset, save_group_preset
 from frame2x.core.scheduler import NodeRecord, NodeState
 from frame2x.gui import node_info, theme
-from frame2x.gui.main_window import MainWindow
+from frame2x.gui.main_window import MIN_WINDOW_SIZE, MainWindow
 from frame2x.gui.notices import MAX_CARD_WIDTH, MIN_CARD_WIDTH
 from frame2x.gui.preview import PreviewPanel
 
@@ -1112,9 +1112,18 @@ def test_window_minimum_size_respects_the_screen(app):
     window = MainWindow()
     try:
         available = app.primaryScreen().availableGeometry()
-        assert window.minimumWidth() == min(1024, available.width())
-        assert window.minimumHeight() == min(700, available.height())
+        expected = (
+            min(MIN_WINDOW_SIZE[0], available.width()),
+            min(MIN_WINDOW_SIZE[1], available.height()),
+        )
+        assert (window.minimumWidth(), window.minimumHeight()) == expected
         assert window.width() <= available.width()
         assert window.height() <= available.height()
+
+        window.show()
+        app.processEvents()
+        handle = window.windowHandle()
+        assert handle is not None
+        assert handle.minimumSize().toTuple() == expected
     finally:
         close_window(window)

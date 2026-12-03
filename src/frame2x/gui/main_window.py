@@ -7,7 +7,7 @@ import threading
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QObject, Qt, QTimer, Signal
+from PySide6.QtCore import QObject, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QActionGroup, QKeySequence
 from PySide6.QtWidgets import (
     QApplication,
@@ -144,10 +144,14 @@ class MainWindow(QMainWindow):
 
     def _apply_window_limits(self, screen=None, *, resize: bool = False) -> None:
         limit_w, limit_h = self._available_window_size(screen)
-        self.setMinimumSize(
-            min(MIN_WINDOW_SIZE[0], limit_w),
-            min(MIN_WINDOW_SIZE[1], limit_h),
-        )
+        min_w = min(MIN_WINDOW_SIZE[0], limit_w)
+        min_h = min(MIN_WINDOW_SIZE[1], limit_h)
+        self.setMinimumSize(min_w, min_h)
+        # Keep the native window hint in sync as well; some platforms read it
+        # directly when the user drags a window border.
+        handle = self.windowHandle()
+        if handle is not None:
+            handle.setMinimumSize(QSize(min_w, min_h))
         if resize:
             self.resize(
                 min(DEFAULT_WINDOW_SIZE[0], limit_w),
