@@ -28,6 +28,7 @@ from frame2x.core.groups import GroupPreset, load_group_preset, save_group_prese
 from frame2x.core.scheduler import NodeRecord, NodeState
 from frame2x.gui import node_info, theme
 from frame2x.gui.main_window import MainWindow
+from frame2x.gui.notices import MAX_CARD_WIDTH, MIN_CARD_WIDTH
 from frame2x.gui.preview import PreviewPanel
 
 
@@ -1096,12 +1097,24 @@ def test_toast_cards_keep_a_readable_width(app):
         app.processEvents()
         toast = window._show_hint("已保存", "success")
         app.processEvents()
-        assert 300 <= toast.width() <= window.canvas.width() - 24
+        assert MIN_CARD_WIDTH <= toast.width() <= window.canvas.width() - 24
 
         window.resize(1700, 900)
         app.processEvents()
         app.processEvents()
-        assert toast.width() > 300
-        assert toast.width() <= 420
+        assert toast.width() > MIN_CARD_WIDTH
+        assert toast.width() <= MAX_CARD_WIDTH
+    finally:
+        close_window(window)
+
+
+def test_window_minimum_size_respects_the_screen(app):
+    window = MainWindow()
+    try:
+        available = app.primaryScreen().availableGeometry()
+        assert window.minimumWidth() == min(1024, available.width())
+        assert window.minimumHeight() == min(700, available.height())
+        assert window.width() <= available.width()
+        assert window.height() <= available.height()
     finally:
         close_window(window)

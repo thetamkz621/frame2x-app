@@ -7,7 +7,7 @@ import threading
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QObject, Qt, Signal
+from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QActionGroup, QKeySequence
 from PySide6.QtWidgets import (
     QApplication,
@@ -45,6 +45,8 @@ from .notices import NoticeStack, Toast
 from .preview import PreviewPanel
 
 APP_TITLE = "frame2x-app"
+DEFAULT_WINDOW_SIZE = (1520, 940)
+MIN_WINDOW_SIZE = (1024, 700)
 
 
 class RunBridge(QObject):
@@ -68,9 +70,11 @@ class MainWindow(QMainWindow):
         self._node_total = 0
         self._node_done = 0
         self._node_states: dict[str, str] = {}
+        self._screen_connected = False
+        self._bound_screen = None
 
         theme.apply(QApplication.instance())
-        self.resize(1520, 940)
+        self._apply_window_limits(resize=True)
 
         self.canvas = NodeCanvas(demo_graph(), self.registry, workspace=self.workspace)
         self.setCentralWidget(self.canvas)
@@ -98,6 +102,57 @@ class MainWindow(QMainWindow):
         self._update_title()
         self._print_environment()
         self._update_hint()
+
+    # ------------------------------------------------------------------ window
+    def _bind_screen(self, screen) -> None:
+        if screen is None:
+            return
+        if screen is not self._bound_screen:
+            previous = self._bound_screen
+            if previous is not None:
+                try:
+                    previous.availableGeometryChanged.disconnect(self._on_screen_metrics_changed)
+                    previous.logicalDotsPerInchChanged.disconnect(self._on_screen_metrics_changed)
+                except (RuntimeError, TypeError):
+                    pass
+            self._bound_screen = screen
+            screen.availableGeometryChanged.connect(self._on_screen_metrics_changed)
+            screen.logicalDotsPerInchChanged.connect(self._on_screen_metrics_changed)
+        self._apply_window_limits(screen)
+
+    def _on_screen_metrics_changed(self, *_args) -> None:
+        self._apply_window_limits(self._bound_screen)
+
+    def _available_window_size(self, screen=None) -> tuple[int, int]:
+        """Usable logical size of the screen.
+
+        Qt reports screen geometry in logical pixels, so OS display scaling is
+        already folded into these values. An uninitialized screen (0×0) must
+        not collapse the minimum size, so fall back to the primary screen and
+        finally to the designed default.
+        """
+        screen = screen or self.screen() or QApplication.primaryScreen()
+        if screen is None:
+            return DEFAULT_WINDOW_SIZE
+        available = screen.availableGeometry()
+        if not available.isValid():
+            primary = QApplication.primaryScreen()
+            available = primary.availableGeometry() if primary is not None else None
+        if available is None or not available.isValid():
+            return DEFAULT_WINDOW_SIZE
+        return (available.width(), available.height())
+
+    def _apply_window_limits(self, screen=None, *, resize: bool = False) -> None:
+        limit_w, limit_h = self._available_window_size(screen)
+        self.setMinimumSize(
+            min(MIN_WINDOW_SIZE[0], limit_w),
+            min(MIN_WINDOW_SIZE[1], limit_h),
+        )
+        if resize:
+            self.resize(
+                min(DEFAULT_WINDOW_SIZE[0], limit_w),
+                min(DEFAULT_WINDOW_SIZE[1], limit_h),
+            )
 
     # ------------------------------------------------------------------ setup
     def _action(self, text: str, slot, shortcut: str | None = None, icon=None) -> QAction:
@@ -554,10 +609,15 @@ class MainWindow(QMainWindow):
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
+        handle = self.windowHandle()
+        if handle is not None and not self._screen_connected:
+            handle.screenChanged.connect(self._bind_screen)
+            self._screen_connected = True
+        self._bind_screen(self.screen())
+        # Some platforms only report the real work area after the first show.
+        QTimer.singleShot(0, lambda: self._apply_window_limits(self.screen()))
         if not getattr(self, "_first_show", False):
             self._first_show = True
-            from PySide6.QtCore import QTimer
-
             QTimer.singleShot(0, self.canvas.fit_view)
 
     def _start_run(self, targets: list[str] | None, force: list[str] | None = None) -> None:
