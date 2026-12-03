@@ -33,6 +33,8 @@ _THEMES: dict[str, dict] = {
             "info_bg": "#1d2025",
             "info_border": "#30353c",
             "error": "#e06c75",
+            "success": "#57b37a",
+            "warning": "#e0a34a",
             "border": "#34373c",
             "field_bg": "#1e2023",
             "field_border": "#34373c",
@@ -99,6 +101,8 @@ _THEMES: dict[str, dict] = {
             "info_bg": "#f7f8fa",
             "info_border": "#d3d8df",
             "error": "#c0392b",
+            "success": "#2f7d4f",
+            "warning": "#b46a00",
             "border": "#d3d8df",
             "field_bg": "#ffffff",
             "field_border": "#c4cad2",
@@ -211,6 +215,24 @@ QLabel#canvasBreadcrumb {
     background: @surface; color: @text_muted; border: 1px solid @border;
     border-radius: 4px; padding: 3px 8px;
 }
+QLabel#hintLabel { color: @text_muted; }
+QLabel#runStatus { color: @text_soft; }
+QLabel#runStatus[state="success"] { color: @success; }
+QLabel#runStatus[state="error"] { color: @error; }
+QFrame#toast {
+    background: @surface; border: 1px solid @border; border-left: 3px solid @focus_border;
+    border-radius: 5px;
+}
+QFrame#toast[level="success"] { border-left-color: @success; }
+QFrame#toast[level="warning"] { border-left-color: @warning; }
+QFrame#toast[level="error"] { border-left-color: @error; }
+QLabel#toastText { color: @text_soft; }
+QLabel#toastText[level="error"] { color: @error; }
+QToolButton#toastClose, QToolButton#toastAction {
+    background: transparent; border: none; color: @text_muted; padding: 0 4px;
+}
+QToolButton#toastClose:hover, QToolButton#toastAction:hover { color: @text; }
+QToolButton#toastAction { color: @focus_border; }
 QScrollBar:vertical { background: @background; width: 12px; margin: 0; }
 QScrollBar::handle:vertical { background: @scroll_handle; min-height: 24px; border-radius: 6px; }
 QScrollBar:horizontal { background: @background; height: 12px; margin: 0; }

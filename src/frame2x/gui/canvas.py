@@ -49,7 +49,7 @@ from .node_item import NodeItem
 
 class NodeCanvas(QGraphicsView):
     graph_changed = Signal()
-    status_message = Signal(str)
+    status_message = Signal(str, str)
     context_changed = Signal(str)
     run_node_requested = Signal(str)
     rerun_node_requested = Signal(str)
@@ -221,7 +221,7 @@ class NodeCanvas(QGraphicsView):
         if node is None or node.type not in self._root.groups:
             return False
         if node.type in self._path:
-            self.status_message.emit("不能进入正在编辑的节点组")
+            self.status_message.emit("不能进入正在编辑的节点组", "warning")
             return False
         self._path = (*self._path, node.type)
         self._graph = self._build_view()
@@ -309,7 +309,7 @@ class NodeCanvas(QGraphicsView):
             return False
         target = index + offset
         if target < 0 or target >= len(endpoints):
-            self.status_message.emit("端点已经在边界")
+            self.status_message.emit("端点已经在边界", "info")
             return False
         endpoints[index], endpoints[target] = endpoints[target], endpoints[index]
         before = self.snapshot()
@@ -486,7 +486,7 @@ class NodeCanvas(QGraphicsView):
     def add_node(self, node_type: str) -> str | None:
         definition = self.definition_for(node_type)
         if definition is None:
-            self.status_message.emit(f"未知的节点类型: {node_type}")
+            self.status_message.emit(f"未知的节点类型: {node_type}", "error")
             return None
         before = self.snapshot()
         center = self.mapToScene(self.viewport().rect().center())
@@ -780,7 +780,7 @@ class NodeCanvas(QGraphicsView):
             resolver=self.definition_for,
         )
         if error:
-            self.status_message.emit(error)
+            self.status_message.emit(error, "warning")
             # a rewire already removed the old edge before this attempt
             self._push_edit(_before, "断开连接")
             return error
@@ -823,7 +823,7 @@ class NodeCanvas(QGraphicsView):
         if after == before:
             return
         if dropped:
-            self.status_message.emit(f"已断开 {dropped} 条与组端口不兼容的连线")
+            self.status_message.emit(f"已断开 {dropped} 条与组端口不兼容的连线", "warning")
         self.undo_stack.push(GraphSnapshotCommand(self, before, after, text, merge_key))
         if self._path and self._endpoint_signature() != self._boundary_signature:
             self._refresh_boundaries()
@@ -963,7 +963,7 @@ class NodeCanvas(QGraphicsView):
         definition = item.definition
         port = definition.input_port(port_id) if is_input else definition.output_port(port_id)
         if port is not None and port.type == self._link["type"]:
-            self.status_message.emit("松开以连接")
+            self.status_message.emit("松开以连接", "info")
 
     def _find_port(self, scene_pos: QPointF) -> tuple[NodeItem, str, bool] | None:
         for item in self.node_items.values():
@@ -984,7 +984,7 @@ class NodeCanvas(QGraphicsView):
         item, port_id, is_input = target
         if is_input == link["is_input"]:
             self.cancel_link()
-            self.status_message.emit("请连接一个输出端口到一个输入端口")
+            self.status_message.emit("请连接一个输出端口到一个输入端口", "warning")
             return
         if link["is_input"]:
             source_node, source_port = item.node.id, port_id
@@ -1048,12 +1048,12 @@ class NodeCanvas(QGraphicsView):
                 if value is not None:
                     outputs[port.id] = value
         if not outputs:
-            self.status_message.emit("该节点还没有可打开的输出")
+            self.status_message.emit("该节点还没有可打开的输出", "info")
             return
         for value in outputs.values():
             if self._open_value(value):
                 return
-        self.status_message.emit("该节点的输出无法直接打开")
+        self.status_message.emit("该节点的输出无法直接打开", "warning")
 
     @staticmethod
     def _open_value(value) -> bool:

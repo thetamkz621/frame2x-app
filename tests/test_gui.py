@@ -1015,3 +1015,93 @@ def test_status_and_progress_rendering(app):
         assert theme.STATUS_COLORS["cached"] != theme.STATUS_COLORS["succeeded"]
     finally:
         close_window(window)
+
+
+def test_toast_notices_coalesce_and_limit(app):
+    window = MainWindow()
+    try:
+        stack = window.notices
+        first = stack.notify("已保存", "success")
+        assert stack.count() == 1
+        assert stack.notify("已保存", "success") is first
+        assert stack.count() == 1
+
+        stack.notify("警告一", "warning")
+        stack.notify("错误一", "error")
+        stack.notify("信息一", "info")
+        assert stack.count() == 3
+        assert [toast.level for toast in stack.toasts()] == ["warning", "error", "info"]
+        assert all(toast.text != "已保存" for toast in stack.toasts())
+    finally:
+        close_window(window)
+
+
+def test_persistent_hint_survives_transient_messages(app):
+    window = MainWindow()
+    try:
+        hint = window.hint_label.text()
+        assert hint
+        window._show_hint("已保存", "success")
+        assert window.hint_label.text() == hint
+        assert window.status_label.text() == "就绪"
+        assert window.notices.count() == 1
+
+        window.canvas.set_graph(make_group_graph())
+        assert window.canvas.enter_group("group")
+        assert "组编辑" in window.hint_label.text()
+        assert window.canvas.exit_group()
+        assert window.hint_label.text() == hint
+    finally:
+        close_window(window)
+
+
+def test_error_toast_is_sticky_and_opens_log(app):
+    window = MainWindow()
+    try:
+        error = window._show_hint("运行失败：演示", "error")
+        assert error.is_sticky()
+        assert error.log_button is not None
+        opened = []
+        window.notices.log_requested.connect(lambda: opened.append(True))
+        error.log_button.click()
+        assert opened == [True]
+
+        info = window.notices.notify("临时提示", "info", timeout=10)
+        QTest.qWait(50)
+        assert info not in window.notices.toasts()
+        assert error in window.notices.toasts()
+    finally:
+        close_window(window)
+
+
+def test_run_failure_raises_a_sticky_error_notice(app):
+    window = MainWindow()
+    try:
+        window._on_run_finished({"report": None, "state": "failed", "error": "boom"})
+        toast = window.notices.toasts()[-1]
+        assert toast.level == "error"
+        assert toast.is_sticky()
+        assert toast.text == "运行失败：boom"
+        assert window.status_label.property("state") == "error"
+        assert window.status_label.text().startswith("运行失败")
+    finally:
+        close_window(window)
+
+
+def test_toast_cards_keep_a_readable_width(app):
+    window = MainWindow()
+    try:
+        window.resize(1200, 800)
+        window.show()
+        app.processEvents()
+        toast = window._show_hint("已保存", "success")
+        app.processEvents()
+        assert 300 <= toast.width() <= window.canvas.width() - 24
+
+        window.resize(1700, 900)
+        app.processEvents()
+        app.processEvents()
+        assert toast.width() > 300
+        assert toast.width() <= 420
+    finally:
+        close_window(window)

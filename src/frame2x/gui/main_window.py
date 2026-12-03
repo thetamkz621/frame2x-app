@@ -41,6 +41,7 @@ from ..paths import default_workspace
 from . import theme
 from .canvas import NodeCanvas
 from .node_item import NodeItem
+from .notices import NoticeStack, Toast
 from .preview import PreviewPanel
 
 APP_TITLE = "frame2x-app"
@@ -73,6 +74,8 @@ class MainWindow(QMainWindow):
 
         self.canvas = NodeCanvas(demo_graph(), self.registry, workspace=self.workspace)
         self.setCentralWidget(self.canvas)
+        self.notices = NoticeStack(self.canvas)
+        self.notices.log_requested.connect(self._show_log)
         self.canvas.graph_changed.connect(self._on_graph_changed)
         self.canvas.status_message.connect(self._show_hint)
         self.canvas.run_node_requested.connect(self._run_node)
@@ -94,7 +97,7 @@ class MainWindow(QMainWindow):
         self._create_status_bar()
         self._update_title()
         self._print_environment()
-        self._show_hint("右键画布添加节点 · 中键拖动平移 · 滚轮缩放 · F5 运行")
+        self._update_hint()
 
     # ------------------------------------------------------------------ setup
     def _action(self, text: str, slot, shortcut: str | None = None, icon=None) -> QAction:
@@ -374,12 +377,16 @@ class MainWindow(QMainWindow):
         self.preview_panel.show_frames(item.definition.label, frames)
 
     def _on_context_changed(self, breadcrumb: str) -> None:
+        self._update_hint()
         self.action_back.setEnabled(bool(self.canvas.path))
         self._update_preview()
 
     def _create_status_bar(self) -> None:
+        self.hint_label = QLabel("")
+        self.hint_label.setObjectName("hintLabel")
         self.status_label = QLabel("就绪")
-        self.status_label.setMinimumWidth(260)
+        self.status_label.setObjectName("runStatus")
+        self.status_label.setMinimumWidth(200)
         self.progress_bar = QProgressBar()
         self.progress_bar.setFixedWidth(190)
         self.progress_bar.setFixedHeight(14)
@@ -390,6 +397,7 @@ class MainWindow(QMainWindow):
         self.workspace_label.setToolTip(str(self.workspace))
         self.workspace_label.setMaximumWidth(520)
         bar = self.statusBar()
+        bar.addWidget(self.hint_label, 1)
         bar.addWidget(self.status_label, 0)
         bar.addWidget(self.progress_bar, 0)
         bar.addPermanentWidget(self.workspace_label, 1)
@@ -407,11 +415,30 @@ class MainWindow(QMainWindow):
     def _on_log(self, node_id: str, label: str, message: str) -> None:
         self._append_log(label, message)
 
-    def _show_hint(self, message: str) -> None:
-        if not self._running:
-            self.status_label.setText(message)
+    def _show_hint(self, message: str, level: str = "info") -> Toast:
+        """Show a transient message without touching the persistent hint."""
+        return self.notices.notify(message, level)
+
+    def _update_hint(self) -> None:
+        if self.canvas.path:
+            text = "组编辑：双击节点编辑 · Alt+Up 返回上级组 · F5 运行"
         else:
-            self.status_label.setToolTip(message)
+            text = "右键添加节点 · 中键平移 · 滚轮缩放 · F5 运行 · Ctrl+G 创建节点组"
+        self.hint_label.setText(text)
+        self.hint_label.setToolTip(text)
+
+    def _set_run_status(self, text: str, state: str = "idle") -> None:
+        self.status_label.setText(text)
+        if self.status_label.property("state") == state:
+            return
+        self.status_label.setProperty("state", state)
+        style = self.status_label.style()
+        style.unpolish(self.status_label)
+        style.polish(self.status_label)
+
+    def _show_log(self) -> None:
+        self.log_dock.show()
+        self.log_dock.raise_()
 
     def _print_environment(self) -> None:
         for key, label in (("ffmpeg", "FFmpeg"), ("rife", "RIFE"), ("realcugan", "Real-CUGAN")):
@@ -433,14 +460,14 @@ class MainWindow(QMainWindow):
             if hasattr(item, "node")
         ]
         if not selected:
-            self._show_hint("没有选中的节点")
+            self._show_hint("没有选中的节点", "warning")
             return
         self._start_run(selected)
 
     def create_group(self) -> None:
         selected = self.canvas.selected_node_ids()
         if not selected:
-            self._show_hint("先选择要分组的节点")
+            self._show_hint("先选择要分组的节点", "warning")
             return
         title, accepted = QInputDialog.getText(
             self, "创建节点组", "节点组名称：", text="节点组"
@@ -451,7 +478,7 @@ class MainWindow(QMainWindow):
         group_node = self.canvas.create_group(label)
         if group_node is not None:
             self._append_log("编辑", f"已创建节点组「{label}」")
-            self._show_hint(f"已创建节点组「{label}」")
+            self._show_hint(f"已创建节点组「{label}」", "success")
 
     def export_group_preset(self) -> None:
         group = None
@@ -461,7 +488,7 @@ class MainWindow(QMainWindow):
                 group = self.canvas.root_graph.groups[node.type]
                 break
         if group is None:
-            self._show_hint("先选择一个节点组节点")
+            self._show_hint("先选择一个节点组节点", "warning")
             return
         directory = self.workspace / "groups"
         directory.mkdir(parents=True, exist_ok=True)
@@ -479,7 +506,7 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, "无法保存预设", str(exc))
             return
         self._append_log("编辑", f"已保存节点组预设: {path}")
-        self._show_hint("节点组预设已保存")
+        self._show_hint("节点组预设已保存", "success")
 
     def import_group_preset(self) -> None:
         filename, _ = QFileDialog.getOpenFileName(
@@ -498,15 +525,15 @@ class MainWindow(QMainWindow):
         if self.canvas.instantiate_preset(preset) is None:
             return
         self._append_log("编辑", f"已添加节点组预设「{preset.label}」")
-        self._show_hint(f"已添加节点组预设「{preset.label}」")
+        self._show_hint(f"已添加节点组预设「{preset.label}」", "success")
 
     def ungroup_selected(self) -> None:
         count = self.canvas.ungroup()
         if count:
             self._append_log("编辑", f"已打散 {count} 个节点组")
-            self._show_hint("节点组已打散")
+            self._show_hint("节点组已打散", "success")
         else:
-            self._show_hint("请选择要打散的节点组")
+            self._show_hint("请选择要打散的节点组", "warning")
 
     def rerun_selected(self) -> None:
         selected = [
@@ -515,7 +542,7 @@ class MainWindow(QMainWindow):
             if hasattr(item, "node")
         ]
         if not selected:
-            self._show_hint("没有选中的节点")
+            self._show_hint("没有选中的节点", "warning")
             return
         self._start_run(selected, force=selected)
 
@@ -535,12 +562,12 @@ class MainWindow(QMainWindow):
 
     def _start_run(self, targets: list[str] | None, force: list[str] | None = None) -> None:
         if self._running:
-            self._show_hint("已有运行在进行中")
+            self._show_hint("已有运行在进行中", "warning")
             return
         if targets is None:
             targets = self.canvas.root_graph.terminal_nodes()
         if not targets:
-            self._show_hint("工作流中没有可运行的节点")
+            self._show_hint("工作流中没有可运行的节点", "warning")
             return
         snapshot = WorkflowGraph.from_dict(self.canvas.root_graph.to_dict())
         plan_graph = snapshot
@@ -549,7 +576,7 @@ class MainWindow(QMainWindow):
             try:
                 plan_graph, target_map = expand_workflow(snapshot)
             except GraphError as exc:
-                self._show_hint(str(exc))
+                self._show_hint(str(exc), "error")
                 return
             plan_targets = [
                 node_id
@@ -573,7 +600,7 @@ class MainWindow(QMainWindow):
         self.action_run_selected.setEnabled(False)
         self.action_rerun_selected.setEnabled(False)
         self.action_cancel.setEnabled(True)
-        self.status_label.setText(f"运行中 0/{self._node_total}")
+        self._set_run_status(f"运行中 0/{self._node_total}", "running")
         mode = "DAG" if len(plan) > 1 else "单节点"
         detail = f"；强制重跑 {len(forced)} 个" if forced else ""
         self._append_log("运行", f"开始运行 {self._node_total} 个节点（{mode}{detail}）")
@@ -607,7 +634,7 @@ class MainWindow(QMainWindow):
         if not self._running or self._scheduler is None:
             return
         self.action_cancel.setEnabled(False)
-        self.status_label.setText("正在取消…")
+        self._set_run_status("正在取消…", "running")
         self._append_log("运行", "已请求取消")
         self._scheduler.cancel()
 
@@ -629,7 +656,7 @@ class MainWindow(QMainWindow):
             self._node_done += 1
             self.progress_bar.setValue(min(self._node_done, self._node_total))
             if self._running:
-                self.status_label.setText(f"运行中 {self._node_done}/{self._node_total}")
+                self._set_run_status(f"运行中 {self._node_done}/{self._node_total}", "running")
 
     def _on_node_progress(self, node_id: str, value) -> None:
         self.canvas.set_node_progress(node_id, value)
@@ -658,14 +685,16 @@ class MainWindow(QMainWindow):
                 else 0
             )
             suffix = f" · {cached} 个命中缓存" if cached else ""
-            self.status_label.setText(f"运行成功 · {elapsed:.1f}s{suffix}")
+            self._set_run_status(f"运行成功 · {elapsed:.1f}s{suffix}", "success")
+            self._show_hint(f"运行完成 · {elapsed:.1f}s{suffix}", "success")
             self._append_log("运行", f"完成，用时 {elapsed:.1f}s{suffix}")
         elif state == "cancelled":
-            self.status_label.setText("已取消")
+            self._set_run_status("已取消")
+            self._show_hint("运行已取消", "info")
             self._append_log("运行", "运行已取消")
         else:
-            self.status_label.setText(f"运行失败 · {elapsed:.1f}s")
-            self.status_label.setToolTip(error)
+            self._set_run_status(f"运行失败 · {elapsed:.1f}s", "error")
+            self._show_hint(f"运行失败：{error}" if error else "运行失败", "error")
             self._append_log("运行", f"失败: {error}")
         self._scheduler = None
         self._thread = None
@@ -705,7 +734,7 @@ class MainWindow(QMainWindow):
         self._current_path = None
         self._dirty = False
         self._update_title()
-        self._show_hint("已新建空白工作流")
+        self._show_hint("已新建空白工作流", "success")
 
     def open_workflow(self) -> None:
         if not self._maybe_save():
@@ -730,7 +759,7 @@ class MainWindow(QMainWindow):
         self._dirty = False
         self._update_title()
         self._append_log("文件", f"已打开 {filename}")
-        self._show_hint(f"已打开 {Path(filename).name}")
+        self._show_hint(f"已打开 {Path(filename).name}", "success")
 
     def save_workflow(self) -> bool:
         if self._current_path is None:
@@ -743,7 +772,7 @@ class MainWindow(QMainWindow):
         self._dirty = False
         self._update_title()
         self._append_log("文件", f"已保存 {self._current_path}")
-        self._show_hint("已保存")
+        self._show_hint("已保存", "success")
         return True
 
     def save_workflow_as(self) -> bool:
@@ -785,15 +814,15 @@ class MainWindow(QMainWindow):
         self._dirty = False
         self._update_title()
         self._append_log("文件", "已载入示例工作流")
-        self._show_hint("已载入示例工作流")
+        self._show_hint("已载入示例工作流", "success")
 
     def cleanup_runs(self) -> None:
         if self._running:
-            self._show_hint("运行期间不能清理中间产物")
+            self._show_hint("运行期间不能清理中间产物", "warning")
             return
         runs_dir = self.workspace / "runs"
         if not runs_dir.is_dir() or not any(runs_dir.iterdir()):
-            self._show_hint("没有需要清理的中间产物")
+            self._show_hint("没有需要清理的中间产物", "info")
             return
         reply = QMessageBox.question(
             self,
@@ -809,15 +838,15 @@ class MainWindow(QMainWindow):
             "工作区",
             "已清理中间产物" + (f"（{failures} 项失败）" if failures else ""),
         )
-        self._show_hint("中间产物已清理")
+        self._show_hint("中间产物已清理", "success")
 
     def cleanup_cache(self) -> None:
         if self._running:
-            self._show_hint("运行期间不能清理输出缓存")
+            self._show_hint("运行期间不能清理输出缓存", "warning")
             return
         cache_dir = self.workspace / "cache"
         if not cache_dir.is_dir() or not any(cache_dir.iterdir()):
-            self._show_hint("没有需要清理的缓存")
+            self._show_hint("没有需要清理的缓存", "info")
             return
         reply = QMessageBox.question(
             self,
@@ -833,7 +862,7 @@ class MainWindow(QMainWindow):
             "工作区",
             "已清理输出缓存" + (f"（{failures} 项失败）" if failures else ""),
         )
-        self._show_hint("输出缓存已清理")
+        self._show_hint("输出缓存已清理", "success")
 
     @staticmethod
     def _clear_directory(directory) -> int:
