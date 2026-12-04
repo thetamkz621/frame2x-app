@@ -27,7 +27,7 @@ from .. import __version__ as APP_VERSION
 from .. import tools
 from .data import AudioData, FrameSequence, VideoData, scan_image_files
 from .registry import NodeDefinition
-from .settings import DEFAULT_CACHE_LIMIT_BYTES
+from .settings import DEFAULT_CACHE_LIMIT_BYTES, load_quiet
 
 CACHE_FORMAT = "frame2x.cache"
 CACHE_VERSION = 2  # bumped when the ffconcat writer stopped duplicating the last frame
@@ -37,12 +37,12 @@ MANIFEST_NAME = "manifest.json"
 def cache_limit_bytes() -> int:
     """Cache size budget; 0 or less disables automatic eviction."""
     raw = os.environ.get("FRAME2X_CACHE_MAX_BYTES")
-    if raw is None or not raw.strip():
-        return DEFAULT_CACHE_LIMIT_BYTES
-    try:
-        return int(raw)
-    except ValueError:
-        return DEFAULT_CACHE_LIMIT_BYTES
+    if raw is not None and raw.strip():
+        try:
+            return int(raw)
+        except ValueError:
+            return DEFAULT_CACHE_LIMIT_BYTES
+    return max(0, load_quiet().runtime.cache_max_bytes)
 
 _DATA_TYPES = {cls.__name__: cls for cls in (VideoData, AudioData, FrameSequence)}
 

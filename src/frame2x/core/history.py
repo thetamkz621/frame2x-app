@@ -18,7 +18,7 @@ from typing import Any
 from .. import __version__ as APP_VERSION
 from .data import AudioData, FrameSequence, VideoData
 from .registry import NodeDefinition
-from .settings import DEFAULT_MAX_RUNS
+from .settings import DEFAULT_MAX_RUNS, load_quiet
 
 HISTORY_FORMAT = "frame2x.history"
 HISTORY_VERSION = 1
@@ -41,12 +41,12 @@ def _is_within(path: Path, base: Path) -> bool:
 def history_max_runs() -> int:
     """How many run files to keep; 0 or less keeps all of them."""
     raw = os.environ.get("FRAME2X_HISTORY_MAX_RUNS")
-    if raw is None or not raw.strip():
-        return DEFAULT_MAX_RUNS
-    try:
-        return max(0, int(raw))
-    except ValueError:
-        return DEFAULT_MAX_RUNS
+    if raw is not None and raw.strip():
+        try:
+            return max(0, int(raw))
+        except ValueError:
+            return DEFAULT_MAX_RUNS
+    return max(0, load_quiet().runtime.history_max_runs)
 
 
 @dataclass

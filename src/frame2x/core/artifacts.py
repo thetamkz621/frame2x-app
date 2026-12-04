@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from .data import AudioData, FrameSequence, VideoData
-from .settings import DEFAULT_KEEP_RUNS
+from .settings import DEFAULT_KEEP_RUNS, load_quiet
 
 if TYPE_CHECKING:
     from .history import HistoryStore
@@ -26,12 +26,12 @@ if TYPE_CHECKING:
 def keep_runs() -> int:
     """Number of newest run directories to keep; 0 removes all old runs."""
     raw = os.environ.get("FRAME2X_KEEP_RUNS")
-    if raw is None or not raw.strip():
-        return DEFAULT_KEEP_RUNS
-    try:
-        return max(0, int(raw))
-    except ValueError:
-        return DEFAULT_KEEP_RUNS
+    if raw is not None and raw.strip():
+        try:
+            return max(0, int(raw))
+        except ValueError:
+            return DEFAULT_KEEP_RUNS
+    return max(0, load_quiet().runtime.keep_runs)
 
 
 def data_path(value) -> Path | None:

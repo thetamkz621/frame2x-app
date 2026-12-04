@@ -40,13 +40,15 @@ from ..core.groups import (
 from ..core.history import DELETED, HistoryStore
 from ..core.registry import REGISTRY
 from ..core.scheduler import NodeState, RunReport, Scheduler, SchedulerHooks
-from ..paths import default_workspace
+from ..core.settings import Settings, SettingsError, SettingsStore, workspace_path
+from ..paths import default_workspace, ensure_workspace
 from . import theme
 from .canvas import NodeCanvas
 from .history import HistoryDialog
 from .node_item import NodeItem
 from .notices import NoticeStack, Toast
 from .preview import PreviewPanel
+from .settings_dialog import SettingsDialog
 
 APP_TITLE = "frame2x-app"
 DEFAULT_WINDOW_SIZE = (1520, 940)
@@ -64,7 +66,19 @@ class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
         self.registry = REGISTRY
-        self.workspace = default_workspace()
+        self.settings_store = SettingsStore()
+        self.settings_error = ""
+        try:
+            self.settings = self.settings_store.load()
+        except SettingsError as exc:
+            self.settings = Settings()
+            self.settings_error = str(exc)
+        selected_workspace = workspace_path(self.settings, self.settings_store.path.parent)
+        self.workspace = (
+            ensure_workspace(selected_workspace)
+            if selected_workspace is not None
+            else default_workspace()
+        )
         self._current_path: Path | None = None
         self._dirty = False
         self._running = False
@@ -110,6 +124,8 @@ class MainWindow(QMainWindow):
         self._update_title()
         self._print_environment()
         self._update_hint()
+        if not self._environment_report.ok:
+            self._show_hint("外部工具、模型或设置未就绪；可在「编辑 → 设置…」中检查", "warning")
         failure_store = FailureStore(self.workspace)
         try:
             failure_store.prune()
@@ -218,6 +234,7 @@ class MainWindow(QMainWindow):
             "添加节点组预设…", self.import_group_preset
         )
         self.action_cancel = self._action("取消运行", self.cancel_run, "Ctrl+.", style.SP_MediaStop)
+        self.action_settings = self._action("设置…", self.open_settings, "Ctrl+,")
         self.action_cancel.setEnabled(False)
         self.action_retry_failed = self._action(
             "重试失败分支", lambda: self.retry_failed_branch()
@@ -296,6 +313,8 @@ class MainWindow(QMainWindow):
         edit_menu.addSeparator()
         edit_menu.addAction(self.action_group_export)
         edit_menu.addAction(self.action_group_import)
+        edit_menu.addSeparator()
+        edit_menu.addAction(self.action_settings)
 
         self.view_menu = bar.addMenu("视图")
         self.view_menu.addAction(self.action_back)
@@ -550,6 +569,7 @@ class MainWindow(QMainWindow):
                 )
         self._append_log("环境", f"设置文件: {report.settings_path}")
         self._append_log("环境", f"工作区: {self.workspace}")
+        self._environment_report = report
 
     # ------------------------------------------------------------------ run
     def run_all(self) -> None:
@@ -719,7 +739,11 @@ class MainWindow(QMainWindow):
             node_progress=lambda node_id, value: self._bridge.node_progress.emit(node_id, value),
             log=lambda node_id, label, message: self._bridge.log.emit(node_id, label, message),
         )
-        self._scheduler = Scheduler(workspace=self.workspace, hooks=hooks, max_workers=3)
+        self._scheduler = Scheduler(
+            workspace=self.workspace,
+            hooks=hooks,
+            max_workers=self.settings.runtime.cpu_workers,
+        )
         self._thread = threading.Thread(
             target=self._run_worker,
             args=(snapshot, list(targets), forced),
@@ -1098,6 +1122,29 @@ class MainWindow(QMainWindow):
         from PySide6.QtGui import QDesktopServices
 
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.workspace)))
+
+    def open_settings(self) -> None:
+        dialog = SettingsDialog(
+            self.settings_store, self.settings, self.workspace, self
+        )
+        if not dialog.exec():
+            return
+        old_workspace = self.workspace
+        self.settings = dialog.settings
+        tools.clear_tool_cache()
+        self._print_environment()
+
+        selected = workspace_path(self.settings, self.settings_store.path.parent)
+        effective = selected if selected is not None else default_workspace()
+        messages: list[str] = []
+        if effective.resolve() != old_workspace.resolve():
+            messages.append("工作区更改在重启后生效")
+        if not self._environment_report.ok:
+            messages.append("外部工具仍未配置完整")
+        if messages:
+            self._show_hint("设置已保存；" + "；".join(messages), "warning")
+        else:
+            self._show_hint("设置已保存", "success")
 
     def load_demo(self) -> None:
         if not self._maybe_save():

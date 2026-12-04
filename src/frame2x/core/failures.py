@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .cache import MANIFEST_NAME
-from .settings import DEFAULT_MAX_ENTRIES
+from .settings import DEFAULT_MAX_ENTRIES, load_quiet
 
 FAILURE_FORMAT = "frame2x.failures"
 FAILURE_VERSION = 1
@@ -37,6 +37,17 @@ class FailureEntry:
     created_at: float = 0.0
 
 
+def failure_max_entries() -> int:
+    """Failure-ledger capacity; env overrides settings."""
+    raw = os.environ.get("FRAME2X_FAILURE_MAX_ENTRIES")
+    if raw is not None and raw.strip():
+        try:
+            return max(1, int(raw))
+        except ValueError:
+            return DEFAULT_MAX_ENTRIES
+    return max(1, load_quiet().runtime.failure_max_entries)
+
+
 class FailureStore:
     """Workspace-level set of cache keys whose last execution failed."""
 
@@ -45,7 +56,11 @@ class FailureStore:
     def __init__(self, workspace: str | Path, max_entries: int | None = None) -> None:
         self.workspace = Path(workspace).expanduser().resolve()
         self.path = self.workspace / FAILURE_DIRNAME / FAILURE_FILENAME
-        self.max_entries = max(1, int(max_entries or DEFAULT_MAX_ENTRIES))
+        self.max_entries = (
+            failure_max_entries()
+            if max_entries is None
+            else max(1, int(max_entries))
+        )
 
     def entries(self) -> dict[str, FailureEntry]:
         return self._load()

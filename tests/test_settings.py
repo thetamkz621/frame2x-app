@@ -26,6 +26,7 @@ from frame2x.core.settings import (
     SettingsStore,
     ToolSettings,
     UiSettings,
+    workspace_path,
 )
 from frame2x.paths import settings_path
 
@@ -37,6 +38,41 @@ def test_runtime_defaults_are_shared():
     assert history.DEFAULT_MAX_RUNS == DEFAULT_MAX_RUNS
     assert artifacts.DEFAULT_KEEP_RUNS == DEFAULT_KEEP_RUNS
     assert failures.DEFAULT_MAX_ENTRIES == DEFAULT_MAX_ENTRIES
+
+
+def test_workspace_path_resolution(tmp_path):
+    assert workspace_path(Settings()) is None
+    assert workspace_path(Settings(workspace=str(tmp_path / "ws"))) == (tmp_path / "ws").resolve()
+    assert workspace_path(Settings(workspace="ws"), tmp_path) == (tmp_path / "ws").resolve()
+
+
+def test_runtime_limits_read_settings(tmp_path, monkeypatch):
+    store = SettingsStore(tmp_path / "settings.json")
+    store.save(
+        Settings(
+            runtime=RuntimeSettings(
+                cache_max_bytes=12345,
+                history_max_runs=7,
+                keep_runs=2,
+                failure_max_entries=9,
+            )
+        )
+    )
+    monkeypatch.setenv("FRAME2X_SETTINGS", str(store.path))
+    for key in (
+        "FRAME2X_CACHE_MAX_BYTES",
+        "FRAME2X_HISTORY_MAX_RUNS",
+        "FRAME2X_KEEP_RUNS",
+        "FRAME2X_FAILURE_MAX_ENTRIES",
+    ):
+        monkeypatch.delenv(key, raising=False)
+
+    from frame2x.core import artifacts, cache, failures, history
+
+    assert cache.cache_limit_bytes() == 12345
+    assert history.history_max_runs() == 7
+    assert artifacts.keep_runs() == 2
+    assert failures.failure_max_entries() == 9
 
 
 def test_missing_file_returns_defaults(tmp_path):

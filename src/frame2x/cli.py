@@ -11,7 +11,8 @@ from . import __version__, nodes, tools  # noqa: F401  (registers built-in nodes
 from .core.graph import GraphError, WorkflowGraph
 from .core.registry import REGISTRY
 from .core.scheduler import Scheduler, SchedulerHooks
-from .paths import default_workspace
+from .core.settings import Settings, SettingsError, SettingsStore, workspace_path
+from .paths import default_workspace, ensure_workspace
 
 
 def _log(node_id: str, label: str, message: str) -> None:
@@ -43,7 +44,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="ignore cached results for the target nodes; ancestors still use the cache",
     )
     parser.add_argument("--workspace", type=Path, default=None, help="workspace directory")
-    parser.add_argument("--workers", type=int, default=3, help="maximum concurrent nodes")
+    parser.add_argument(
+        "--workers",
+        type=int,
+        default=None,
+        help="maximum concurrent nodes (default: settings runtime.cpu_workers)",
+    )
     parser.add_argument("--quiet", action="store_true", help="only print the final summary")
     parser.add_argument(
         "--no-cache", action="store_true", help="ignore cached node results and force execution"
@@ -79,12 +85,26 @@ def main(argv: list[str] | None = None) -> int:
         print(f"无法读取工作流: {exc}", file=sys.stderr)
         return 2
 
+    store = SettingsStore()
+    try:
+        settings = store.load()
+    except SettingsError as exc:
+        settings = Settings()
+        print(f"设置文件错误: {exc}", file=sys.stderr)
+
+    if args.workspace is not None:
+        workspace = ensure_workspace(args.workspace)
+    else:
+        selected = workspace_path(settings, store.path.parent)
+        workspace = ensure_workspace(selected) if selected is not None else default_workspace()
+    workers = args.workers if args.workers is not None else settings.runtime.cpu_workers
+
     hooks = SchedulerHooks(log=None if args.quiet else _log)
     scheduler = Scheduler(
         registry=REGISTRY,
-        workspace=args.workspace or default_workspace(),
+        workspace=workspace,
         hooks=hooks,
-        max_workers=args.workers,
+        max_workers=workers,
         use_cache=not args.no_cache,
         record_history=not args.no_history,
     )

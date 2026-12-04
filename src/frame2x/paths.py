@@ -27,11 +27,16 @@ def settings_path() -> Path:
     return user_data_root() / SETTINGS_FILENAME
 
 
+def ensure_workspace(root: str | Path) -> Path:
+    """Resolve a workspace root and create its standard subdirectories."""
+    path = Path(root).expanduser().resolve()
+    for name in ("runs", "cache", "outputs", "tmp"):
+        (path / name).mkdir(parents=True, exist_ok=True)
+    return path
+
+
 def default_workspace() -> Path:
     """Root for run directories and default outputs."""
     override = os.environ.get("FRAME2X_WORKSPACE")
     root = Path(override).expanduser() if override else user_data_root()
-    root = root.resolve()
-    for name in ("runs", "cache", "outputs", "tmp"):
-        (root / name).mkdir(parents=True, exist_ok=True)
-    return root
+    return ensure_workspace(root)

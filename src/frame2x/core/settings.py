@@ -295,3 +295,21 @@ class SettingsStore:
                 except OSError:
                     pass
         return self.path
+
+
+def workspace_path(settings: Settings, base: Path | None = None) -> Path | None:
+    """Resolve the configured workspace, or None to use the platform default."""
+    if not settings.workspace:
+        return None
+    path = Path(settings.workspace).expanduser()
+    if not path.is_absolute():
+        path = (base or Path.cwd()) / path
+    return path.resolve()
+
+
+def load_quiet(path: str | Path | None = None) -> Settings:
+    """Load settings for runtime limits, falling back to defaults on errors."""
+    try:
+        return SettingsStore(path).load()
+    except SettingsError:
+        return Settings()
