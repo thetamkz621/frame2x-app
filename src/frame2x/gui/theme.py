@@ -6,6 +6,8 @@ from PySide6.QtCore import QSettings
 from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import QApplication
 
+from ..core.settings import Settings, SettingsError, SettingsStore
+
 MODES = ("dark", "light")
 DEFAULT_MODE = "dark"
 MODE_LABELS = {"dark": "深色", "light": "浅色"}
@@ -308,14 +310,43 @@ def current_mode() -> str:
     return _MODE
 
 
+def _save_settings_mode(mode: str) -> None:
+    store = SettingsStore()
+    try:
+        try:
+            settings = store.load()
+        except SettingsError:
+            settings = Settings()
+        settings.ui.theme = mode
+        store.save(settings)
+    except OSError:
+        pass
+
+
 def saved_mode() -> str:
+    store = SettingsStore()
+    if store.path.exists():
+        try:
+            settings = store.load()
+        except SettingsError:
+            settings = None
+        if settings is not None and settings.ui.theme in MODES:
+            return settings.ui.theme
+        value = QSettings(_SETTINGS_ORG, _SETTINGS_APP).value(_SETTINGS_KEY, DEFAULT_MODE)
+        return value if value in MODES else DEFAULT_MODE
+
     value = QSettings(_SETTINGS_ORG, _SETTINGS_APP).value(_SETTINGS_KEY, DEFAULT_MODE)
-    return value if value in MODES else DEFAULT_MODE
+    if value in MODES:
+        _save_settings_mode(value)
+        return value
+    return DEFAULT_MODE
 
 
 def save_mode(mode: str) -> None:
-    if mode in MODES:
-        QSettings(_SETTINGS_ORG, _SETTINGS_APP).setValue(_SETTINGS_KEY, mode)
+    if mode not in MODES:
+        return
+    _save_settings_mode(mode)
+    QSettings(_SETTINGS_ORG, _SETTINGS_APP).setValue(_SETTINGS_KEY, mode)
 
 
 def apply(app: QApplication, mode: str | None = None) -> None:
