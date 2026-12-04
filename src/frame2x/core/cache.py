@@ -19,6 +19,7 @@ import os
 import shutil
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -227,11 +228,13 @@ class OutputCache:
         workspace: str | Path,
         enabled: bool = True,
         limit_bytes: int | None = None,
+        on_release: Callable[[list[Path], str], None] | None = None,
     ) -> None:
         self.workspace = Path(workspace)
         self.root = self.workspace / "cache"
         self.enabled = enabled
         self.limit_bytes = cache_limit_bytes() if limit_bytes is None else int(limit_bytes)
+        self.on_release = on_release
         self._locks: dict[str, threading.Lock] = {}
         self._locks_guard = threading.Lock()
 
@@ -355,6 +358,7 @@ class OutputCache:
                 stamp = 0.0
             entries.append((stamp, directory.name, size))
         evicted: list[str] = []
+        released_paths: list[Path] = []
         for _, key, size in sorted(entries):
             if total <= self.limit_bytes:
                 break
@@ -366,4 +370,10 @@ class OutputCache:
                 continue
             total -= size
             evicted.append(key)
+            released_paths.append(self.root / key)
+        if self.on_release is not None and released_paths:
+            try:
+                self.on_release(released_paths, "cache-evicted")
+            except (OSError, ValueError):
+                pass
         return evicted

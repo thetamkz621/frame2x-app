@@ -27,6 +27,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
 
+from .artifacts import ArtifactRegistry, cleanup_old_runs, data_path
 from .cache import OutputCache, UncacheableError
 from .data import AudioData, FrameSequence, VideoData
 from .executor import ExecutionContext, ExecutionError, NodeCancelled
@@ -106,6 +107,13 @@ class SchedulerHooks:
             self.log(node_id, label, message)
 
 
+def _register_outputs(registry: ArtifactRegistry, definition, outputs: dict) -> None:
+    for value in outputs.values():
+        path = data_path(value)
+        if path is not None:
+            registry.register(path, definition.lifetime)
+
+
 def summarize_outputs(outputs: dict) -> str:
     parts: list[str] = []
     for value in outputs.values():
@@ -128,6 +136,7 @@ class Scheduler:
         cache_limit_bytes: int | None = None,
         record_history: bool = True,
         history_limit: int | None = None,
+        keep_runs: int | None = None,
     ) -> None:
         self.registry = registry
         self.workspace = Path(workspace) if workspace else None
@@ -140,6 +149,7 @@ class Scheduler:
         self.cache_limit_bytes = cache_limit_bytes
         self.record_history = record_history
         self.history_limit = history_limit
+        self.keep_runs = keep_runs
 
     # ------------------------------------------------------------------ control
     def cancel(self) -> None:
@@ -167,12 +177,9 @@ class Scheduler:
         started_wall = time.time()
         self._run_id = time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:4]
         workspace = (self.workspace or default_workspace()).resolve()
-        run_dir = workspace / "runs" / self._run_id
-        run_dir.mkdir(parents=True, exist_ok=True)
         history_store = (
             HistoryStore(workspace, self.history_limit) if self.record_history else None
         )
-
         targets = list(targets or graph.terminal_nodes())
         if not targets:
             raise GraphError("工作流中没有可执行的节点")
@@ -204,6 +211,19 @@ class Scheduler:
         subset.check(self.registry)
         order = subset.topological_order()
 
+        cleanup = cleanup_old_runs(workspace, self.keep_runs, history_store)
+        if cleanup.removed:
+            self.hooks.emit_log(
+                "",
+                "工作区",
+                f"已清理 {len(cleanup.removed)} 个旧运行目录"
+                f"（释放 {cleanup.freed_bytes / (1024 * 1024):.1f} MB）",
+            )
+        if cleanup.failures:
+            self.hooks.emit_log("", "工作区", f"有 {cleanup.failures} 个旧运行目录未能清理")
+        run_dir = workspace / "runs" / self._run_id
+        run_dir.mkdir(parents=True, exist_ok=True)
+
         records: dict[str, NodeRecord] = {}
         contexts: dict[str, dict] = {}
         for node_id in order:
@@ -227,11 +247,21 @@ class Scheduler:
 
         pending: set[str] = set(selected)
         running: dict[Future, str] = {}
+        running_inputs: dict[Future, list[Path]] = {}
+        artifacts = ArtifactRegistry()
         outputs: dict[str, dict] = {}
         failures: dict[str, str] = {}
         cancelled_nodes: set[str] = set()
+
+        def release_cache_paths(paths, reason: str) -> None:
+            if history_store is not None:
+                history_store.release_under(paths, reason=reason)
+
         cache = OutputCache(
-            workspace, enabled=self.use_cache, limit_bytes=self.cache_limit_bytes
+            workspace,
+            enabled=self.use_cache,
+            limit_bytes=self.cache_limit_bytes,
+            on_release=release_cache_paths,
         )
         node_keys: dict[str, str] = {}
         used_keys: set[str] = set()
@@ -318,6 +348,7 @@ class Scheduler:
                         node_keys[node_id] = key
                         used_keys.add(key)
                         record.outputs = cached
+                        _register_outputs(artifacts, definition, cached)
                         outputs[node_id] = cached
                         record.state = NodeState.CACHED
                         record.message = summarize_outputs(cached) or "缓存命中"
@@ -333,6 +364,11 @@ class Scheduler:
                         used_keys.add(key)
                     work_dir = cache.products_dir(key) if key else run_dir / node_id
                     cache_job = (cache, key, input_keys, node_id not in forced) if key else None
+                    input_paths = [
+                        artifacts.acquire(path)
+                        for value in inputs.values()
+                        if (path := data_path(value)) is not None
+                    ]
                     record.state = NodeState.RUNNING
                     record.started_at = time.monotonic()
                     record.message = "执行中"
@@ -349,6 +385,7 @@ class Scheduler:
                         cache_job,
                     )
                     running[future] = node_id
+                    running_inputs[future] = input_paths
 
                 if not running:
                     if pending and progressed:
@@ -367,6 +404,8 @@ class Scheduler:
                 done, _ = wait(list(running.keys()), timeout=0.2, return_when=FIRST_COMPLETED)
                 for future in done:
                     node_id = running.pop(future)
+                    for path in running_inputs.pop(future, []):
+                        artifacts.release(path)
                     record = records[node_id]
                     record.ended_at = time.monotonic()
                     try:
@@ -391,12 +430,18 @@ class Scheduler:
                         propagate_blocked(node_id)
                     else:
                         record.outputs = result or {}
+                        _register_outputs(artifacts, definition, record.outputs)
                         outputs[node_id] = record.outputs
                         record.state = NodeState.SUCCEEDED
                         record.message = summarize_outputs(record.outputs) or "完成"
                         self.hooks.progress(node_id, 1.0)
                         self.hooks.state(node_id, NodeState.SUCCEEDED, record.message)
 
+        active = artifacts.active()
+        if active:
+            self.hooks.emit_log(
+                "", "运行", f"警告: 仍有 {len(active)} 个产物被引用"
+            )
         evicted = cache.enforce_limit(used_keys)
         if evicted:
             self.hooks.emit_log(

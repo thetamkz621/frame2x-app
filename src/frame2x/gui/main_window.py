@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import __version__, tools
+from ..core.artifacts import cleanup_old_runs, directory_size, run_cleanup_candidates
 from ..core.data import FrameSequence
 from ..core.demo import demo_graph
 from ..core.graph import GraphError, WorkflowGraph
@@ -35,6 +36,7 @@ from ..core.groups import (
     resolve_group_output,
     save_group_preset,
 )
+from ..core.history import DELETED, HistoryStore
 from ..core.registry import REGISTRY
 from ..core.scheduler import Scheduler, SchedulerHooks
 from ..paths import default_workspace
@@ -208,7 +210,7 @@ class MainWindow(QMainWindow):
         self.action_zoom_in = self._action("放大", self.canvas.zoom_in, "Ctrl+=")
         self.action_zoom_out = self._action("缩小", self.canvas.zoom_out, "Ctrl+-")
         self.action_open_workspace = self._action("打开工作区", self.open_workspace)
-        self.action_cleanup = self._action("清理中间产物…", self.cleanup_runs)
+        self.action_cleanup = self._action("清理旧的中间产物…", self.cleanup_runs)
         self.action_cleanup_cache = self._action("清理输出缓存…", self.cleanup_cache)
 
         self.action_theme_dark = QAction("深色模式", self)
@@ -893,25 +895,33 @@ class MainWindow(QMainWindow):
         if self._running:
             self._show_hint("运行期间不能清理中间产物", "warning")
             return
-        runs_dir = self.workspace / "runs"
-        if not runs_dir.is_dir() or not any(runs_dir.iterdir()):
-            self._show_hint("没有需要清理的中间产物", "info")
+        candidates = run_cleanup_candidates(self.workspace)
+        if not candidates:
+            self._show_hint("仅保留最近一次运行，没有可清理的中间产物", "info")
             return
+        freed = sum(directory_size(path) for path in candidates)
         reply = QMessageBox.question(
             self,
-            "清理中间产物",
-            f"将删除以下目录中的全部中间帧和临时视频：\n{runs_dir}\n\n"
-            "已输出的最终视频和输出缓存不会被删除。确定继续？",
+            "清理旧的中间产物",
+            f"将删除 {len(candidates)} 个较旧的运行目录（约 {freed / (1024 * 1024):.1f} MB）：\n"
+            f"{self.workspace / 'runs'}\n\n"
+            "最近一次运行会保留，供预览与排查；最终输出和输出缓存不受影响。确定继续？",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
         )
         if reply != QMessageBox.StandardButton.Yes:
             return
-        failures = self._clear_directory(runs_dir)
-        self._append_log(
-            "工作区",
-            "已清理中间产物" + (f"（{failures} 项失败）" if failures else ""),
+        result = cleanup_old_runs(self.workspace, history=HistoryStore(self.workspace))
+        if not result.removed:
+            self._show_hint("没有可清理的中间产物", "info")
+            return
+        text = (
+            f"已清理 {len(result.removed)} 个旧运行目录"
+            f"（释放 {result.freed_bytes / (1024 * 1024):.1f} MB）"
         )
-        self._show_hint("中间产物已清理", "success")
+        if result.failures:
+            text += f"，{result.failures} 个未能删除"
+        self._append_log("工作区", text)
+        self._show_hint(text, "success" if not result.failures else "warning")
 
     def cleanup_cache(self) -> None:
         if self._running:
@@ -930,6 +940,12 @@ class MainWindow(QMainWindow):
         )
         if reply != QMessageBox.StandardButton.Yes:
             return
+        try:
+            HistoryStore(self.workspace).release_under(
+                [cache_dir], status=DELETED, reason="cache-cleared"
+            )
+        except OSError:
+            pass
         failures = self._clear_directory(cache_dir)
         self._append_log(
             "工作区",

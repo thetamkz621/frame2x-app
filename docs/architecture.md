@@ -165,12 +165,16 @@ Nodes（不依赖 Qt）            内置节点的定义与执行器
 上游来源和产物路径，产物状态区分 `available` / `released` / `deleted` / `missing`：
 文件存在且大小、修改时间匹配为可用；显式释放或删除优先；被同一路径的新运行覆盖的
 旧产物记为 `released`（reason=overwritten）。缓存命中的产物指向 `cache/<key>/products/`，
-缓存淘汰暂显示为 `missing`。默认保留最近 100 次运行，`FRAME2X_HISTORY_MAX_RUNS` 可调，
+LRU 淘汰时标记为 `released`（reason=cache-evicted），手动清理缓存标记为 `deleted`。
+默认保留最近 100 次运行，`FRAME2X_HISTORY_MAX_RUNS` 可调，
 0 表示不裁剪。`frame2x-run --no-history` 可关闭写入；GUI 通过「运行 → 执行历史…」查看。
 
-`NodeDefinition.lifetime` 标记 temporary / persistent / manual，当前仅作元数据，
-不自动清理。用户可通过「清理中间产物…」删除 `runs/`，缓存产物位于
-`cache/<key>/products/`，不受影响；「清理输出缓存…」删除 `cache/`，下次运行重新执行。
+`NodeDefinition.lifetime` 标记 temporary / persistent / manual。运行目录视为临时空间：
+每次运行开始前删除除最近 K 次（默认 1，`FRAME2X_KEEP_RUNS` 可调）以外的 `runs/`
+目录，被删运行的产物在历史中标记为 `released`（reason=run-cleanup）。清理只发生在
+运行开始这样的安全点，不在节点执行期间删除文件；最近一次运行保留给预览和排查。
+persistent / manual 输出与 `cache/` 不受影响；「文件 → 清理旧的中间产物…」使用同一
+策略并显示释放空间；「清理输出缓存…」删除 `cache/`，历史标记为 `deleted`，下次运行重新执行。
 
 ## 6. 内置节点
 
@@ -298,5 +302,5 @@ vendor/device ID。枚举顺序与 ncnn 的 `-g` 下标一致。
 - 失败只阻断下游，独立分支继续。
 - 取消应终止外部进程树。
 
-当前未实现：缓存的自动淘汰/容量上限、Undo/Redo、节点组、Fork、执行历史、自动清理、
-自定义命令节点、音频处理节点、VFR 专门处理、分块流水线和按设备区分的并发调度。
+当前未实现：Fork、自定义命令节点、音频处理节点、VFR 专门处理、分块流水线、
+按设备区分的并发调度和失败重试。

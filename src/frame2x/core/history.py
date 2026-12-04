@@ -31,6 +31,13 @@ MISSING = "missing"
 _EXPLICIT_STATUSES = {RELEASED, DELETED}
 
 
+def _is_within(path: Path, base: Path) -> bool:
+    try:
+        return path == base or path.is_relative_to(base)
+    except ValueError:
+        return False
+
+
 def history_max_runs() -> int:
     """How many run files to keep; 0 or less keeps all of them."""
     raw = os.environ.get("FRAME2X_HISTORY_MAX_RUNS")
@@ -300,6 +307,41 @@ class HistoryStore:
                     changed = True
             if changed:
                 self._write(path, payload)
+
+    def release_under(
+        self,
+        paths: list[str | Path],
+        *,
+        status: str = RELEASED,
+        reason: str = "",
+    ) -> int:
+        """Mark artefacts under the given paths as released or deleted."""
+        if status not in _EXPLICIT_STATUSES:
+            raise ValueError(f"不支持的产物状态: {status}")
+        bases = [Path(path).expanduser().resolve() for path in paths]
+        if not bases:
+            return 0
+        changed = 0
+        with self._lock:
+            for path in self.root.glob("*.json"):
+                payload = self._read(path)
+                if payload is None:
+                    continue
+                file_changed = False
+                for record in payload.get("records") or []:
+                    for artifact in record.get("artifacts") or []:
+                        if artifact.get("status") in _EXPLICIT_STATUSES:
+                            continue
+                        artifact_path = Path(str(artifact.get("path", ""))).resolve()
+                        if not any(_is_within(artifact_path, base) for base in bases):
+                            continue
+                        artifact["status"] = status
+                        artifact["reason"] = reason
+                        changed += 1
+                        file_changed = True
+                if file_changed:
+                    self._write(path, payload)
+        return changed
 
     def _prune(self) -> None:
         if self.max_runs <= 0:

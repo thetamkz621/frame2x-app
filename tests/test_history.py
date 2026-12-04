@@ -288,3 +288,24 @@ def test_unwritable_history_does_not_fail_the_run(tmp_path):
     report = Scheduler(registry=registry, workspace=tmp_path).run(graph)
     assert report.state == "succeeded"
     assert report.history_path is None
+
+
+def test_scheduler_keeps_only_recent_run_directories(tmp_path):
+    calls: list[str] = []
+    registry = build_registry(calls)
+    graph = WorkflowGraph()
+    graph.add_node("task", node_id="a")
+
+    reports = [
+        Scheduler(registry=registry, workspace=tmp_path, use_cache=False).run(graph)
+        for _ in range(3)
+    ]
+    directories = sorted(path.name for path in (tmp_path / "runs").iterdir())
+    assert len(directories) == 2
+    assert reports[0].run_id not in directories
+
+    store = HistoryStore(tmp_path)
+    oldest = store.load(reports[0].run_id)
+    assert oldest is not None
+    assert oldest.records[0].artifacts[0].status == RELEASED
+    assert oldest.records[0].artifacts[0].reason == "run-cleanup"

@@ -9,7 +9,13 @@ from dataclasses import replace
 from PySide6.QtCore import QPoint, QPointF, Qt
 from PySide6.QtGui import QColor, QPalette, QPixmap, QWheelEvent
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QComboBox, QLineEdit, QPushButton
+from PySide6.QtWidgets import (
+    QApplication,
+    QComboBox,
+    QLineEdit,
+    QMessageBox,
+    QPushButton,
+)
 
 from frame2x import (
     nodes,  # noqa: F401
@@ -1282,3 +1288,22 @@ def test_history_dialog_lists_runs_and_artifacts(app, tmp_path):
         assert dialog.reveal_button.isEnabled()
     finally:
         dialog.close()
+
+
+def test_cleanup_runs_keeps_the_newest_run(app, tmp_path, monkeypatch):
+    window = MainWindow()
+    try:
+        window.workspace = tmp_path
+        runs = tmp_path / "runs"
+        for run_id in ("20260101-000000-aaaa", "20260102-000000-bbbb"):
+            node_dir = runs / run_id / "node"
+            node_dir.mkdir(parents=True)
+            (node_dir / "out.bin").write_bytes(b"x" * 8)
+        monkeypatch.setattr(
+            "frame2x.gui.main_window.QMessageBox.question",
+            lambda *args, **kwargs: QMessageBox.StandardButton.Yes,
+        )
+        window.cleanup_runs()
+        assert [path.name for path in runs.iterdir()] == ["20260102-000000-bbbb"]
+    finally:
+        close_window(window)
