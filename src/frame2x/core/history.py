@@ -18,11 +18,11 @@ from typing import Any
 from .. import __version__ as APP_VERSION
 from .data import AudioData, FrameSequence, VideoData
 from .registry import NodeDefinition
+from .settings import DEFAULT_MAX_RUNS
 
 HISTORY_FORMAT = "frame2x.history"
 HISTORY_VERSION = 1
 HISTORY_DIRNAME = "history"
-DEFAULT_MAX_RUNS = 100
 
 AVAILABLE = "available"
 RELEASED = "released"

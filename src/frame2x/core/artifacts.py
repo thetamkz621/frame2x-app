@@ -17,11 +17,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from .data import AudioData, FrameSequence, VideoData
+from .settings import DEFAULT_KEEP_RUNS
 
 if TYPE_CHECKING:
     from .history import HistoryStore
-
-DEFAULT_KEEP_RUNS = 1
 
 
 def keep_runs() -> int:

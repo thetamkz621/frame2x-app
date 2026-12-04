@@ -69,11 +69,14 @@ frame2x-run      # 无界面运行工作流
 
 ## 外部工具
 
+应用不随安装包分发 FFmpeg、RIFE、Real-CUGAN 或模型文件；需要自行准备。
+
 查找顺序：
 
 1. 环境变量 `FRAME2X_FFMPEG`、`FRAME2X_FFPROBE`、`FRAME2X_RIFE`、`FRAME2X_REALCUGAN`
-2. 仓库下的 `tools/` 或 `.tools/`
-3. 系统 `PATH`
+2. 设置文件中的显式路径（默认 `<用户数据目录>/settings.json`，可用 `FRAME2X_SETTINGS` 指定其他文件）
+3. 设置文件中的 `tool_root`、应用目录/用户数据目录/当前目录下的 `tools/`
+4. 系统 `PATH`
 
 推荐目录结构：
 
@@ -90,7 +93,14 @@ tools/
     models-pro/
 ```
 
-模型目录从可执行文件同级目录自动扫描。工具或模型缺失时，节点会给出明确错误。
+模型目录默认从可执行文件同级目录扫描，也可在设置文件的 `models` 中指定。
+工具或模型缺失时，节点会给出明确错误。
+
+```bash
+frame2x-run --check-env
+```
+
+`--check-env` 会打印设置文件位置、解析到的工具路径、来源和模型数量；缺失时以非零状态退出。
 
 ## 快速开始
 

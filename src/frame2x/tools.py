@@ -1,16 +1,17 @@
 """Discovery of the external binaries (FFmpeg, RIFE, Real-CUGAN) and models.
 
-The application never hard-codes a single installation layout. Binaries are
-looked up in this order:
+Binaries are resolved with the following precedence:
 
 1. explicit environment variables (FRAME2X_FFMPEG, FRAME2X_FFPROBE,
    FRAME2X_RIFE, FRAME2X_REALCUGAN);
-2. tool bundles under the portable "tools/" directory may not be shipped
-   with the repository;
-3. PATH.
+2. explicit paths in the user settings file;
+3. the settings tool_root and the portable tools/ directories;
+4. PATH.
 
-Every lookup is cached for the lifetime of the process; call
-clear_tool_cache() after changing the environment.
+The settings file is read without importing Qt so the headless runner and the
+GUI share exactly the same discovery rules. Every lookup is cached for the
+lifetime of the process; call clear_tool_cache() after changing the
+environment or saving settings.
 """
 
 from __future__ import annotations
@@ -20,9 +21,12 @@ import os
 import re
 import shutil
 import subprocess
+from dataclasses import dataclass
 from pathlib import Path
 
 from .core.executor import ExecutionError
+from .core.settings import Settings, SettingsError, SettingsStore
+from .paths import user_data_root
 
 _PACKAGE_DIR = Path(__file__).resolve().parent
 # src layout in a checkout: <repo>/src/frame2x -> <repo>; installed wheels fall
@@ -40,92 +44,191 @@ _ENV_VARS = {
     "realcugan": "FRAME2X_REALCUGAN",
 }
 
+_TOOL_LABELS = {
+    "ffmpeg": "FFmpeg",
+    "ffprobe": "FFprobe",
+    "rife": "RIFE",
+    "realcugan": "Real-CUGAN",
+}
+
 _EXE_SUFFIX = ".exe" if os.name == "nt" else ""
 _CACHE: dict[str, Path | None] = {}
+_SETTINGS: Settings | None = None
+_SETTINGS_PATH: Path | None = None
+_SETTINGS_ERROR = ""
 
 
 class ToolNotFoundError(ExecutionError):
     """Raised when an external program required by a node is unavailable."""
 
 
-def tool_search_roots() -> list[Path]:
-    """Directories that may contain unpacked tool bundles."""
-    roots: list[Path] = []
+@dataclass(frozen=True)
+class ToolStatus:
+    """The result of checking one external tool."""
+
+    key: str
+    label: str
+    path: Path | None
+    source: str
+    models: tuple[Path, ...] = ()
+    error: str = ""
+
+    @property
+    def ok(self) -> bool:
+        return self.path is not None and not self.error
+
+
+@dataclass(frozen=True)
+class EnvironmentReport:
+    """Tool and settings status used by the GUI and --check-env."""
+
+    settings_path: Path
+    settings_error: str
+    tools: tuple[ToolStatus, ...]
+
+    @property
+    def ok(self) -> bool:
+        return not self.settings_error and all(tool.ok for tool in self.tools)
+
+    def status(self, key: str) -> ToolStatus | None:
+        for tool in self.tools:
+            if tool.key == key:
+                return tool
+        return None
+
+
+def _load_settings() -> tuple[Settings, Path, str]:
+    """Return settings, the settings-file directory, and a load error."""
+    global _SETTINGS, _SETTINGS_PATH, _SETTINGS_ERROR
+    if _SETTINGS is not None and _SETTINGS_PATH is not None:
+        return _SETTINGS, _SETTINGS_PATH.parent, _SETTINGS_ERROR
+    store = SettingsStore()
+    _SETTINGS_PATH = store.path
+    try:
+        _SETTINGS = store.load()
+        _SETTINGS_ERROR = ""
+    except SettingsError as exc:
+        _SETTINGS = Settings()
+        _SETTINGS_ERROR = str(exc)
+    return _SETTINGS, _SETTINGS_PATH.parent, _SETTINGS_ERROR
+
+
+def _setting_path(value: str, base: Path) -> Path:
+    path = Path(value).expanduser()
+    if not path.is_absolute():
+        path = base / path
+    return path
+
+
+def _env_path(key: str) -> tuple[Path | None, bool]:
+    """Return (path, was_set); a set-but-missing path blocks fallback."""
+    raw = os.environ.get(_ENV_VARS[key])
+    if raw is None or not raw.strip():
+        return None, False
+    path = Path(raw).expanduser()
+    return (path.resolve() if path.is_file() else None), True
+
+
+def _search_roots() -> list[tuple[Path, str]]:
+    settings, base, _ = _load_settings()
+    roots: list[tuple[Path, str]] = []
     env_root = os.environ.get("FRAME2X_TOOLS")
     if env_root:
-        roots.append(Path(env_root).expanduser())
-    roots.extend([APP_ROOT / "tools", Path.cwd() / "tools"])
-    unique: list[Path] = []
-    for root in roots:
+        roots.append((_setting_path(env_root, Path.cwd()), "env-tools"))
+    if settings.tool_root:
+        roots.append((_setting_path(settings.tool_root, base), "settings-tools"))
+    roots.extend(
+        [
+            (APP_ROOT / "tools", "app-tools"),
+            (user_data_root() / "tools", "user-tools"),
+            (Path.cwd() / "tools", "cwd-tools"),
+        ]
+    )
+    unique: list[tuple[Path, str]] = []
+    seen: set[Path] = set()
+    for root, source in roots:
         resolved = root.resolve()
-        if resolved not in unique and resolved.is_dir():
-            unique.append(resolved)
+        if resolved in seen or not resolved.is_dir():
+            continue
+        seen.add(resolved)
+        unique.append((resolved, source))
     return unique
 
 
-def _candidate_from_env(key: str) -> Path | None:
-    value = os.environ.get(_ENV_VARS[key])
-    if not value:
-        return None
-    path = Path(value).expanduser()
-    return path if path.is_file() else None
+def tool_search_roots() -> list[Path]:
+    """Directories that may contain unpacked tool bundles."""
+    return [root for root, _source in _search_roots()]
 
 
-def _iter_tool_files(prefix: str, names: tuple[str, ...]):
-    for root in tool_search_roots():
-        for child in root.iterdir():
-            if not child.name.lower().startswith(prefix):
-                continue
-            if child.is_file() and child.name.lower() in names:
-                yield child
-                continue
-            if not child.is_dir():
-                continue
-            for pattern in ("*", "bin/*"):
-                for candidate in child.glob(pattern):
-                    if candidate.is_file() and candidate.name.lower() in names:
-                        yield candidate
+def _iter_tool_files(root: Path, prefix: str, names: tuple[str, ...]):
+    try:
+        children = list(root.iterdir())
+    except OSError:
+        return
+    for child in children:
+        if not child.name.lower().startswith(prefix):
+            continue
+        if child.is_file() and child.name.lower() in names:
+            yield child
+            continue
+        if not child.is_dir():
+            continue
+        for pattern in ("*", "bin/*"):
+            for candidate in child.glob(pattern):
+                if candidate.is_file() and candidate.name.lower() in names:
+                    yield candidate
 
 
-def _find_binary(key: str, prefixes: tuple[str, ...], names: tuple[str, ...]) -> Path | None:
-    env_path = _candidate_from_env(key)
-    if env_path:
-        return env_path
+def _find_binary(
+    prefixes: tuple[str, ...], names: tuple[str, ...]
+) -> tuple[Path | None, str]:
     for prefix in prefixes:
-        for candidate in _iter_tool_files(prefix, names):
-            return candidate.resolve()
+        for root, source in _search_roots():
+            for candidate in _iter_tool_files(root, prefix, names):
+                return candidate.resolve(), source
     for name in names:
         found = shutil.which(name)
         if found:
-            return Path(found).resolve()
-    return None
+            return Path(found).resolve(), "path"
+    return None, "missing"
+
+
+def _resolve_binary(key: str) -> tuple[Path | None, str]:
+    env_path, env_set = _env_path(key)
+    if env_set:
+        return env_path, "env"
+
+    settings, base, _ = _load_settings()
+    configured = getattr(settings.tools, key)
+    if configured:
+        path = _setting_path(configured, base)
+        return (path.resolve() if path.is_file() else None), "settings"
+
+    if key == "ffprobe":
+        ffmpeg, _source = _resolve_binary("ffmpeg")
+        if ffmpeg is not None:
+            sibling = ffmpeg.parent / ("ffprobe" + _EXE_SUFFIX)
+            if sibling.is_file():
+                return sibling.resolve(), "ffmpeg-sibling"
+        return _find_binary(("ffmpeg",), ("ffprobe" + _EXE_SUFFIX, "ffprobe"))
+
+    if key == "ffmpeg":
+        return _find_binary(("ffmpeg",), ("ffmpeg" + _EXE_SUFFIX, "ffmpeg"))
+    if key == "rife":
+        return _find_binary(("rife",), ("rife-ncnn-vulkan" + _EXE_SUFFIX, "rife-ncnn-vulkan"))
+    if key == "realcugan":
+        return _find_binary(
+            ("realcugan", "real-cugan"),
+            ("realcugan-ncnn-vulkan" + _EXE_SUFFIX, "realcugan-ncnn-vulkan"),
+        )
+    raise KeyError(key)  # pragma: no cover - programming error
 
 
 def binary_path(key: str) -> Path | None:
     """Return the resolved path of an external binary, or None."""
     if key in _CACHE:
         return _CACHE[key]
-    if key == "ffmpeg":
-        path = _find_binary("ffmpeg", ("ffmpeg",), ("ffmpeg" + _EXE_SUFFIX, "ffmpeg"))
-    elif key == "ffprobe":
-        env_path = _candidate_from_env("ffprobe")
-        ffmpeg = binary_path("ffmpeg")
-        if env_path:
-            path = env_path
-        elif ffmpeg and (ffmpeg.parent / ("ffprobe" + _EXE_SUFFIX)).is_file():
-            path = ffmpeg.parent / ("ffprobe" + _EXE_SUFFIX)
-        else:
-            path = _find_binary("ffprobe", ("ffmpeg",), ("ffprobe" + _EXE_SUFFIX, "ffprobe"))
-    elif key == "rife":
-        path = _find_binary("rife", ("rife",), ("rife-ncnn-vulkan" + _EXE_SUFFIX, "rife-ncnn-vulkan"))
-    elif key == "realcugan":
-        path = _find_binary(
-            "realcugan",
-            ("realcugan", "real-cugan"),
-            ("realcugan-ncnn-vulkan" + _EXE_SUFFIX, "realcugan-ncnn-vulkan"),
-        )
-    else:  # pragma: no cover - programming error
-        raise KeyError(key)
+    path, _source = _resolve_binary(key)
     _CACHE[key] = path
     return path
 
@@ -134,37 +237,59 @@ def require_binary(key: str, label: str) -> Path:
     path = binary_path(key)
     if path is None:
         raise ToolNotFoundError(
-            f"找不到 {label}。请把对应程序放到 tools/ 目录，"
+            f"找不到 {label}。请在设置中指定路径、把程序放到 tools/ 目录，"
             f"或设置环境变量 {_ENV_VARS[key]}。"
         )
     return path
 
 
 def clear_tool_cache() -> None:
+    global _SETTINGS, _SETTINGS_PATH, _SETTINGS_ERROR
     _CACHE.clear()
+    _SETTINGS = None
+    _SETTINGS_PATH = None
+    _SETTINGS_ERROR = ""
+
+
+def _is_model_dir(path: Path) -> bool:
+    try:
+        return path.is_dir() and any(path.glob("*.param"))
+    except OSError:
+        return False
+
+
+def _models_under(root: Path, prefix: str) -> list[Path]:
+    if _is_model_dir(root):
+        return [root]
+    try:
+        children = sorted(root.iterdir())
+    except OSError:
+        return []
+    result: list[Path] = []
+    for child in children:
+        if child.is_dir() and child.name.lower().startswith(prefix) and _is_model_dir(child):
+            result.append(child)
+    return result
 
 
 def _model_dirs(kind: str) -> list[Path]:
-    dirs: list[Path] = []
-    if kind == "rife":
-        exe = binary_path("rife")
-        bases = [exe.parent] if exe else []
-        name_prefix = "rife"
-    else:
-        exe = binary_path("realcugan")
-        bases = [exe.parent] if exe else []
-        name_prefix = "models"
+    settings, base, _ = _load_settings()
+    explicit = settings.models.rife if kind == "rife" else settings.models.realcugan
+    prefix = "rife" if kind == "rife" else "models"
+    if explicit:
+        return _models_under(_setting_path(explicit, base), prefix)
+
+    exe = binary_path(kind)
+    bases = [exe.parent] if exe else []
     bases.extend(tool_search_roots())
+    dirs: list[Path] = []
+    seen: set[Path] = set()
     for base in bases:
-        try:
-            children = sorted(base.iterdir())
-        except OSError:
-            continue
-        for child in children:
-            if not child.is_dir() or not child.name.lower().startswith(name_prefix):
-                continue
-            if any(child.glob("*.param")) and child not in dirs:
-                dirs.append(child)
+        for candidate in _models_under(base, prefix):
+            resolved = candidate.resolve()
+            if resolved not in seen:
+                seen.add(resolved)
+                dirs.append(candidate)
     return dirs
 
 
@@ -202,6 +327,51 @@ def model_choice_pairs(kind: str) -> list[tuple[str, str]]:
     """Pairs suitable for a choice parameter: (label, stored value)."""
     sources = rife_models() if kind == "rife" else realcugan_models()
     return [(label, str(path)) for label, path in sources]
+
+
+def check_environment(refresh: bool = False) -> EnvironmentReport:
+    """Inspect settings, binaries and model directories without running tools."""
+    if refresh:
+        clear_tool_cache()
+    _settings_value, _base, settings_error = _load_settings()
+    statuses: list[ToolStatus] = []
+    for key, needs_models in (
+        ("ffmpeg", False),
+        ("ffprobe", False),
+        ("rife", True),
+        ("realcugan", True),
+    ):
+        path, source = _resolve_binary(key)
+        models: tuple[Path, ...] = ()
+        if needs_models:
+            models = tuple(path for _label, path in (
+                rife_models() if key == "rife" else realcugan_models()
+            ))
+        error = ""
+        if path is None:
+            if source == "env":
+                error = f"环境变量 {_ENV_VARS[key]} 指定的文件不存在"
+            elif source == "settings":
+                error = "设置文件中指定的路径不存在"
+            else:
+                error = "未找到可执行文件"
+        elif needs_models and not models:
+            error = "未找到模型目录（需包含 .param）"
+        statuses.append(
+            ToolStatus(
+                key=key,
+                label=_TOOL_LABELS[key],
+                path=path,
+                source=source,
+                models=models,
+                error=error,
+            )
+        )
+    return EnvironmentReport(
+        settings_path=_SETTINGS_PATH or Path(),
+        settings_error=settings_error,
+        tools=tuple(statuses),
+    )
 
 
 def _run_capture(cmd: list[str], timeout: float = 30.0) -> str:

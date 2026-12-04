@@ -7,7 +7,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import __version__, nodes  # noqa: F401  (registers built-in nodes)
+from . import __version__, nodes, tools  # noqa: F401  (registers built-in nodes)
 from .core.graph import GraphError, WorkflowGraph
 from .core.registry import REGISTRY
 from .core.scheduler import Scheduler, SchedulerHooks
@@ -25,7 +25,17 @@ def build_parser() -> argparse.ArgumentParser:
         prog="frame2x-run", description="Run a frame2x-app workflow headlessly"
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
-    parser.add_argument("workflow", type=Path, help="workflow .json file")
+    parser.add_argument(
+        "workflow",
+        type=Path,
+        nargs="?",
+        help="workflow .json file (required unless --check-env is used)",
+    )
+    parser.add_argument(
+        "--check-env",
+        action="store_true",
+        help="print external tool and model status, then exit",
+    )
     parser.add_argument("--target", action="append", default=None, help="node id to run (repeatable)")
     parser.add_argument(
         "--force",
@@ -46,6 +56,23 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    if args.check_env:
+        report = tools.check_environment(refresh=True)
+        print(f"设置文件: {report.settings_path}")
+        if report.settings_error:
+            print(f"设置错误: {report.settings_error}", file=sys.stderr)
+        for status in report.tools:
+            state = "OK" if status.ok else "MISSING"
+            line = f"[{state:7}] {status.label}: {status.path or '-'} [{status.source}]"
+            if status.models:
+                line += f" models={len(status.models)}"
+            if status.error:
+                line += f" - {status.error}"
+            print(line)
+        return 0 if report.ok else 1
+    if args.workflow is None:
+        print("需要工作流文件（或使用 --check-env）", file=sys.stderr)
+        return 2
     try:
         graph = WorkflowGraph.load(args.workflow)
     except (OSError, GraphError, ValueError) as exc:

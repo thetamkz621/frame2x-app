@@ -534,12 +534,21 @@ class MainWindow(QMainWindow):
         self.log_dock.raise_()
 
     def _print_environment(self) -> None:
-        for key, label in (("ffmpeg", "FFmpeg"), ("rife", "RIFE"), ("realcugan", "Real-CUGAN")):
-            path = tools.binary_path(key)
-            if path:
-                self._append_log("环境", f"{label}: {path}")
+        report = tools.check_environment()
+        if report.settings_error:
+            self._append_log("环境", f"设置文件错误: {report.settings_error}")
+        for status in report.tools:
+            if status.ok:
+                detail = f"{status.label}: {status.path} [{status.source}]"
+                if status.models:
+                    detail += f"，模型 {len(status.models)} 个"
+                self._append_log("环境", detail)
             else:
-                self._append_log("环境", f"警告: 未找到 {label}")
+                self._append_log(
+                    "环境",
+                    f"警告: {status.label} 不可用：{status.error} [{status.source}]",
+                )
+        self._append_log("环境", f"设置文件: {report.settings_path}")
         self._append_log("环境", f"工作区: {self.workspace}")
 
     # ------------------------------------------------------------------ run

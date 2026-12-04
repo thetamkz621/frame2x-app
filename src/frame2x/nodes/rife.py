@@ -113,7 +113,7 @@ REGISTRY.register(
                 label="模型",
                 kind="choice",
                 default=tools.default_rife_model(),
-                choices=tuple(tools.model_choice_pairs("rife")),
+                choices=lambda: tuple(tools.model_choice_pairs("rife")),
             ),
             ParamDef(id="tta", label="空间 TTA", kind="bool", default=False),
             ParamDef(id="uhd", label="UHD 模式", kind="bool", default=False),

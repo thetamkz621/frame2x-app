@@ -1,0 +1,255 @@
+"""External tool discovery from environment, settings and portable roots."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from frame2x import cli, tools
+from frame2x.core.settings import ModelSettings, Settings, SettingsStore, ToolSettings
+
+
+@pytest.fixture(autouse=True)
+def isolated_tools(tmp_path, monkeypatch):
+    monkeypatch.setenv("FRAME2X_SETTINGS", str(tmp_path / "settings.json"))
+    monkeypatch.delenv("FRAME2X_TOOLS", raising=False)
+    for key in ("ffmpeg", "ffprobe", "rife", "realcugan"):
+        monkeypatch.delenv(tools._ENV_VARS[key], raising=False)
+    app_root = tmp_path / "app"
+    user_root = tmp_path / "user"
+    app_root.mkdir()
+    user_root.mkdir()
+    monkeypatch.setattr(tools, "APP_ROOT", app_root)
+    monkeypatch.setattr(tools, "user_data_root", lambda: user_root)
+    monkeypatch.chdir(tmp_path)
+    tools.clear_tool_cache()
+    yield
+    tools.clear_tool_cache()
+
+
+def save_settings(tmp_path, **kwargs):
+    SettingsStore(tmp_path / "settings.json").save(Settings(**kwargs))
+
+
+def make_binary(path: Path) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    path.chmod(0o755)
+    return path
+
+
+def make_model(root: Path, name: str) -> Path:
+    model = root / name
+    model.mkdir(parents=True, exist_ok=True)
+    (model / "model.param").write_text("", encoding="utf-8")
+    return model
+
+
+def test_env_path_wins_over_settings(tmp_path, monkeypatch):
+    env_binary = make_binary(tmp_path / "env" / "ffmpeg")
+    settings_binary = make_binary(tmp_path / "settings" / "ffmpeg")
+    save_settings(tmp_path, tools=ToolSettings(ffmpeg=str(settings_binary)))
+    monkeypatch.setenv("FRAME2X_FFMPEG", str(env_binary))
+
+    assert tools.binary_path("ffmpeg") == env_binary.resolve()
+    status = tools.check_environment(refresh=True).status("ffmpeg")
+    assert status is not None
+    assert status.ok
+    assert status.source == "env"
+
+
+def test_settings_path_wins_over_tool_root(tmp_path):
+    root = tmp_path / "tools"
+    make_binary(root / "ffmpeg-7" / "bin" / "ffmpeg")
+    explicit = make_binary(tmp_path / "custom" / "ffmpeg")
+    save_settings(
+        tmp_path,
+        tool_root=str(root),
+        tools=ToolSettings(ffmpeg=str(explicit)),
+    )
+
+    assert tools.binary_path("ffmpeg") == explicit.resolve()
+
+
+def test_tool_root_finds_bundle(tmp_path):
+    root = tmp_path / "tools"
+    ffmpeg = make_binary(root / "ffmpeg-7" / "bin" / "ffmpeg")
+    rife = make_binary(root / "rife-ncnn-vulkan-20221029" / "rife-ncnn-vulkan")
+    save_settings(tmp_path, tool_root=str(root))
+
+    assert tools.binary_path("ffmpeg") == ffmpeg.resolve()
+    assert tools.binary_path("rife") == rife.resolve()
+
+
+def test_user_data_tools_root_is_searched(tmp_path):
+    binary = make_binary(tmp_path / "user" / "tools" / "ffmpeg-7" / "bin" / "ffmpeg")
+
+    assert tools.binary_path("ffmpeg") == binary.resolve()
+
+
+def test_explicit_missing_setting_blocks_fallback(tmp_path):
+    root = tmp_path / "tools"
+    make_binary(root / "ffmpeg-7" / "bin" / "ffmpeg")
+    save_settings(
+        tmp_path,
+        tool_root=str(root),
+        tools=ToolSettings(ffmpeg="missing/ffmpeg"),
+    )
+
+    assert tools.binary_path("ffmpeg") is None
+    status = tools.check_environment(refresh=True).status("ffmpeg")
+    assert status is not None
+    assert not status.ok
+    assert status.source == "settings"
+
+
+def test_explicit_missing_env_blocks_fallback(tmp_path, monkeypatch):
+    root = tmp_path / "tools"
+    make_binary(root / "ffmpeg-7" / "bin" / "ffmpeg")
+    save_settings(tmp_path, tool_root=str(root))
+    monkeypatch.setenv("FRAME2X_FFMPEG", str(tmp_path / "missing" / "ffmpeg"))
+
+    assert tools.binary_path("ffmpeg") is None
+    status = tools.check_environment(refresh=True).status("ffmpeg")
+    assert status is not None
+    assert not status.ok
+    assert status.source == "env"
+
+
+def test_explicit_model_dir(tmp_path):
+    model = make_model(tmp_path / "models", "rife-v4.6")
+    save_settings(tmp_path, models=ModelSettings(rife=str(model)))
+
+    models = tools.rife_models()
+    assert [(label, path.name) for label, path in models] == [("rife-v4.6", "rife-v4.6")]
+    assert tools.default_rife_model() == str(model)
+
+
+def test_explicit_model_root_scans_children(tmp_path):
+    root = tmp_path / "models"
+    model = make_model(root, "rife-v4.6")
+    save_settings(tmp_path, models=ModelSettings(rife=str(root)))
+
+    assert [path for _label, path in tools.rife_models()] == [model]
+
+
+def test_model_choices_follow_settings(tmp_path):
+    from frame2x.core.registry import REGISTRY
+
+    model = make_model(tmp_path / "models", "rife-v4.6")
+    save_settings(tmp_path, models=ModelSettings(rife=str(model)))
+    tools.clear_tool_cache()
+
+    definition = REGISTRY.get("rife")
+    assert definition is not None
+    param = definition.param("model")
+    assert param is not None
+    assert [value for _label, value in param.resolved_choices()] == [str(model)]
+
+
+def test_models_found_next_to_tool_bundle(tmp_path):
+    root = tmp_path / "tools"
+    bundle = root / "rife-ncnn-vulkan-20221029"
+    make_binary(bundle / "rife-ncnn-vulkan")
+    model = make_model(bundle, "rife-v4.6")
+    save_settings(tmp_path, tool_root=str(root))
+
+    assert tools.binary_path("rife") == (bundle / "rife-ncnn-vulkan").resolve()
+    assert [path for _label, path in tools.rife_models()] == [model]
+
+
+def test_settings_relative_paths_resolve_against_settings_file(tmp_path):
+    binary = make_binary(tmp_path / "bin" / "ffmpeg")
+    save_settings(tmp_path, tools=ToolSettings(ffmpeg="bin/ffmpeg"))
+
+    assert tools.binary_path("ffmpeg") == binary.resolve()
+
+
+def test_check_environment_reports_all_tools(tmp_path):
+    root = tmp_path / "tools"
+    ffmpeg = root / "ffmpeg-7" / "bin"
+    make_binary(ffmpeg / "ffmpeg")
+    make_binary(ffmpeg / "ffprobe")
+    rife_bundle = root / "rife-ncnn-vulkan-20221029"
+    make_binary(rife_bundle / "rife-ncnn-vulkan")
+    make_model(rife_bundle, "rife-v4.6")
+    cugan_bundle = root / "realcugan-ncnn-vulkan-20220728"
+    make_binary(cugan_bundle / "realcugan-ncnn-vulkan")
+    make_model(cugan_bundle, "models-se")
+    save_settings(tmp_path, tool_root=str(root))
+
+    report = tools.check_environment(refresh=True)
+
+    assert report.ok
+    assert not report.settings_error
+    assert {status.key for status in report.tools} == {
+        "ffmpeg",
+        "ffprobe",
+        "rife",
+        "realcugan",
+    }
+    assert report.status("rife").models
+    assert report.status("realcugan").models
+
+
+def test_check_environment_reports_missing_models(tmp_path):
+    rife = make_binary(tmp_path / "rife" / "rife-ncnn-vulkan")
+    save_settings(
+        tmp_path,
+        tools=ToolSettings(rife=str(rife)),
+        models=ModelSettings(rife=str(tmp_path / "missing-models")),
+    )
+
+    report = tools.check_environment(refresh=True)
+    status = report.status("rife")
+
+    assert status is not None
+    assert not status.ok
+    assert "模型" in status.error
+
+
+def test_settings_error_is_reported(tmp_path):
+    (tmp_path / "settings.json").write_text("{", encoding="utf-8")
+
+    report = tools.check_environment(refresh=True)
+
+    assert report.settings_error
+    assert not report.ok
+
+
+def test_clear_tool_cache_reloads_settings(tmp_path):
+    first = make_binary(tmp_path / "first" / "ffmpeg")
+    second = make_binary(tmp_path / "second" / "ffmpeg")
+    save_settings(tmp_path, tools=ToolSettings(ffmpeg=str(first)))
+    assert tools.binary_path("ffmpeg") == first.resolve()
+
+    SettingsStore(tmp_path / "settings.json").save(
+        Settings(tools=ToolSettings(ffmpeg=str(second)))
+    )
+    tools.clear_tool_cache()
+    assert tools.binary_path("ffmpeg") == second.resolve()
+
+
+def test_cli_check_env_ok(tmp_path):
+    root = tmp_path / "tools"
+    ffmpeg = root / "ffmpeg-7" / "bin"
+    make_binary(ffmpeg / "ffmpeg")
+    make_binary(ffmpeg / "ffprobe")
+    rife_bundle = root / "rife-ncnn-vulkan-20221029"
+    make_binary(rife_bundle / "rife-ncnn-vulkan")
+    make_model(rife_bundle, "rife-v4.6")
+    cugan_bundle = root / "realcugan-ncnn-vulkan-20220728"
+    make_binary(cugan_bundle / "realcugan-ncnn-vulkan")
+    make_model(cugan_bundle, "models-se")
+    save_settings(tmp_path, tool_root=str(root))
+
+    assert cli.main(["--check-env"]) == 0
+
+
+def test_cli_check_env_reports_missing(tmp_path):
+    assert cli.main(["--check-env"]) == 1
+
+
+def test_cli_requires_workflow_without_check_env():
+    assert cli.main([]) == 2

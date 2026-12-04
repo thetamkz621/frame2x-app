@@ -20,12 +20,12 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .cache import MANIFEST_NAME
+from .settings import DEFAULT_MAX_ENTRIES
 
 FAILURE_FORMAT = "frame2x.failures"
 FAILURE_VERSION = 1
 FAILURE_DIRNAME = "state"
 FAILURE_FILENAME = "failures.json"
-DEFAULT_MAX_ENTRIES = 500
 
 
 @dataclass(frozen=True)

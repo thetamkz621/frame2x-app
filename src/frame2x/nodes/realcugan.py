@@ -109,7 +109,7 @@ REGISTRY.register(
                 label="模型",
                 kind="choice",
                 default=tools.default_realcugan_model(),
-                choices=tuple(tools.model_choice_pairs("realcugan")),
+                choices=lambda: tuple(tools.model_choice_pairs("realcugan")),
             ),
             ParamDef(id="tile", label="Tile 大小 (0=自动)", kind="int", default=0, minimum=0, maximum=1024, step=32),
             ParamDef(id="tta", label="TTA 模式", kind="bool", default=False),
