@@ -61,6 +61,8 @@ class NodeCanvas(QGraphicsView):
     context_changed = Signal(str)
     run_node_requested = Signal(str)
     rerun_node_requested = Signal(str)
+    retry_branch_requested = Signal(str)
+    reset_failure_requested = Signal(str)
 
     def __init__(
         self,
@@ -1081,6 +1083,12 @@ class NodeCanvas(QGraphicsView):
 
     def request_rerun_node(self, node_id: str) -> None:
         self.rerun_node_requested.emit(node_id)
+
+    def request_retry_branch(self, node_id: str) -> None:
+        self.retry_branch_requested.emit(node_id)
+
+    def request_reset_failure(self, node_id: str) -> None:
+        self.reset_failure_requested.emit(node_id)
 
     # ------------------------------------------------------------------ view
     def fit_view(self) -> None:

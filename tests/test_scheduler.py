@@ -146,3 +146,13 @@ def test_dangling_edge_is_rejected(tmp_path):
     graph.edges.append(Edge(node.id, "out", "ghost", "in"))
     with pytest.raises(GraphError):
         Scheduler(registry=registry, workspace=tmp_path).run(graph)
+
+
+def test_scheduler_rejects_a_second_concurrent_run(tmp_path):
+    registry = build_registry([], threading.Lock())
+    graph = make_graph(["a"], [])
+    scheduler = Scheduler(registry=registry, workspace=tmp_path)
+    scheduler._active = True
+    with pytest.raises(GraphError, match="已在运行"):
+        scheduler.run(graph)
+    scheduler._active = False

@@ -31,6 +31,7 @@ from .artifacts import ArtifactRegistry, cleanup_old_runs, data_path
 from .cache import OutputCache, UncacheableError
 from .data import AudioData, FrameSequence, VideoData
 from .executor import ExecutionContext, ExecutionError, NodeCancelled
+from .failures import FailureStore
 from .graph import GraphError, WorkflowGraph
 from .groups import expand_workflow
 from .history import ExecutionRecord, HistoryStore, RunHistory, artifact_for_output
@@ -150,6 +151,7 @@ class Scheduler:
         self.record_history = record_history
         self.history_limit = history_limit
         self.keep_runs = keep_runs
+        self._active = False
 
     # ------------------------------------------------------------------ control
     def cancel(self) -> None:
@@ -161,6 +163,26 @@ class Scheduler:
 
     # ------------------------------------------------------------------ main
     def run(
+        self,
+        graph: WorkflowGraph,
+        targets: list[str] | None = None,
+        force: Collection[str] = (),
+    ) -> RunReport:
+        """Execute the target subgraph once at a time.
+
+        A scheduler is not re-entrant: the GUI and CLI build a new instance for
+        every run, and a second concurrent call is rejected instead of letting
+        two runs share output/cache state.
+        """
+        if self._active:
+            raise GraphError("调度器已在运行，不能同时启动第二次运行")
+        self._active = True
+        try:
+            return self._run(graph, targets, force)
+        finally:
+            self._active = False
+
+    def _run(
         self,
         graph: WorkflowGraph,
         targets: list[str] | None = None,
@@ -180,6 +202,12 @@ class Scheduler:
         history_store = (
             HistoryStore(workspace, self.history_limit) if self.record_history else None
         )
+        failure_store = FailureStore(workspace)
+        try:
+            failure_store.prune()
+        except OSError as exc:
+            self.hooks.emit_log("", "缓存", f"清理过期失败标记失败: {exc}")
+        failed_keys = failure_store.keys()
         targets = list(targets or graph.terminal_nodes())
         if not targets:
             raise GraphError("工作流中没有可执行的节点")
@@ -256,6 +284,24 @@ class Scheduler:
         def release_cache_paths(paths, reason: str) -> None:
             if history_store is not None:
                 history_store.release_under(paths, reason=reason)
+
+        def mark_failure(key: str, node_id: str, label: str, reason: str) -> None:
+            if not key:
+                return
+            try:
+                failure_store.mark(key, node_id, label, reason)
+            except OSError as exc:
+                self.hooks.emit_log("", "缓存", f"写入失败标记失败: {exc}")
+            failed_keys.add(key)
+
+        def clear_failure(key: str) -> None:
+            if not key or key not in failed_keys:
+                return
+            try:
+                failure_store.clear_keys([key])
+            except OSError as exc:
+                self.hooks.emit_log("", "缓存", f"清除失败标记失败: {exc}")
+            failed_keys.discard(key)
 
         cache = OutputCache(
             workspace,
@@ -340,10 +386,21 @@ class Scheduler:
                     )
                     key = (
                         cache.fingerprint(definition, parameters, input_keys)
-                        if cache.enabled and cacheable and all(input_keys.values())
+                        if cacheable and all(input_keys.values())
                         else ""
                     )
-                    cached = None if node_id in forced else cache.load(key)
+                    blocked_by_failure = bool(key and key in failed_keys)
+                    if blocked_by_failure:
+                        self.hooks.emit_log(
+                            node_id,
+                            record.label,
+                            "上次执行失败，旧缓存被阻止；本次重新执行",
+                        )
+                    cached = (
+                        None
+                        if node_id in forced or blocked_by_failure
+                        else cache.load(key)
+                    )
                     if cached is not None:
                         node_keys[node_id] = key
                         used_keys.add(key)
@@ -362,8 +419,21 @@ class Scheduler:
                     node_keys[node_id] = key
                     if key:
                         used_keys.add(key)
-                    work_dir = cache.products_dir(key) if key else run_dir / node_id
-                    cache_job = (cache, key, input_keys, node_id not in forced) if key else None
+                    work_dir = (
+                        cache.products_dir(key)
+                        if key and cache.enabled
+                        else run_dir / node_id
+                    )
+                    cache_job = (
+                        (
+                            cache,
+                            key,
+                            input_keys,
+                            node_id not in forced and not blocked_by_failure,
+                        )
+                        if key and cache.enabled
+                        else None
+                    )
                     input_paths = [
                         artifacts.acquire(path)
                         for value in inputs.values()
@@ -417,6 +487,12 @@ class Scheduler:
                         record.error = str(exc)
                         record.message = str(exc).splitlines()[0][:160]
                         failures[node_id] = record.message
+                        mark_failure(
+                            node_keys.get(node_id, ""),
+                            node_id,
+                            record.label,
+                            record.error,
+                        )
                         self.hooks.emit_log(node_id, record.label, f"失败: {exc}")
                         self.hooks.state(node_id, NodeState.FAILED, record.message)
                         propagate_blocked(node_id)
@@ -425,11 +501,18 @@ class Scheduler:
                         record.error = traceback.format_exc()
                         record.message = f"内部错误: {exc}"
                         failures[node_id] = record.message
+                        mark_failure(
+                            node_keys.get(node_id, ""),
+                            node_id,
+                            record.label,
+                            record.error,
+                        )
                         self.hooks.emit_log(node_id, record.label, record.error)
                         self.hooks.state(node_id, NodeState.FAILED, record.message)
                         propagate_blocked(node_id)
                     else:
                         record.outputs = result or {}
+                        clear_failure(node_keys.get(node_id, ""))
                         _register_outputs(artifacts, definition, record.outputs)
                         outputs[node_id] = record.outputs
                         record.state = NodeState.SUCCEEDED

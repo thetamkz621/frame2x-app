@@ -5,6 +5,7 @@ import pytest
 pytest.importorskip("PySide6")
 
 from dataclasses import replace
+from pathlib import Path
 
 from PySide6.QtCore import QPoint, QPointF, Qt
 from PySide6.QtGui import QColor, QPalette, QPixmap, QWheelEvent
@@ -22,6 +23,7 @@ from frame2x import (
     vulkan,
 )
 from frame2x.core.data import FrameSequence, VideoData
+from frame2x.core.failures import FailureStore
 from frame2x.core.graph import (
     GROUP_INPUT_NODE,
     GROUP_OUTPUT_NODE,
@@ -32,7 +34,7 @@ from frame2x.core.graph import (
     WorkflowGraph,
 )
 from frame2x.core.groups import GroupPreset, load_group_preset, save_group_preset
-from frame2x.core.scheduler import NodeRecord, NodeState
+from frame2x.core.scheduler import NodeRecord, NodeState, RunReport
 from frame2x.gui import node_info, theme
 from frame2x.gui.history import HistoryDialog
 from frame2x.gui.main_window import MIN_WINDOW_SIZE, MainWindow
@@ -1305,5 +1307,119 @@ def test_cleanup_runs_keeps_the_newest_run(app, tmp_path, monkeypatch):
         )
         window.cleanup_runs()
         assert [path.name for path in runs.iterdir()] == ["20260102-000000-bbbb"]
+    finally:
+        close_window(window)
+
+
+def test_retry_failed_branch_runs_only_the_downstream_branch(app, monkeypatch):
+    window = MainWindow()
+    try:
+        by_type = {node.type: node.id for node in window.canvas.root_graph.nodes.values()}
+        split = by_type["frame_extract"]
+        encode = by_type["encode_video"]
+        report = RunReport(
+            run_id="r1",
+            state="failed",
+            records={
+                split: NodeRecord(split, "视频拆分", NodeState.FAILED, "boom"),
+                encode: NodeRecord(encode, "视频编码", NodeState.BLOCKED, "上游失败"),
+            },
+            outputs={},
+            run_dir=Path("/tmp"),
+        )
+        window._last_report = report
+        window._update_failure_actions()
+        assert window.action_retry_failed.isEnabled()
+        assert window.action_reset_failed.isEnabled()
+
+        captured = []
+        monkeypatch.setattr(
+            window,
+            "_start_run",
+            lambda targets, force=None: captured.append((list(targets), list(force or []))),
+        )
+        window.retry_failed_branch()
+        assert captured == [([encode], [split])]
+    finally:
+        close_window(window)
+
+
+def test_retry_from_a_group_uses_the_group_as_target(app, monkeypatch):
+    window = MainWindow()
+    try:
+        graph = make_group_graph()
+        window.canvas.set_graph(graph)
+        inner = "group::split"
+        report = RunReport(
+            run_id="r1",
+            state="failed",
+            records={inner: NodeRecord(inner, "视频拆分", NodeState.FAILED, "boom")},
+            outputs={},
+            run_dir=Path("/tmp"),
+        )
+        window._last_report = report
+        captured = []
+        monkeypatch.setattr(
+            window,
+            "_start_run",
+            lambda targets, force=None: captured.append((list(targets), list(force or []))),
+        )
+        window.retry_failed_branch()
+        assert captured == [(["group"], [inner])]
+    finally:
+        close_window(window)
+
+
+def test_reset_failure_state_dismisses_the_branch(app, monkeypatch):
+    window = MainWindow()
+    try:
+        by_type = {node.type: node.id for node in window.canvas.root_graph.nodes.values()}
+        split = by_type["frame_extract"]
+        encode = by_type["encode_video"]
+        report = RunReport(
+            run_id="r1",
+            state="failed",
+            records={
+                split: NodeRecord(split, "视频拆分", NodeState.FAILED, "boom"),
+                encode: NodeRecord(encode, "视频编码", NodeState.BLOCKED, "上游失败"),
+            },
+            outputs={},
+            run_dir=Path("/tmp"),
+        )
+        window._last_report = report
+        window.canvas.set_node_state(split, "failed", "boom")
+        window.canvas.set_node_state(encode, "blocked", "上游失败")
+
+        window.reset_failure_state()
+        assert split in window._dismissed_failures
+        assert encode in window._dismissed_failures
+        assert window.canvas.node_states[split][0] == "idle"
+        assert not window.action_retry_failed.isEnabled()
+
+        captured = []
+        monkeypatch.setattr(
+            window,
+            "_start_run",
+            lambda targets, force=None: captured.append((list(targets), list(force or []))),
+        )
+        window.retry_failed_branch()
+        assert captured == []
+    finally:
+        close_window(window)
+
+
+def test_reset_failure_state_clears_persisted_markers(app, tmp_path):
+    window = MainWindow()
+    try:
+        window.workspace = tmp_path
+        FailureStore(tmp_path).mark("key", "node", "Node", "boom")
+        window._last_report = None
+        window._update_failure_actions()
+        assert window.action_reset_failed.isEnabled()
+        assert not window.action_retry_failed.isEnabled()
+
+        window.reset_failure_state()
+        assert FailureStore(tmp_path).count() == 0
+        assert not window.action_reset_failed.isEnabled()
     finally:
         close_window(window)

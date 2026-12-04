@@ -29,6 +29,7 @@ from .. import __version__, tools
 from ..core.artifacts import cleanup_old_runs, directory_size, run_cleanup_candidates
 from ..core.data import FrameSequence
 from ..core.demo import demo_graph
+from ..core.failures import FailureStore
 from ..core.graph import GraphError, WorkflowGraph
 from ..core.groups import (
     expand_workflow,
@@ -38,7 +39,7 @@ from ..core.groups import (
 )
 from ..core.history import DELETED, HistoryStore
 from ..core.registry import REGISTRY
-from ..core.scheduler import Scheduler, SchedulerHooks
+from ..core.scheduler import NodeState, RunReport, Scheduler, SchedulerHooks
 from ..paths import default_workspace
 from . import theme
 from .canvas import NodeCanvas
@@ -73,6 +74,8 @@ class MainWindow(QMainWindow):
         self._node_total = 0
         self._node_done = 0
         self._node_states: dict[str, str] = {}
+        self._last_report: RunReport | None = None
+        self._dismissed_failures: set[str] = set()
         self._screen_connected = False
         self._bound_screen = None
 
@@ -87,6 +90,8 @@ class MainWindow(QMainWindow):
         self.canvas.status_message.connect(self._show_hint)
         self.canvas.run_node_requested.connect(self._run_node)
         self.canvas.rerun_node_requested.connect(self._rerun_node)
+        self.canvas.retry_branch_requested.connect(self.retry_failed_branch)
+        self.canvas.reset_failure_requested.connect(self.reset_failure_state)
         self.canvas.scene().selectionChanged.connect(self._update_preview)
         self.canvas.context_changed.connect(self._on_context_changed)
 
@@ -105,6 +110,18 @@ class MainWindow(QMainWindow):
         self._update_title()
         self._print_environment()
         self._update_hint()
+        failure_store = FailureStore(self.workspace)
+        try:
+            failure_store.prune()
+        except OSError:
+            pass
+        self._update_failure_actions()
+        persisted = failure_store.count()
+        if persisted:
+            self._append_log(
+                "工作区",
+                f"有 {persisted} 个失败缓存标记；可在「运行 → 清除失败状态」清除",
+            )
 
     # ------------------------------------------------------------------ window
     def _bind_screen(self, screen) -> None:
@@ -202,6 +219,14 @@ class MainWindow(QMainWindow):
         )
         self.action_cancel = self._action("取消运行", self.cancel_run, "Ctrl+.", style.SP_MediaStop)
         self.action_cancel.setEnabled(False)
+        self.action_retry_failed = self._action(
+            "重试失败分支", lambda: self.retry_failed_branch()
+        )
+        self.action_reset_failed = self._action(
+            "清除失败状态", lambda: self.reset_failure_state()
+        )
+        self.action_retry_failed.setEnabled(False)
+        self.action_reset_failed.setEnabled(False)
         self.action_history = self._action("执行历史…", self.show_history)
 
         self.action_back = self._action("返回上级组", self.canvas.exit_group, "Alt+Up")
@@ -288,6 +313,9 @@ class MainWindow(QMainWindow):
         run_menu.addAction(self.action_run_selected)
         run_menu.addAction(self.action_rerun_selected)
         run_menu.addAction(self.action_cancel)
+        run_menu.addSeparator()
+        run_menu.addAction(self.action_retry_failed)
+        run_menu.addAction(self.action_reset_failed)
         run_menu.addSeparator()
         run_menu.addAction(self.action_history)
 
@@ -657,7 +685,9 @@ class MainWindow(QMainWindow):
         forced = [node_id for node_id in (force or []) if node_id in plan]
         self.canvas.reset_states()
         self._node_states.clear()
+        self._dismissed_failures.clear()
         self._running = True
+        self._update_failure_actions()
         self._node_total = len(plan)
         self._node_done = 0
         self._run_started = time.monotonic()
@@ -742,6 +772,8 @@ class MainWindow(QMainWindow):
         self.action_cancel.setEnabled(False)
         self.progress_bar.hide()
         report = payload.get("report")
+        self._last_report = report
+        self._update_failure_actions()
         state = payload.get("state", "failed")
         error = payload.get("error", "")
         elapsed = report.elapsed if report is not None else 0.0
@@ -775,6 +807,182 @@ class MainWindow(QMainWindow):
         self._thread = None
         self.canvas.setFocus()
 
+    # ---------------------------------------------------------------- failures
+    def _retry_expanded_graph(self) -> WorkflowGraph:
+        snapshot = WorkflowGraph.from_dict(self.canvas.root_graph.to_dict())
+        if snapshot.groups:
+            expanded, _target_map = expand_workflow(snapshot)
+            return expanded
+        return snapshot
+
+    def _failure_records(self) -> tuple[dict, dict]:
+        report = self._last_report
+        if report is None:
+            return {}, {}
+        failed: dict = {}
+        blocked: dict = {}
+        for node_id, record in report.records.items():
+            if node_id in self._dismissed_failures:
+                continue
+            if record.state is NodeState.FAILED:
+                failed[node_id] = record
+            elif record.state is NodeState.BLOCKED:
+                blocked[node_id] = record
+        return failed, blocked
+
+    @staticmethod
+    def _ancestors(graph: WorkflowGraph, node_ids) -> set[str]:
+        parents: dict[str, list[str]] = {}
+        for edge in graph.edges:
+            parents.setdefault(edge.target_node, []).append(edge.source_node)
+        seen = set(node_ids)
+        stack = list(seen)
+        while stack:
+            for parent in parents.get(stack.pop(), []):
+                if parent not in seen:
+                    seen.add(parent)
+                    stack.append(parent)
+        return seen
+
+    @staticmethod
+    def _descendants(graph: WorkflowGraph, node_ids) -> set[str]:
+        children: dict[str, list[str]] = {}
+        for edge in graph.edges:
+            children.setdefault(edge.source_node, []).append(edge.target_node)
+        seen = set(node_ids)
+        stack = list(seen)
+        while stack:
+            for child in children.get(stack.pop(), []):
+                if child not in seen:
+                    seen.add(child)
+                    stack.append(child)
+        return seen
+
+    @staticmethod
+    def _branch_ids(graph: WorkflowGraph, node_id: str) -> set[str]:
+        prefix = f"{node_id}::"
+        return {
+            candidate
+            for candidate in graph.nodes
+            if candidate == node_id or candidate.startswith(prefix)
+        }
+
+    def retry_failed_branch(self, node_id: str | None = None) -> None:
+        if self._running:
+            self._show_hint("运行期间不能重试失败分支", "warning")
+            return
+        failed, blocked = self._failure_records()
+        if not failed:
+            message = "只有被阻断的节点，没有可重试的失败节点" if blocked else "没有可重试的失败节点"
+            self._show_hint(message, "info")
+            return
+        try:
+            expanded = self._retry_expanded_graph()
+        except GraphError as exc:
+            self._show_hint(str(exc), "error")
+            return
+        failed = {node_id for node_id in failed if node_id in expanded.nodes}
+        if not failed:
+            self._show_hint("没有可重试的失败节点", "info")
+            return
+        if node_id is not None:
+            branch = self._branch_ids(expanded, node_id)
+            seeds = (failed & self._ancestors(expanded, branch)) | (failed & branch)
+        else:
+            seeds = failed
+        if not seeds:
+            self._show_hint("该分支没有可重试的失败节点", "info")
+            return
+        affected = seeds | self._descendants(expanded, seeds)
+        terminals = {
+            candidate
+            for candidate in affected
+            if not any(
+                edge.source_node == candidate and edge.target_node in affected
+                for edge in expanded.edges
+            )
+        }
+        targets = sorted({candidate.split("::", 1)[0] for candidate in terminals})
+        self._append_log(
+            "运行", f"重试 {len(seeds)} 个失败节点（运行 {len(targets)} 个目标）"
+        )
+        self._show_hint(f"重试 {len(seeds)} 个失败节点", "info")
+        self._start_run(targets, sorted(seeds))
+
+    def reset_failure_state(self, node_id: str | None = None) -> None:
+        failed, blocked = self._failure_records()
+        targets = set(failed) | set(blocked)
+        store = FailureStore(self.workspace)
+        persisted = store.count()
+        if node_id is not None and not targets:
+            self._show_hint("该节点没有失败状态", "info")
+            return
+        if not targets and not persisted:
+            self._show_hint("没有可清除的失败状态", "info")
+            return
+        if node_id is not None:
+            try:
+                expanded = self._retry_expanded_graph()
+            except GraphError as exc:
+                self._show_hint(str(exc), "error")
+                return
+            targets &= self._branch_ids(expanded, node_id)
+            if not targets:
+                self._show_hint("该节点没有失败状态", "info")
+                return
+
+        cleared = store.clear_all() if node_id is None else store.clear_nodes(targets)
+        if targets:
+            self._dismissed_failures.update(targets)
+            for target in targets:
+                self.canvas.set_node_state(target, "idle", "")
+            for root in {target.split("::", 1)[0] for target in targets}:
+                self._refresh_root_state(root)
+        self._update_failure_actions()
+        if targets:
+            message = f"已清除 {len(targets)} 个失败/阻断状态"
+            if cleared:
+                message += f"，以及 {cleared} 个持久化失败标记"
+        else:
+            message = f"已清除 {cleared} 个持久化失败标记"
+        self._show_hint(message, "info")
+
+    def _refresh_root_state(self, root: str) -> None:
+        report = self._last_report
+        if report is None:
+            return
+        prefix = f"{root}::"
+        records = [
+            record
+            for node_id, record in report.records.items()
+            if (node_id == root or node_id.startswith(prefix))
+            and node_id not in self._dismissed_failures
+        ]
+        states = {record.state for record in records}
+        if NodeState.FAILED in states:
+            record = next(record for record in records if record.state is NodeState.FAILED)
+            state, message = "failed", record.message
+        elif NodeState.BLOCKED in states:
+            state, message = "blocked", "上游失败，已阻断"
+        elif states & {NodeState.SUCCEEDED, NodeState.CACHED}:
+            state, message = "succeeded", f"{len(records)} 个内部节点完成"
+        else:
+            state, message = "idle", ""
+        self.canvas.set_node_state(root, state, message)
+
+    def _update_failure_actions(self) -> None:
+        failed, blocked = self._failure_records()
+        persisted = FailureStore(self.workspace).count()
+        self.action_retry_failed.setEnabled(bool(failed) and not self._running)
+        self.action_reset_failed.setEnabled(
+            bool(failed or blocked or persisted) and not self._running
+        )
+
+    def _clear_failure_tracking(self) -> None:
+        self._last_report = None
+        self._dismissed_failures.clear()
+        self._update_failure_actions()
+
     # ------------------------------------------------------------------ files
     def _on_graph_changed(self) -> None:
         if not self._dirty:
@@ -805,6 +1013,7 @@ class MainWindow(QMainWindow):
         if not self._maybe_save():
             return
         self.canvas.set_graph(WorkflowGraph())
+        self._clear_failure_tracking()
         self._update_preview()
         self._current_path = None
         self._dirty = False
@@ -829,6 +1038,7 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, "无法打开", str(exc))
             return
         self.canvas.set_graph(graph)
+        self._clear_failure_tracking()
         self._update_preview()
         self._current_path = Path(filename)
         self._dirty = False
@@ -884,6 +1094,7 @@ class MainWindow(QMainWindow):
         if not self._maybe_save():
             return
         self.canvas.set_graph(demo_graph())
+        self._clear_failure_tracking()
         self._update_preview()
         self._current_path = None
         self._dirty = False

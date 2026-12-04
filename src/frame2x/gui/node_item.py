@@ -693,6 +693,12 @@ class NodeItem(QGraphicsObject):
             if self.node.type in self.canvas.graph.groups
             else None
         )
+        state = self.canvas.node_states.get(self.node.id, ("idle", ""))[0]
+        action_retry = action_reset = None
+        if state in {"failed", "blocked"}:
+            menu.addSeparator()
+            action_retry = menu.addAction("重试此分支")
+            action_reset = menu.addAction("清除失败状态")
         menu.addSeparator()
         action_delete = menu.addAction("删除节点")
         chosen = menu.exec(event.screenPos())
@@ -704,6 +710,10 @@ class NodeItem(QGraphicsObject):
             self.canvas.open_output(self.node.id)
         elif action_ungroup is not None and chosen is action_ungroup:
             self.canvas.ungroup([self.node.id])
+        elif action_retry is not None and chosen is action_retry:
+            self.canvas.request_retry_branch(self.node.id)
+        elif action_reset is not None and chosen is action_reset:
+            self.canvas.request_reset_failure(self.node.id)
         elif chosen is action_delete:
             self.canvas.delete_nodes([self.node.id])
         event.accept()
