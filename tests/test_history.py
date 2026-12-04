@@ -1,0 +1,290 @@
+"""Execution history storage and scheduler integration."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from frame2x.core.data import AudioData, FrameSequence, VideoData
+from frame2x.core.executor import ExecutionContext, ExecutionError, NodeExecutor
+from frame2x.core.graph import WorkflowGraph
+from frame2x.core.history import (
+    AVAILABLE,
+    DELETED,
+    MISSING,
+    RELEASED,
+    ArtifactRecord,
+    ExecutionRecord,
+    HistoryStore,
+    RunHistory,
+    artifact_for_output,
+)
+from frame2x.core.registry import VIDEO, NodeDefinition, NodeRegistry, PortDef
+from frame2x.core.scheduler import NodeState, Scheduler
+
+
+def make_artifact(path: Path, *, status: str = AVAILABLE, is_dir: bool = False) -> ArtifactRecord:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if is_dir:
+        path.mkdir(exist_ok=True)
+        size = 0
+        mtime = path.stat().st_mtime_ns
+    else:
+        path.write_bytes(b"payload")
+        stat = path.stat()
+        size = stat.st_size
+        mtime = stat.st_mtime_ns
+    return ArtifactRecord(
+        id=f"run:{path.name}",
+        node_id="node",
+        port="out",
+        type="frame_sequence" if is_dir else "video",
+        path=path,
+        lifetime="temporary",
+        status=status,
+        size=size,
+        mtime_ns=mtime,
+        is_dir=is_dir,
+    )
+
+
+def make_run(run_id: str, artifact: ArtifactRecord, *, state: str = "succeeded") -> RunHistory:
+    return RunHistory(
+        run_id=run_id,
+        state=state,
+        started_at=100.0,
+        ended_at=101.0,
+        records=[
+            ExecutionRecord(
+                node_id="node",
+                node_type="demo",
+                label="Demo",
+                state=state,
+                parameters={"quality": 10},
+                inputs={"in": {"node_id": "up", "port": "out"}},
+                artifacts=[artifact],
+            )
+        ],
+    )
+
+
+def test_round_trip_and_filesystem_status(tmp_path):
+    store = HistoryStore(tmp_path)
+    path = tmp_path / "out.bin"
+    history = make_run("r1", make_artifact(path))
+    saved = store.save(history)
+    assert saved.is_file()
+
+    loaded = store.load("r1")
+    assert loaded is not None
+    assert loaded.records[0].parameters == {"quality": 10}
+    assert loaded.records[0].inputs["in"]["node_id"] == "up"
+    assert loaded.records[0].artifacts[0].status == AVAILABLE
+
+    path.unlink()
+    missing = store.load("r1")
+    assert missing is not None
+    assert missing.records[0].artifacts[0].status == MISSING
+
+
+def test_explicit_release_and_delete_survive_missing_files(tmp_path):
+    store = HistoryStore(tmp_path)
+    for status in (RELEASED, DELETED):
+        path = tmp_path / f"{status}.bin"
+        artifact = make_artifact(path, status=status)
+        path.unlink()
+        store.save(make_run(f"run-{status}", artifact))
+        loaded = store.load(f"run-{status}")
+        assert loaded is not None
+        assert loaded.records[0].artifacts[0].status == status
+
+
+def test_modified_file_is_detected(tmp_path):
+    store = HistoryStore(tmp_path)
+    path = tmp_path / "out.bin"
+    store.save(make_run("r1", make_artifact(path)))
+    path.write_bytes(b"new content")
+    loaded = store.load("r1")
+    assert loaded is not None
+    assert loaded.records[0].artifacts[0].status == MISSING
+
+
+def test_new_run_marks_old_path_released(tmp_path):
+    store = HistoryStore(tmp_path)
+    path = tmp_path / "outputs" / "encoded.mp4"
+    store.save(make_run("r1", make_artifact(path)))
+    store.save(make_run("r2", make_artifact(path)))
+
+    old = store.load("r1")
+    new = store.load("r2")
+    assert old is not None and new is not None
+    assert old.records[0].artifacts[0].status == RELEASED
+    assert old.records[0].artifacts[0].reason == "overwritten"
+    assert new.records[0].artifacts[0].status == AVAILABLE
+
+
+def test_cache_paths_are_not_marked_overwritten(tmp_path):
+    store = HistoryStore(tmp_path)
+    cached = tmp_path / "cache" / "key" / "products" / "out.bin"
+    artifact = make_artifact(cached)
+    store.save(make_run("r1", artifact))
+    store.save(make_run("r2", artifact))
+    runs = {run.run_id: run for run in store.load_all()}
+    assert runs["r1"].records[0].artifacts[0].status == AVAILABLE
+    assert runs["r2"].records[0].artifacts[0].status == AVAILABLE
+
+
+def test_prune_keeps_the_newest_runs(tmp_path):
+    store = HistoryStore(tmp_path, max_runs=2)
+    for index in range(3):
+        path = tmp_path / f"out{index}.bin"
+        store.save(make_run(f"r{index}", make_artifact(path)))
+    runs = store.load_all()
+    assert [run.run_id for run in runs] == ["r2", "r1"]
+
+
+def test_invalid_payload_is_ignored(tmp_path):
+    store = HistoryStore(tmp_path)
+    store.root.mkdir(parents=True)
+    (store.root / "bad.json").write_text(json.dumps({"format": "other"}), encoding="utf-8")
+    assert store.load("bad") is None
+    assert store.load_all() == []
+
+
+def test_artifact_for_typed_outputs(tmp_path):
+    video_path = tmp_path / "video.mp4"
+    video_path.write_bytes(b"video")
+    audio_path = tmp_path / "audio.m4a"
+    audio_path.write_bytes(b"audio")
+    frames_dir = tmp_path / "frames"
+    frames_dir.mkdir()
+    definition = NodeDefinition(
+        type="demo",
+        label="Demo",
+        lifetime="persistent",
+    )
+    video = artifact_for_output("run", "n", "video", definition, VideoData(video_path))
+    audio = artifact_for_output("run", "n", "audio", definition, AudioData(audio_path))
+    frames = artifact_for_output(
+        "run",
+        "n",
+        "frames",
+        definition,
+        FrameSequence(directory=frames_dir, fps=12.0, width=8, height=8, frame_count=0),
+    )
+    assert video is not None and video.type == "video" and not video.is_dir
+    assert audio is not None and audio.type == "audio"
+    assert frames is not None and frames.type == "frame_sequence" and frames.is_dir
+    assert video.lifetime == "persistent"
+
+
+class FileExecutor(NodeExecutor):
+    def __init__(self, calls, fail=False):
+        self.calls = calls
+        self.fail = fail
+
+    def run(self, node, parameters, inputs, ctx: ExecutionContext) -> dict:
+        if self.fail:
+            raise ExecutionError("boom")
+        target = ctx.work_dir / "out.bin"
+        target.write_bytes(b"result")
+        self.calls.append(node.id)
+        return {"out": VideoData(path=target)}
+
+
+def build_registry(calls, fail=False) -> NodeRegistry:
+    registry = NodeRegistry()
+
+    class Exec(FileExecutor):
+        def __init__(self):
+            super().__init__(calls, fail)
+
+    registry.register(
+        NodeDefinition(
+            type="task",
+            label="Task",
+            inputs=(PortDef("in", "In", VIDEO, optional=True),),
+            outputs=(PortDef("out", "Out", VIDEO),),
+            executor=Exec,
+            lifetime="temporary",
+        )
+    )
+    return registry
+
+
+def test_scheduler_writes_records_with_provenance_and_cache_paths(tmp_path):
+    calls: list[str] = []
+    registry = build_registry(calls)
+    graph = WorkflowGraph()
+    graph.add_node("task", node_id="a")
+    graph.add_node("task", node_id="b")
+    graph.connect("a", "out", "b", "in")
+
+    report = Scheduler(registry=registry, workspace=tmp_path).run(graph)
+    assert report.history_path is not None
+    store = HistoryStore(tmp_path)
+    first = store.load(report.run_id)
+    assert first is not None
+    assert [record.state for record in first.records] == ["succeeded", "succeeded"]
+    downstream = next(record for record in first.records if record.node_id == "b")
+    assert downstream.inputs["in"]["node_id"] == "a"
+    assert downstream.inputs["in"]["artifact_id"].startswith(report.run_id)
+    assert all(record.artifacts for record in first.records)
+
+    calls.clear()
+    second = Scheduler(registry=registry, workspace=tmp_path).run(graph)
+    assert second.history_path is not None
+    cached = store.load(second.run_id)
+    assert cached is not None
+    assert all(record.cached for record in cached.records)
+    assert all(record.artifacts[0].status == AVAILABLE for record in cached.records)
+
+
+def test_scheduler_records_failure_and_can_disable_history(tmp_path):
+    calls: list[str] = []
+    registry = build_registry(calls, fail=True)
+    graph = WorkflowGraph()
+    graph.add_node("task", node_id="a")
+    report = Scheduler(registry=registry, workspace=tmp_path).run(graph)
+    assert report.state == "failed"
+    assert report.history_path is not None
+    loaded = HistoryStore(tmp_path).load(report.run_id)
+    assert loaded is not None
+    assert loaded.state == "failed"
+    assert loaded.records[0].state == NodeState.FAILED.value
+    assert loaded.records[0].artifacts == []
+
+    disabled = Scheduler(
+        registry=registry, workspace=tmp_path / "disabled", record_history=False
+    ).run(graph)
+    assert disabled.history_path is None
+    assert not (tmp_path / "disabled" / "history").exists()
+
+
+def test_cancelled_run_is_recorded(tmp_path):
+    calls: list[str] = []
+    registry = build_registry(calls)
+    graph = WorkflowGraph()
+    graph.add_node("task", node_id="a")
+    scheduler = Scheduler(registry=registry, workspace=tmp_path)
+    scheduler.cancel()
+    report = scheduler.run(graph)
+    assert report.state == "cancelled"
+    assert report.history_path is not None
+    loaded = HistoryStore(tmp_path).load(report.run_id)
+    assert loaded is not None
+    assert loaded.state == "cancelled"
+    assert loaded.records[0].state == NodeState.CANCELLED.value
+    assert loaded.records[0].artifacts == []
+
+
+def test_unwritable_history_does_not_fail_the_run(tmp_path):
+    calls: list[str] = []
+    registry = build_registry(calls)
+    graph = WorkflowGraph()
+    graph.add_node("task", node_id="a")
+    (tmp_path / "history").write_text("not a directory", encoding="utf-8")
+
+    report = Scheduler(registry=registry, workspace=tmp_path).run(graph)
+    assert report.state == "succeeded"
+    assert report.history_path is None

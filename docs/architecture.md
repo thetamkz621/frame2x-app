@@ -103,7 +103,7 @@ Nodes（不依赖 Qt）            内置节点的定义与执行器
    未命中时把节点的工作目录指向 `cache/<key>/products/`，产物直接写在那里。
 5. 就绪节点提交到线程池，默认最多 3 个并发。
 6. GPU 节点（RIFE / Real-CUGAN）通过全局信号量串行执行，默认并发 1。
-7. 汇总 `RunReport`。
+7. 汇总 `RunReport`，并把本次运行写入执行历史（成功、失败、取消都会记录）。
 
 节点状态：
 
@@ -153,12 +153,20 @@ Nodes（不依赖 Qt）            内置节点的定义与执行器
   runs/<run-id>/<node-id>/   中间帧、音频、临时视频、ffconcat 列表
   cache/<key>/manifest.json  参数、输入键与类型化输出
   cache/<key>/products/      该结果的中间产物（拆帧、RIFE、CUGAN 等）
+  history/<run-id>.json      执行历史、参数快照、输入来源与产物状态
   outputs/                   编码节点默认输出
   tmp/
 ```
 
 节点参数中的相对路径相对于工作区解析，日志输出绝对路径。每次运行使用新的 run-id，
 不覆盖上一次的中间产物。
+
+执行历史与 `runs/` 分离存放，清理中间产物不会删除历史。每次运行记录节点参数快照、
+上游来源和产物路径，产物状态区分 `available` / `released` / `deleted` / `missing`：
+文件存在且大小、修改时间匹配为可用；显式释放或删除优先；被同一路径的新运行覆盖的
+旧产物记为 `released`（reason=overwritten）。缓存命中的产物指向 `cache/<key>/products/`，
+缓存淘汰暂显示为 `missing`。默认保留最近 100 次运行，`FRAME2X_HISTORY_MAX_RUNS` 可调，
+0 表示不裁剪。`frame2x-run --no-history` 可关闭写入；GUI 通过「运行 → 执行历史…」查看。
 
 `NodeDefinition.lifetime` 标记 temporary / persistent / manual，当前仅作元数据，
 不自动清理。用户可通过「清理中间产物…」删除 `runs/`，缓存产物位于

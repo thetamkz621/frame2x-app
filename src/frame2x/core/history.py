@@ -1,0 +1,390 @@
+"""Persistent execution history for finished runs.
+
+History is intentionally separate from the run/cache directories: cleaning
+intermediate files must not erase the record of what ran, and cache eviction
+must only change an artefact's status. Each run writes one JSON file with the
+parameter snapshot, provenance and output artefacts of every node.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import threading
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from .. import __version__ as APP_VERSION
+from .data import AudioData, FrameSequence, VideoData
+from .registry import NodeDefinition
+
+HISTORY_FORMAT = "frame2x.history"
+HISTORY_VERSION = 1
+HISTORY_DIRNAME = "history"
+DEFAULT_MAX_RUNS = 100
+
+AVAILABLE = "available"
+RELEASED = "released"
+DELETED = "deleted"
+MISSING = "missing"
+_EXPLICIT_STATUSES = {RELEASED, DELETED}
+
+
+def history_max_runs() -> int:
+    """How many run files to keep; 0 or less keeps all of them."""
+    raw = os.environ.get("FRAME2X_HISTORY_MAX_RUNS")
+    if raw is None or not raw.strip():
+        return DEFAULT_MAX_RUNS
+    try:
+        return max(0, int(raw))
+    except ValueError:
+        return DEFAULT_MAX_RUNS
+
+
+@dataclass
+class ArtifactRecord:
+    """One output committed by a node execution."""
+
+    id: str
+    node_id: str
+    port: str
+    type: str
+    path: Path
+    lifetime: str = "temporary"
+    status: str = AVAILABLE
+    reason: str = ""
+    size: int = 0
+    mtime_ns: int = 0
+    is_dir: bool = False
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "node_id": self.node_id,
+            "port": self.port,
+            "type": self.type,
+            "path": str(self.path),
+            "lifetime": self.lifetime,
+            "status": self.status,
+            "reason": self.reason,
+            "size": self.size,
+            "mtime_ns": self.mtime_ns,
+            "is_dir": self.is_dir,
+        }
+
+    @classmethod
+    def from_dict(cls, payload: dict[str, Any]) -> ArtifactRecord:
+        return cls(
+            id=str(payload["id"]),
+            node_id=str(payload["node_id"]),
+            port=str(payload["port"]),
+            type=str(payload.get("type", "")),
+            path=Path(str(payload["path"])),
+            lifetime=str(payload.get("lifetime", "temporary")),
+            status=str(payload.get("status", AVAILABLE)),
+            reason=str(payload.get("reason", "")),
+            size=int(payload.get("size", 0) or 0),
+            mtime_ns=int(payload.get("mtime_ns", 0) or 0),
+            is_dir=bool(payload.get("is_dir", False)),
+        )
+
+    def current_status(self) -> str:
+        """Stored release/delete wins; otherwise check the filesystem."""
+        if self.status in _EXPLICIT_STATUSES:
+            return self.status
+        try:
+            stat = self.path.stat()
+        except OSError:
+            return MISSING
+        if self.is_dir:
+            return AVAILABLE if self.path.is_dir() else MISSING
+        if not self.path.is_file():
+            return MISSING
+        if self.size and stat.st_size != self.size:
+            return MISSING
+        if self.mtime_ns and stat.st_mtime_ns != self.mtime_ns:
+            return MISSING
+        return AVAILABLE
+
+
+@dataclass
+class ExecutionRecord:
+    """One node execution inside a run."""
+
+    node_id: str
+    node_type: str
+    label: str
+    state: str
+    message: str = ""
+    error: str = ""
+    duration: float = 0.0
+    cached: bool = False
+    parameters: dict[str, Any] = field(default_factory=dict)
+    inputs: dict[str, Any] = field(default_factory=dict)
+    artifacts: list[ArtifactRecord] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "node_id": self.node_id,
+            "node_type": self.node_type,
+            "label": self.label,
+            "state": self.state,
+            "message": self.message,
+            "error": self.error,
+            "duration": self.duration,
+            "cached": self.cached,
+            "parameters": self.parameters,
+            "inputs": self.inputs,
+            "artifacts": [artifact.to_dict() for artifact in self.artifacts],
+        }
+
+    @classmethod
+    def from_dict(cls, payload: dict[str, Any]) -> ExecutionRecord:
+        return cls(
+            node_id=str(payload["node_id"]),
+            node_type=str(payload.get("node_type", "")),
+            label=str(payload.get("label", "")),
+            state=str(payload.get("state", "")),
+            message=str(payload.get("message", "")),
+            error=str(payload.get("error", "")),
+            duration=float(payload.get("duration", 0.0) or 0.0),
+            cached=bool(payload.get("cached", False)),
+            parameters=dict(payload.get("parameters") or {}),
+            inputs=dict(payload.get("inputs") or {}),
+            artifacts=[
+                ArtifactRecord.from_dict(item)
+                for item in payload.get("artifacts") or []
+            ],
+        )
+
+
+@dataclass
+class RunHistory:
+    """One run, persisted as <workspace>/history/<run-id>.json."""
+
+    run_id: str
+    state: str
+    started_at: float
+    ended_at: float
+    records: list[ExecutionRecord] = field(default_factory=list)
+    error: str = ""
+    app_version: str = APP_VERSION
+
+    @property
+    def duration(self) -> float:
+        return max(0.0, self.ended_at - self.started_at)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "format": HISTORY_FORMAT,
+            "version": HISTORY_VERSION,
+            "run_id": self.run_id,
+            "state": self.state,
+            "started_at": self.started_at,
+            "ended_at": self.ended_at,
+            "error": self.error,
+            "app_version": self.app_version,
+            "records": [record.to_dict() for record in self.records],
+        }
+
+    @classmethod
+    def from_dict(cls, payload: dict[str, Any]) -> RunHistory | None:
+        if not isinstance(payload, dict):
+            return None
+        if payload.get("format") != HISTORY_FORMAT:
+            return None
+        if payload.get("version") != HISTORY_VERSION:
+            return None
+        try:
+            return cls(
+                run_id=str(payload["run_id"]),
+                state=str(payload.get("state", "")),
+                started_at=float(payload.get("started_at", 0.0) or 0.0),
+                ended_at=float(payload.get("ended_at", 0.0) or 0.0),
+                error=str(payload.get("error", "")),
+                app_version=str(payload.get("app_version", "")),
+                records=[
+                    ExecutionRecord.from_dict(item)
+                    for item in payload.get("records") or []
+                ],
+            )
+        except (KeyError, TypeError, ValueError):
+            return None
+
+
+def artifact_for_output(
+    run_id: str,
+    node_id: str,
+    port: str,
+    definition: NodeDefinition | None,
+    value: Any,
+) -> ArtifactRecord | None:
+    """Describe a typed node output, if it has a filesystem location."""
+    if isinstance(value, VideoData):
+        path, kind, is_dir = value.path, "video", False
+    elif isinstance(value, AudioData):
+        path, kind, is_dir = value.path, "audio", False
+    elif isinstance(value, FrameSequence):
+        path, kind, is_dir = value.directory, "frame_sequence", True
+    else:
+        return None
+    path = Path(path).expanduser().resolve()
+    size = 0
+    mtime_ns = 0
+    try:
+        stat = path.stat()
+    except OSError:
+        pass
+    else:
+        mtime_ns = stat.st_mtime_ns
+        size = 0 if is_dir else stat.st_size
+    return ArtifactRecord(
+        id=f"{run_id}:{node_id}:{port}",
+        node_id=node_id,
+        port=port,
+        type=kind,
+        path=path,
+        lifetime=definition.lifetime if definition is not None else "temporary",
+        size=size,
+        mtime_ns=mtime_ns,
+        is_dir=is_dir,
+    )
+
+
+class HistoryStore:
+    """Reads and writes run history for one workspace."""
+
+    _lock = threading.Lock()
+
+    def __init__(self, workspace: str | Path, max_runs: int | None = None) -> None:
+        self.workspace = Path(workspace).expanduser().resolve()
+        self.root = self.workspace / HISTORY_DIRNAME
+        self.max_runs = history_max_runs() if max_runs is None else max(0, int(max_runs))
+
+    # ------------------------------------------------------------------ write
+    def save(self, history: RunHistory) -> Path:
+        with self._lock:
+            self.root.mkdir(parents=True, exist_ok=True)
+            path = self.root / f"{history.run_id}.json"
+            self._write(path, history.to_dict())
+            self._mark_overwritten(history)
+            self._prune()
+            return path
+
+    def _mark_overwritten(self, history: RunHistory) -> None:
+        """Flag older artefacts whose path the new run has replaced."""
+        new_paths = {
+            str(artifact.path)
+            for artifact in self._artifacts(history)
+            if artifact.status == AVAILABLE and not self._is_cache_path(artifact.path)
+        }
+        if not new_paths:
+            return
+        for path in self.root.glob("*.json"):
+            if path.stem == history.run_id:
+                continue
+            payload = self._read(path)
+            if payload is None:
+                continue
+            changed = False
+            for record in payload.get("records") or []:
+                for artifact in record.get("artifacts") or []:
+                    if artifact.get("status") != AVAILABLE:
+                        continue
+                    artifact_path = Path(str(artifact.get("path", "")))
+                    if str(artifact_path) not in new_paths:
+                        continue
+                    artifact["status"] = RELEASED
+                    artifact["reason"] = "overwritten"
+                    changed = True
+            if changed:
+                self._write(path, payload)
+
+    def _prune(self) -> None:
+        if self.max_runs <= 0:
+            return
+        files = list(self.root.glob("*.json"))
+        if len(files) <= self.max_runs:
+            return
+        files.sort(key=lambda path: (path.stat().st_mtime_ns, path.name))
+        for path in files[: len(files) - self.max_runs]:
+            try:
+                path.unlink()
+            except OSError:
+                pass
+
+    # ------------------------------------------------------------------- read
+    def load(self, run_id: str) -> RunHistory | None:
+        payload = self._read(self.root / f"{run_id}.json")
+        history = RunHistory.from_dict(payload) if payload is not None else None
+        if history is None:
+            return None
+        self._resolve_statuses(history)
+        return history
+
+    def load_all(self) -> list[RunHistory]:
+        runs: list[RunHistory] = []
+        for path in self.root.glob("*.json"):
+            payload = self._read(path)
+            history = RunHistory.from_dict(payload) if payload is not None else None
+            if history is not None:
+                runs.append(history)
+        runs.sort(key=lambda item: (item.started_at, item.run_id))
+        seen: dict[str, list[ArtifactRecord]] = {}
+        for history in runs:
+            for artifact in self._artifacts(history):
+                key = str(artifact.path)
+                if not self._is_cache_path(artifact.path):
+                    for previous in seen.get(key, []):
+                        if previous.status == AVAILABLE:
+                            previous.status = RELEASED
+                            previous.reason = "overwritten"
+                seen.setdefault(key, []).append(artifact)
+        for history in runs:
+            self._resolve_statuses(history)
+        runs.sort(key=lambda item: (item.started_at, item.run_id), reverse=True)
+        return runs
+
+    def latest(self) -> RunHistory | None:
+        runs = self.load_all()
+        return runs[0] if runs else None
+
+    # ---------------------------------------------------------------- helpers
+    @staticmethod
+    def _artifacts(history: RunHistory):
+        for record in history.records:
+            yield from record.artifacts
+
+    @staticmethod
+    def _resolve_statuses(history: RunHistory) -> None:
+        for artifact in HistoryStore._artifacts(history):
+            artifact.status = artifact.current_status()
+
+    def _is_cache_path(self, path: Path) -> bool:
+        try:
+            return Path(path).resolve().is_relative_to(self.workspace / "cache")
+        except (OSError, ValueError):
+            return False
+
+    @staticmethod
+    def _read(path: Path) -> dict[str, Any] | None:
+        try:
+            return json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+
+    @staticmethod
+    def _write(path: Path, payload: dict[str, Any]) -> None:
+        temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+        try:
+            temporary.write_text(
+                json.dumps(payload, ensure_ascii=False, indent=2, default=str),
+                encoding="utf-8",
+            )
+            os.replace(temporary, path)
+        finally:
+            try:
+                temporary.unlink()
+            except OSError:
+                pass

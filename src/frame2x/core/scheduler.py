@@ -32,6 +32,7 @@ from .data import AudioData, FrameSequence, VideoData
 from .executor import ExecutionContext, ExecutionError, NodeCancelled
 from .graph import GraphError, WorkflowGraph
 from .groups import expand_workflow
+from .history import ExecutionRecord, HistoryStore, RunHistory, artifact_for_output
 from .registry import REGISTRY, NodeRegistry
 
 NodeStateCallback = Callable[[str, str, str], None]
@@ -79,6 +80,7 @@ class RunReport:
     error: str = ""
     started_at: float = 0.0
     ended_at: float = 0.0
+    history_path: Path | None = None
 
     @property
     def elapsed(self) -> float:
@@ -124,6 +126,8 @@ class Scheduler:
         gpu_slots: int = 1,
         use_cache: bool = True,
         cache_limit_bytes: int | None = None,
+        record_history: bool = True,
+        history_limit: int | None = None,
     ) -> None:
         self.registry = registry
         self.workspace = Path(workspace) if workspace else None
@@ -134,6 +138,8 @@ class Scheduler:
         self._run_id = ""
         self.use_cache = use_cache
         self.cache_limit_bytes = cache_limit_bytes
+        self.record_history = record_history
+        self.history_limit = history_limit
 
     # ------------------------------------------------------------------ control
     def cancel(self) -> None:
@@ -158,10 +164,14 @@ class Scheduler:
         from ..paths import default_workspace
 
         started = time.monotonic()
+        started_wall = time.time()
         self._run_id = time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:4]
         workspace = (self.workspace or default_workspace()).resolve()
         run_dir = workspace / "runs" / self._run_id
         run_dir.mkdir(parents=True, exist_ok=True)
+        history_store = (
+            HistoryStore(workspace, self.history_limit) if self.record_history else None
+        )
 
         targets = list(targets or graph.terminal_nodes())
         if not targets:
@@ -195,10 +205,18 @@ class Scheduler:
         order = subset.topological_order()
 
         records: dict[str, NodeRecord] = {}
+        contexts: dict[str, dict] = {}
         for node_id in order:
             node = graph.nodes[node_id]
             definition = self.registry.require(node.type)
             records[node_id] = NodeRecord(node_id=node_id, label=definition.label)
+            contexts[node_id] = {
+                "definition": definition,
+                "parameters": self.registry.effective_parameters(
+                    definition, node.parameters
+                ),
+                "inputs": {},
+            }
             self.hooks.state(node_id, NodeState.QUEUED, "等待执行")
 
         deps: dict[str, set[str]] = {node_id: set() for node_id in selected}
@@ -263,8 +281,9 @@ class Scheduler:
                     pending.discard(node_id)
                     record = records[node_id]
                     node = graph.nodes[node_id]
-                    definition = self.registry.require(node.type)
-                    parameters = self.registry.effective_parameters(definition, node.parameters)
+                    context = contexts[node_id]
+                    definition = context["definition"]
+                    parameters = context["parameters"]
                     inputs: dict = {}
                     input_keys: dict[str, str] = {}
                     snapshot_error = ""
@@ -283,6 +302,7 @@ class Scheduler:
                         self.hooks.state(node_id, NodeState.BLOCKED, snapshot_error)
                         propagate_blocked(node_id)
                         continue
+                    context["inputs"] = dict(inputs)
                     cacheable = (
                         bool(definition.cacheable_when(dict(parameters)))
                         if definition.cacheable_when is not None
@@ -383,6 +403,7 @@ class Scheduler:
                 "", "缓存", f"已淘汰 {len(evicted)} 个旧缓存条目"
             )
         ended = time.monotonic()
+        ended_wall = time.time()
         if failures:
             state = "failed"
             error = "; ".join(f"{records[n].label}: {msg}" for n, msg in failures.items())
@@ -395,6 +416,24 @@ class Scheduler:
         else:
             state = "succeeded"
             error = ""
+        history_path = None
+        if history_store is not None:
+            try:
+                history = self._build_history(
+                    self._run_id,
+                    state,
+                    error,
+                    started_wall,
+                    ended_wall,
+                    order,
+                    records,
+                    contexts,
+                    subset,
+                )
+                history_path = history_store.save(history)
+            except (OSError, TypeError, ValueError) as exc:
+                self.hooks.emit_log("", "历史", f"写入执行历史失败: {exc}")
+
         return RunReport(
             run_id=self._run_id,
             state=state,
@@ -404,6 +443,76 @@ class Scheduler:
             error=error,
             started_at=started,
             ended_at=ended,
+            history_path=history_path,
+        )
+
+    def _build_history(
+        self,
+        run_id: str,
+        state: str,
+        error: str,
+        started_wall: float,
+        ended_wall: float,
+        order: list[str],
+        records: dict[str, NodeRecord],
+        contexts: dict[str, dict],
+        subset: WorkflowGraph,
+    ) -> RunHistory:
+        executions: list[ExecutionRecord] = []
+        for node_id in order:
+            record = records[node_id]
+            context = contexts.get(node_id, {})
+            definition = context.get("definition")
+            parameters = dict(context.get("parameters") or {})
+            artifacts = []
+            if record.state in {NodeState.SUCCEEDED, NodeState.CACHED}:
+                for port, value in record.outputs.items():
+                    artifact = artifact_for_output(
+                        run_id, node_id, port, definition, value
+                    )
+                    if artifact is not None:
+                        artifacts.append(artifact)
+            inputs: dict[str, dict] = {}
+            for edge in subset.edges:
+                if edge.target_node != node_id:
+                    continue
+                upstream = contexts.get(edge.source_node, {}).get("definition")
+                source_port = (
+                    upstream.output_port(edge.source_port) if upstream is not None else None
+                )
+                inputs[edge.target_port] = {
+                    "node_id": edge.source_node,
+                    "label": (
+                        records[edge.source_node].label
+                        if edge.source_node in records
+                        else ""
+                    ),
+                    "port": edge.source_port,
+                    "artifact_id": f"{run_id}:{edge.source_node}:{edge.source_port}",
+                    "type": source_port.type if source_port is not None else "",
+                }
+            executions.append(
+                ExecutionRecord(
+                    node_id=node_id,
+                    node_type=definition.type if definition is not None else "",
+                    label=record.label,
+                    state=record.state.value,
+                    message=record.message,
+                    error=record.error,
+                    duration=record.elapsed,
+                    cached=record.state == NodeState.CACHED,
+                    parameters=parameters,
+                    inputs=inputs,
+                    artifacts=artifacts,
+                )
+            )
+        return RunHistory(
+            run_id=run_id,
+            state=state,
+            started_at=started_wall,
+            ended_at=ended_wall,
+            records=executions,
+            error=error,
         )
 
     # ------------------------------------------------------------------ node

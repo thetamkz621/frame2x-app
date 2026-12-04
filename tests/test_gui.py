@@ -28,6 +28,7 @@ from frame2x.core.graph import (
 from frame2x.core.groups import GroupPreset, load_group_preset, save_group_preset
 from frame2x.core.scheduler import NodeRecord, NodeState
 from frame2x.gui import node_info, theme
+from frame2x.gui.history import HistoryDialog
 from frame2x.gui.main_window import MIN_WINDOW_SIZE, MainWindow
 from frame2x.gui.notices import MAX_CARD_WIDTH, MIN_CARD_WIDTH
 from frame2x.gui.preview import PreviewPanel
@@ -1224,3 +1225,60 @@ def test_wheel_over_a_focused_template_scrolls_it(app):
         assert editor.verticalScrollBar().value() > 0
     finally:
         close_window(window)
+
+
+def test_history_dialog_lists_runs_and_artifacts(app, tmp_path):
+    from frame2x.core.history import (
+        ArtifactRecord,
+        ExecutionRecord,
+        HistoryStore,
+        RunHistory,
+    )
+
+    artifact_path = tmp_path / "outputs" / "encoded.mp4"
+    artifact_path.parent.mkdir(parents=True)
+    artifact_path.write_bytes(b"video")
+    stat = artifact_path.stat()
+    artifact = ArtifactRecord(
+        id="r1:encode:video",
+        node_id="encode",
+        port="video",
+        type="video",
+        path=artifact_path,
+        lifetime="persistent",
+        size=stat.st_size,
+        mtime_ns=stat.st_mtime_ns,
+    )
+    run = RunHistory(
+        run_id="r1",
+        state="succeeded",
+        started_at=100.0,
+        ended_at=101.0,
+        records=[
+            ExecutionRecord(
+                node_id="encode",
+                node_type="encode_video",
+                label="视频编码",
+                state="succeeded",
+                message="完成",
+                parameters={"codec": "libx264"},
+                inputs={"frames": {"node_id": "split", "label": "视频拆分"}},
+                artifacts=[artifact],
+            )
+        ],
+    )
+    HistoryStore(tmp_path).save(run)
+
+    dialog = HistoryDialog(tmp_path)
+    try:
+        assert dialog.run_list.count() == 1
+        assert dialog.tree.topLevelItemCount() == 1
+        node_item = dialog.tree.topLevelItem(0)
+        assert node_item.childCount() == 1
+        assert not dialog.open_button.isEnabled()
+
+        dialog.tree.setCurrentItem(node_item.child(0))
+        assert dialog.open_button.isEnabled()
+        assert dialog.reveal_button.isEnabled()
+    finally:
+        dialog.close()

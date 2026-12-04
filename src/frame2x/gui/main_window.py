@@ -40,6 +40,7 @@ from ..core.scheduler import Scheduler, SchedulerHooks
 from ..paths import default_workspace
 from . import theme
 from .canvas import NodeCanvas
+from .history import HistoryDialog
 from .node_item import NodeItem
 from .notices import NoticeStack, Toast
 from .preview import PreviewPanel
@@ -199,6 +200,7 @@ class MainWindow(QMainWindow):
         )
         self.action_cancel = self._action("取消运行", self.cancel_run, "Ctrl+.", style.SP_MediaStop)
         self.action_cancel.setEnabled(False)
+        self.action_history = self._action("执行历史…", self.show_history)
 
         self.action_back = self._action("返回上级组", self.canvas.exit_group, "Alt+Up")
         self.action_back.setEnabled(False)
@@ -284,6 +286,8 @@ class MainWindow(QMainWindow):
         run_menu.addAction(self.action_run_selected)
         run_menu.addAction(self.action_rerun_selected)
         run_menu.addAction(self.action_cancel)
+        run_menu.addSeparator()
+        run_menu.addAction(self.action_history)
 
         help_menu = bar.addMenu("帮助")
         about = help_menu.addAction("关于 frame2x-app")
@@ -725,6 +729,9 @@ class MainWindow(QMainWindow):
     def _on_node_progress(self, node_id: str, value) -> None:
         self.canvas.set_node_progress(node_id, value)
 
+    def show_history(self) -> None:
+        HistoryDialog(self.workspace, self).exec()
+
     def _on_run_finished(self, payload: dict) -> None:
         self._running = False
         self.action_run.setEnabled(True)
@@ -760,6 +767,8 @@ class MainWindow(QMainWindow):
             self._set_run_status(f"运行失败 · {elapsed:.1f}s", "error")
             self._show_hint(f"运行失败：{error}" if error else "运行失败", "error")
             self._append_log("运行", f"失败: {error}")
+        if report is not None and report.history_path is not None:
+            self._append_log("运行", f"执行历史: {report.history_path}")
         self._scheduler = None
         self._thread = None
         self.canvas.setFocus()

@@ -38,6 +38,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--no-cache", action="store_true", help="ignore cached node results and force execution"
     )
+    parser.add_argument(
+        "--no-history", action="store_true", help="do not write the execution history"
+    )
     return parser
 
 
@@ -56,6 +59,7 @@ def main(argv: list[str] | None = None) -> int:
         hooks=hooks,
         max_workers=args.workers,
         use_cache=not args.no_cache,
+        record_history=not args.no_history,
     )
     targets = args.target or graph.terminal_nodes()
     try:
@@ -73,6 +77,8 @@ def main(argv: list[str] | None = None) -> int:
         if record.error and record.error != record.message:
             print("    " + record.error.replace("\n", "\n    "))
     print(f"运行目录: {report.run_dir}")
+    if report.history_path is not None:
+        print(f"执行历史: {report.history_path}")
     return 0 if report.state == "succeeded" else 1
 
 
