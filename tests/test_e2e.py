@@ -13,7 +13,7 @@ from frame2x import nodes, tools  # noqa: F401 - import registers built-in nodes
 from frame2x.core.data import AudioData
 from frame2x.core.graph import Edge, WorkflowGraph
 from frame2x.core.registry import REGISTRY
-from frame2x.core.scheduler import Scheduler
+from frame2x.core.scheduler import NodeState, Scheduler
 
 pytestmark = pytest.mark.skipif(
     not os.environ.get("FRAME2X_E2E"),
@@ -174,4 +174,54 @@ def test_split_without_audio_outputs_none(tmp_path):
     info = tools.probe_video(output)
     assert not info["has_audio"]
     assert info["frame_count"] == 6
+
+
+def test_template_mode_runs_user_commands(tmp_path):
+    if tools.binary_path("ffmpeg") is None:
+        pytest.skip("FFmpeg not available")
+    ffmpeg = tools.require_binary("ffmpeg", "FFmpeg")
+    source = tmp_path / "template-source.mp4"
+    _make_source(ffmpeg, source)
+    output = tmp_path / "template-output.mp4"
+    graph, ids = _split_encode_workflow(source, output)
+    graph.edges.append(Edge(ids[1], "audio", ids[2], "audio"))
+
+    split = graph.nodes[ids[1]]
+    split.parameters.update(
+        {
+            "template_mode": True,
+            "template": (
+                "{ffmpeg} -hide_banner -nostdin -loglevel error -nostats -y"
+                " -ss 0 -i {video} -fps_mode passthrough -start_number 1"
+                " {frames_pattern}\n"
+                "{ffmpeg} -hide_banner -nostdin -loglevel error -nostats -y"
+                " -ss 0 -i {video} -vn -sn -dn -map 0:a:0 -c:a copy {audio}"
+            ),
+        }
+    )
+    encode = graph.nodes[ids[2]]
+    encode.parameters.update(
+        {
+            "template_mode": True,
+            "template": (
+                "{ffmpeg} -hide_banner -nostdin -loglevel error -nostats -y"
+                " -f concat -safe 0 -i {frames} -r {fps} -i {audio}"
+                " -map 0:v:0 -map 1:a:0 -c:a copy -t {duration}"
+                " -c:v libx264 -preset veryfast -crf 28 -pix_fmt yuv420p"
+                " {output}"
+            ),
+        }
+    )
+    scheduler = Scheduler(registry=REGISTRY, workspace=tmp_path / "ws-template")
+    report = scheduler.run(graph)
+    assert report.state == "succeeded", report.error
+    assert output.is_file() and output.stat().st_size > 0
+    info = tools.probe_video(output)
+    assert info["frame_count"] == 6
+    assert info["has_audio"]
+
+    # Template nodes do not reuse results, so a second run executes again.
+    second = scheduler.run(graph)
+    assert second.state == "succeeded"
+    assert second.records[ids[1]].state is not NodeState.CACHED
 

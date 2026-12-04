@@ -283,9 +283,14 @@ class Scheduler:
                         self.hooks.state(node_id, NodeState.BLOCKED, snapshot_error)
                         propagate_blocked(node_id)
                         continue
+                    cacheable = (
+                        bool(definition.cacheable_when(dict(parameters)))
+                        if definition.cacheable_when is not None
+                        else True
+                    )
                     key = (
                         cache.fingerprint(definition, parameters, input_keys)
-                        if cache.enabled and all(input_keys.values())
+                        if cache.enabled and cacheable and all(input_keys.values())
                         else ""
                     )
                     cached = None if node_id in forced else cache.load(key)

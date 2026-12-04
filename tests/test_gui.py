@@ -6,7 +6,8 @@ pytest.importorskip("PySide6")
 
 from dataclasses import replace
 
-from PySide6.QtGui import QColor, QPalette, QPixmap
+from PySide6.QtCore import QPoint, QPointF, Qt
+from PySide6.QtGui import QColor, QPalette, QPixmap, QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QComboBox, QLineEdit, QPushButton
 
@@ -1125,5 +1126,101 @@ def test_window_minimum_size_respects_the_screen(app):
         handle = window.windowHandle()
         assert handle is not None
         assert handle.minimumSize().toTuple() == expected
+    finally:
+        close_window(window)
+
+
+def test_template_mode_prefills_and_disables_structured_params(app):
+    window = MainWindow()
+    try:
+        encode = next(
+            n for n in window.canvas.graph.nodes.values() if n.type == "encode_video"
+        )
+        item = window.canvas.node_items[encode.id]
+        template_editor = item.param_editor("template")
+        hidden_height = item._height
+        assert template_editor is not None
+        assert template_editor.isHidden()
+        assert not template_editor.isEnabled()
+
+        item.param_editor("template_mode").setChecked(True)
+        app.processEvents()
+        assert not template_editor.isHidden()
+        assert template_editor.isEnabled()
+        assert item._height > hidden_height
+        assert "{frames}" in template_editor.toPlainText()
+        assert not item.param_editor("codec").isEnabled()
+        assert item.param_editor("output").isEnabled()
+
+        item.param_editor("template_mode").setChecked(False)
+        app.processEvents()
+        assert template_editor.isHidden()
+        assert item.param_editor("codec").isEnabled()
+        assert not template_editor.isEnabled()
+        assert template_editor.toPlainText()
+        assert item._height == hidden_height
+    finally:
+        close_window(window)
+
+
+def test_backspace_does_not_delete_nodes(app):
+    window = MainWindow()
+    try:
+        encode = next(
+            n for n in window.canvas.graph.nodes.values() if n.type == "encode_video"
+        )
+        window.canvas.node_items[encode.id].setSelected(True)
+        window.canvas.setFocus()
+        app.processEvents()
+
+        QTest.keyClick(window.canvas, Qt.Key.Key_Backspace)
+        app.processEvents()
+        assert encode.id in window.canvas.graph.nodes
+
+        QTest.keyClick(window.canvas, Qt.Key.Key_Delete)
+        app.processEvents()
+        assert encode.id not in window.canvas.graph.nodes
+    finally:
+        close_window(window)
+
+
+def test_wheel_over_a_focused_template_scrolls_it(app):
+    window = MainWindow()
+    try:
+        window.resize(1400, 900)
+        window.show()
+        window.canvas.fit_view()
+        app.processEvents()
+
+        encode = next(
+            n for n in window.canvas.graph.nodes.values() if n.type == "encode_video"
+        )
+        item = window.canvas.node_items[encode.id]
+        item.param_editor("template_mode").setChecked(True)
+        app.processEvents()
+
+        editor = item.param_editor("template")
+        proxy = item._section_layout["command"]["proxy"]
+        window.canvas.scene().setFocusItem(proxy)
+        editor.verticalScrollBar().setValue(0)
+
+        scene_pos = proxy.mapToScene(QPointF(editor.geometry().center()))
+        view_pos = window.canvas.mapFromScene(scene_pos)
+        event = QWheelEvent(
+            QPointF(view_pos),
+            QPointF(window.canvas.viewport().mapToGlobal(view_pos)),
+            QPoint(),
+            QPoint(0, -120),
+            Qt.MouseButton.NoButton,
+            Qt.KeyboardModifier.NoModifier,
+            Qt.ScrollPhase.ScrollUpdate,
+            False,
+        )
+        scale = window.canvas.transform().m11()
+        QApplication.sendEvent(window.canvas.viewport(), event)
+        app.processEvents()
+
+        assert window.canvas.transform().m11() == pytest.approx(scale)
+        assert editor.verticalScrollBar().value() > 0
     finally:
         close_window(window)

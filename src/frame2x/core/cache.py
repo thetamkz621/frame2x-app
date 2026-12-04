@@ -28,7 +28,7 @@ from .data import AudioData, FrameSequence, VideoData, scan_image_files
 from .registry import NodeDefinition
 
 CACHE_FORMAT = "frame2x.cache"
-CACHE_VERSION = 1
+CACHE_VERSION = 2  # bumped when the ffconcat writer stopped duplicating the last frame
 MANIFEST_NAME = "manifest.json"
 DEFAULT_CACHE_LIMIT_BYTES = 8 * 1024**3
 

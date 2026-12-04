@@ -50,6 +50,8 @@ class ParamDef:
     file_filter: str = ""
     help: str = ""
     section: str = ""
+    # Render text parameters with a multi-line editor (command templates).
+    multiline: bool = False
 
     def resolved_choices(self) -> ChoicePairs:
         if callable(self.choices):
@@ -73,6 +75,14 @@ class NodeDefinition:
     # External binaries whose version affects the output; used by the cache
     # fingerprint so replacing a tool invalidates cached results.
     tools: tuple[str, ...] = ()
+    # A node may opt out of the output cache for some parameter combinations
+    # (for example hand-written command templates that call unknown tools).
+    cacheable_when: Callable[[dict[str, Any]], bool] | None = None
+    # Builds the starter command template when a node switches to template
+    # mode. Receives the parameter values and the set of connected input ports.
+    template_builder: Callable[[dict[str, Any], set[str]], str] | None = None
+    # Parameter ids that stay editable while template mode is active.
+    template_active_params: tuple[str, ...] = ()
 
     def input_port(self, port_id: str) -> PortDef | None:
         return next((p for p in self.inputs if p.id == port_id), None)

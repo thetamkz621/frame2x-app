@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
     QInputDialog,
     QLabel,
     QLineEdit,
+    QPlainTextEdit,
     QPushButton,
     QSpinBox,
     QVBoxLayout,
@@ -64,11 +65,14 @@ class NodeItem(QGraphicsObject):
         self._section_layout: dict[str, dict] = {}
         self._param_proxies: list[QGraphicsProxyWidget] = []
         self._param_editors: dict[str, QWidget] = {}
+        self._param_labels: dict[str, QLabel] = {}
         self._info_panel: NodeInfoPanel | None = None
         self._info_proxy: QGraphicsProxyWidget | None = None
         self._info_y = 0.0
+        self._template_shown: bool | None = None
         self._build_section_layout()
         self._param_widget = self._section_layout[self._sections[0]].get("widget")
+        self._apply_command_mode()
         self.setPos(QPointF(*node.position))
 
     # ------------------------------------------------------------ parameters
@@ -108,6 +112,7 @@ class NodeItem(QGraphicsObject):
                 param for param in self.definition.params if self._section_for(param.section) == section
             )
             widget = self._build_parameters(params)
+            proxy = None
             param_height = 0.0
             param_y: float | None = None
             if widget is not None:
@@ -128,6 +133,7 @@ class NodeItem(QGraphicsObject):
                 "param_y": param_y,
                 "param_height": param_height,
                 "widget": widget,
+                "proxy": proxy,
             }
             y += ports_height
             if widget is not None:
@@ -153,13 +159,42 @@ class NodeItem(QGraphicsObject):
         self._height = y + self.FOOTER_H + 4.0
 
     def _on_info_height_changed(self) -> None:
-        if self._info_panel is None or self._info_proxy is None:
-            return
+        if self._info_panel is not None and self._info_proxy is not None:
+            self._relayout()
+
+    def _relayout(self) -> None:
+        """Recompute section heights after a parameter widget is hidden/shown."""
         self.prepareGeometryChange()
-        self._info_panel.adjustSize()
-        height = float(self._info_panel.sizeHint().height())
-        self._info_proxy.resize(float(self.WIDTH) - 20.0, height)
-        self._height = self._info_y + height + 6.0 + self.FOOTER_H + 4.0
+        y = self.HEADER_H
+        for section in self._sections:
+            layout = self._section_layout[section]
+            ports_height = layout["rows"] * self.PORT_ROW + 4.0
+            widget = layout["widget"]
+            proxy = layout.get("proxy")
+            param_height = 0.0
+            param_y: float | None = None
+            if widget is not None and proxy is not None:
+                inner = widget.layout()
+                if inner is not None:
+                    inner.invalidate()
+                    inner.activate()
+                param_height = float(widget.sizeHint().height())
+                param_y = y + ports_height + 3.0
+                proxy.resize(float(self.WIDTH) - 20.0, param_height)
+                proxy.setPos(10.0, param_y)
+            layout["section_y"] = y
+            layout["param_y"] = param_y
+            layout["param_height"] = param_height
+            y += ports_height
+            if widget is not None:
+                y += param_height + 6.0
+        if self._info_proxy is not None and self._info_panel is not None:
+            self._info_y = y + 2.0
+            self._info_proxy.setPos(10.0, self._info_y)
+            info_height = float(self._info_panel.sizeHint().height())
+            self._info_proxy.resize(float(self.WIDTH) - 20.0, info_height)
+            y = self._info_y + info_height + 6.0
+        self._height = y + self.FOOTER_H + 4.0
         self.update()
 
     def _build_parameters(self, params: tuple[ParamDef, ...]) -> QWidget | None:
@@ -188,6 +223,7 @@ class NodeItem(QGraphicsObject):
             label.setStyleSheet(
                 f"color:{theme.TEXT_MUTED}; font-size:11px; background:transparent;"
             )
+            self._param_labels[param.id] = label
             layout.addWidget(label)
             editor = self._make_editor(param, value)
             if editor is not None:
@@ -277,6 +313,18 @@ class NodeItem(QGraphicsObject):
             layout.addWidget(button, 0)
             return row
 
+        if param.multiline:
+            text_edit = QPlainTextEdit()
+            text_edit.setPlainText(str(value))
+            text_edit.setPlaceholderText(param.placeholder)
+            text_edit.setFixedHeight(120)
+            text_edit.setTabChangesFocus(True)
+            text_edit.setToolTip(param.help)
+            text_edit.textChanged.connect(
+                lambda pid=param.id, editor=text_edit: self._set_param(pid, editor.toPlainText())
+            )
+            return text_edit
+
         edit = QLineEdit(str(value))
         edit.setPlaceholderText(param.placeholder)
         edit.textChanged.connect(lambda text, pid=param.id: self._set_param(pid, text))
@@ -287,9 +335,70 @@ class NodeItem(QGraphicsObject):
             return
         self.canvas.begin_parameter_edit(self.node.id, param_id)
         self.node.parameters[param_id] = value
+        if param_id == "template_mode" and value:
+            self._prefill_template()
         self.canvas.on_node_parameters_changed(self.node.id)
+        self._apply_command_mode()
         if self._info_panel is not None:
             self._info_panel.on_parameters_changed(param_id)
+
+    def _connected_input_ports(self) -> set[str]:
+        graph = getattr(self.canvas, "graph", None)
+        if graph is None:
+            return set()
+        return {edge.target_port for edge in graph.edges if edge.target_node == self.node.id}
+
+    def _prefill_template(self) -> None:
+        builder = self.definition.template_builder
+        if builder is None:
+            return
+        if str(self.node.parameters.get("template") or "").strip():
+            return
+        text = builder(dict(self.node.parameters), self._connected_input_ports())
+        self.node.parameters["template"] = text
+        editor = self._param_editors.get("template")
+        if isinstance(editor, QPlainTextEdit):
+            editor.blockSignals(True)
+            editor.setPlainText(text)
+            editor.blockSignals(False)
+            editor.viewport().update()
+        self.update()
+        self.canvas.viewport().update()
+
+    def _apply_command_mode(self) -> None:
+        mode = self.definition.param("template_mode")
+        if mode is None:
+            return
+        active = bool(self._value(mode))
+        keep = {"template_mode", *self.definition.template_active_params}
+        for param_id, editor in self._param_editors.items():
+            if param_id == "template":
+                enabled = active
+            elif active:
+                enabled = param_id in keep
+            else:
+                enabled = True
+            editor.setEnabled(enabled)
+            label = self._param_labels.get(param_id)
+            if label is not None:
+                label.setEnabled(enabled)
+                color = theme.TEXT_MUTED if enabled else theme.DISABLED_TEXT
+                label.setStyleSheet(
+                    f"color:{color}; font-size:11px; background:transparent;"
+                )
+        self._set_template_visible(active)
+
+    def _set_template_visible(self, visible: bool) -> None:
+        if self._template_shown == visible:
+            return
+        self._template_shown = visible
+        for widget in (
+            self._param_labels.get("template"),
+            self._param_editors.get("template"),
+        ):
+            if widget is not None:
+                widget.setVisible(visible)
+        self._relayout()
 
     def param_editor(self, param_id: str) -> QWidget | None:
         return self._param_editors.get(param_id)

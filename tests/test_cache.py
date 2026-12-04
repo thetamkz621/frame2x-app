@@ -242,6 +242,39 @@ def test_second_run_is_served_from_cache(tmp_path):
     assert second.outputs["a"]["out"].path.exists()
 
 
+def test_cacheable_when_opts_out_for_some_parameters(tmp_path):
+    calls: list[str] = []
+    registry = NodeRegistry()
+
+    class Exec(FileExecutor):
+        def __init__(self):
+            super().__init__(calls)
+
+    registry.register(
+        NodeDefinition(
+            type="task",
+            label="Task",
+            outputs=(PortDef("out", "Out", VIDEO),),
+            params=(
+                ParamDef("quality", "Quality", "int", 10),
+                ParamDef("fresh", "Fresh", "bool", False),
+            ),
+            executor=Exec,
+            cacheable_when=lambda params: not params.get("fresh"),
+        )
+    )
+    graph = WorkflowGraph()
+    node = graph.add_node("task")
+    Scheduler(registry=registry, workspace=tmp_path).run(graph)
+    assert calls == [node.id]
+
+    calls.clear()
+    node.parameters = {"fresh": True}
+    report = Scheduler(registry=registry, workspace=tmp_path).run(graph)
+    assert calls == [node.id]
+    assert report.records[node.id].state is NodeState.SUCCEEDED
+
+
 def test_products_live_inside_the_cache_entry(tmp_path):
     calls: list[str] = []
     registry, graph = build_chain(calls)
@@ -273,7 +306,9 @@ def test_identical_nodes_share_one_execution(tmp_path):
     report = Scheduler(registry=registry, workspace=tmp_path, max_workers=2).run(graph)
     assert len(calls) == 1
     assert report.records["a"].state is NodeState.SUCCEEDED
-    assert report.records["b"].state is NodeState.SUCCEEDED
+    # b may either hit the manifest before a finishes or reuse it inside the
+    # cache lock; both are correct as long as only one execution happened.
+    assert report.records["b"].state in {NodeState.SUCCEEDED, NodeState.CACHED}
     assert report.outputs["a"]["out"].path == report.outputs["b"]["out"].path
 
 

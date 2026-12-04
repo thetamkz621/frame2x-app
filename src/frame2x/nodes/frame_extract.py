@@ -22,10 +22,70 @@ from ..core.registry import (
     choice_pairs,
 )
 from .common import as_float, as_str, ffmpeg_common
+from .template import TemplateError, render_commands
 
 # Containers that can hold the source audio codec without re-encoding and are
 # also usable as an input for common output containers.
 _MP4_AUDIO_CODECS = {"aac", "alac", "mp3"}
+
+
+def _audio_extension(video: VideoData) -> str:
+    codec = (video.audio_codec or "").lower()
+    return ".m4a" if codec in _MP4_AUDIO_CODECS else ".mka"
+
+
+def _expected_frames(video: VideoData, start: float, duration: float, fps: float) -> int:
+    remaining = max(0.0, (video.duration - start) if video.duration else 0.0)
+    span = min(duration, remaining) if duration > 0 else remaining
+    return round(span * fps) if span else video.frame_count
+
+
+def default_template(parameters: dict, _connected: set[str]) -> str:
+    """Starter command for template mode; paths stay as placeholders."""
+    image_format = as_str(parameters.get("format"), "png").lower()
+    start = max(0.0, as_float(parameters.get("start"), 0.0))
+    duration = max(0.0, as_float(parameters.get("duration"), 0.0))
+    frames = [
+        "{ffmpeg}",
+        "-hide_banner",
+        "-nostdin",
+        "-loglevel",
+        "error",
+        "-nostats",
+        "-progress",
+        "pipe:1",
+        "-y",
+        "-ss",
+        f"{start:.6f}",
+        "-i",
+        "{video}",
+    ]
+    if duration > 0:
+        frames += ["-t", f"{duration:.6f}"]
+    frames += ["-fps_mode", "passthrough", "-start_number", "1"]
+    if image_format in {"jpg", "jpeg"}:
+        frames += ["-q:v", "2"]
+    frames += ["{frames_pattern}"]
+
+    audio = [
+        "{ffmpeg}",
+        "-hide_banner",
+        "-nostdin",
+        "-loglevel",
+        "error",
+        "-nostats",
+        "-y",
+        "-ss",
+        f"{start:.6f}",
+        "-i",
+        "{video}",
+    ]
+    if duration > 0:
+        audio += ["-t", f"{duration:.6f}"]
+    audio += ["-vn", "-sn", "-dn", "-map", "0:a:0", "-c:a", "copy", "{audio}"]
+    # One comment line only ('#' affects just that line); removing the leading
+    # "# " turns this into a valid audio-extraction command.
+    return "\n".join([" ".join(frames), "# " + " ".join(audio)])
 
 
 class VideoSplitExecutor(NodeExecutor):
@@ -36,6 +96,10 @@ class VideoSplitExecutor(NodeExecutor):
         start = max(0.0, as_float(parameters.get("start"), 0.0))
         duration = max(0.0, as_float(parameters.get("duration"), 0.0))
         fps = video.fps or 24.0
+        if parameters.get("template_mode"):
+            return self._run_template(
+                video, parameters, ctx, ffmpeg, image_format, start, duration, fps
+            )
 
         output_dir = ctx.fresh_dir("frames")
         pattern = f"frame_%08d.{image_format}"
@@ -55,9 +119,7 @@ class VideoSplitExecutor(NodeExecutor):
             cmd += ["-q:v", "2"]
         cmd += [str(output_dir / pattern)]
 
-        remaining = max(0.0, (video.duration - start) if video.duration else 0.0)
-        span = min(duration, remaining) if duration > 0 else remaining
-        expected = round(span * fps) if span else video.frame_count
+        expected = _expected_frames(video, start, duration, fps)
         ctx.log(f"解码 {video.path.name} → {image_format.upper()} 序列（{fps:.3g} fps，约 {expected} 帧）")
         ctx.progress(0.0)
         result = run_process(
@@ -76,6 +138,75 @@ class VideoSplitExecutor(NodeExecutor):
         ctx.progress(1.0)
         return {"frames": frames, "audio": audio}
 
+    def _run_template(
+        self,
+        video: VideoData,
+        parameters: dict,
+        ctx: ExecutionContext,
+        ffmpeg,
+        image_format: str,
+        start: float,
+        duration: float,
+        fps: float,
+    ) -> dict:
+        template = as_str(parameters.get("template")).strip()
+        if not template:
+            raise ExecutionError("已启用命令模板，但模板为空")
+        output_dir = ctx.fresh_dir("frames")
+        pattern = f"frame_%08d.{image_format}"
+        audio_path = ctx.work_dir / f"audio{_audio_extension(video)}"
+        values = {
+            "input": str(video.path),
+            "video": str(video.path),
+            "frames_dir": str(output_dir),
+            "frames_pattern": str(output_dir / pattern),
+            "frames_start": "1",
+            "audio": str(audio_path),
+            "output_dir": str(ctx.work_dir),
+            "workspace": str(ctx.workspace),
+            "node": str(ctx.work_dir),
+            "ffmpeg": str(ffmpeg),
+            "fps": f"{fps:.6f}",
+            "start": f"{start:.6f}",
+            "duration": f"{duration:.6f}",
+        }
+        ffprobe = tools.binary_path("ffprobe")
+        if ffprobe is not None:
+            values["ffprobe"] = str(ffprobe)
+        try:
+            commands = render_commands(template, values)
+        except TemplateError as exc:
+            raise ExecutionError(str(exc)) from exc
+        if video.has_audio and "{audio}" not in template:
+            ctx.log("提示: 命令模板没有引用 {audio}，本次音频输出为空")
+
+        expected = _expected_frames(video, start, duration, fps)
+        ctx.log("模板模式：结构化参数不再生效，按模板执行")
+        ctx.progress(0.0)
+        for command in commands:
+            ctx.log("执行: " + " ".join(command))
+            result = run_process(
+                command,
+                ctx,
+                on_line=FFmpegProgress(ctx, expected),
+                log_filter=FFmpegProgress.is_progress_line,
+            )
+            if result.returncode != 0:
+                raise ExecutionError(
+                    f"命令模板执行失败（退出码 {result.returncode}）\n{result.tail}"
+                )
+
+        frames = scan_frames(output_dir, fps)
+        if frames.frame_count == 0:
+            raise ExecutionError(f"命令模板执行完成，但没有生成帧序列: {output_dir}")
+        ctx.log(f"拆帧完成: {frames.frame_count} 帧 → {output_dir}")
+        audio = None
+        if audio_path.is_file() and audio_path.stat().st_size > 0:
+            audio = AudioData.from_path(audio_path)
+            ctx.log(f"音轨完成: {audio.summary()}")
+        ctx.progress(1.0)
+        return {"frames": frames, "audio": audio}
+
     def _extract_audio(
         self,
         video: VideoData,
@@ -89,8 +220,7 @@ class VideoSplitExecutor(NodeExecutor):
             return None
 
         codec = (video.audio_codec or "").lower()
-        extension = ".m4a" if codec in _MP4_AUDIO_CODECS else ".mka"
-        audio_path = ctx.work_dir / f"audio{extension}"
+        audio_path = ctx.work_dir / f"audio{_audio_extension(video)}"
         if audio_path.exists():
             audio_path.unlink()
 
@@ -137,14 +267,40 @@ REGISTRY.register(
             PortDef("frames", "帧序列", FRAME_SEQUENCE),
             PortDef("audio", "音频", AUDIO),
         ),
+        sections=("main", "command"),
         params=(
             ParamDef(id="format", label="图像格式", kind="choice", default="png", choices=choice_pairs(["png", "jpg"])),
             ParamDef(id="start", label="起始时间 (秒)", kind="float", default=0.0, minimum=0.0, step=0.1),
             ParamDef(id="duration", label="时长 (秒，0=全部)", kind="float", default=0.0, minimum=0.0, step=0.1),
+            ParamDef(
+                id="template_mode",
+                label="使用命令模板",
+                kind="bool",
+                default=False,
+                section="command",
+                help="打开后结构化参数（除图像格式）不再生效，只按模板执行。",
+            ),
+            ParamDef(
+                id="template",
+                label="命令模板",
+                kind="text",
+                multiline=True,
+                default="",
+                section="command",
+                placeholder="每行一条命令；变量：{video} {frames_pattern} {audio} {ffmpeg}",
+                help=(
+                    "每行一条命令，# 只注释当前行。\n"
+                    "常用变量：{video} {frames_pattern} {audio} {ffmpeg}\n"
+                    "其余变量与示例见 docs/architecture.md「命令模板」。"
+                ),
+            ),
         ),
         executor=VideoSplitExecutor,
         lifetime="temporary",
         color="#5b7f57",
         tools=("ffmpeg", "ffprobe"),
+        cacheable_when=lambda params: not params.get("template_mode"),
+        template_builder=default_template,
+        template_active_params=("format",),
     )
 )

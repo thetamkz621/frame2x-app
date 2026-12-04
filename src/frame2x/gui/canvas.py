@@ -16,7 +16,15 @@ from PySide6.QtGui import (
     QTransform,
     QUndoStack,
 )
-from PySide6.QtWidgets import QFrame, QGraphicsPathItem, QGraphicsView, QMenu
+from PySide6.QtWidgets import (
+    QApplication,
+    QFrame,
+    QGraphicsPathItem,
+    QGraphicsProxyWidget,
+    QGraphicsView,
+    QMenu,
+    QPlainTextEdit,
+)
 
 from ..core.data import AudioData, FrameSequence, VideoData
 from ..core.graph import (
@@ -1091,14 +1099,43 @@ class NodeCanvas(QGraphicsView):
         self.scale(1 / 1.2, 1 / 1.2)
 
     def wheelEvent(self, event) -> None:
+        editor = self._focused_text_editor(event)
+        if editor is not None:
+            QApplication.sendEvent(editor.viewport(), event)
+            event.accept()
+            return
         factor = 1.0015 ** event.angleDelta().y()
         new_scale = self.transform().m11() * factor
         if new_scale < 0.15 or new_scale > 3.5:
             return
         self.scale(factor, factor)
 
+    def _focused_text_editor(self, event):
+        """The focused multi-line editor under the cursor, if any.
+
+        Qt sends wheel events to the view before the embedded widget, so the
+        canvas would otherwise zoom while the user is trying to scroll a
+        command template.
+        """
+        proxy = self.itemAt(event.position().toPoint())
+        if not isinstance(proxy, QGraphicsProxyWidget):
+            return None
+        container = proxy.widget()
+        if container is None:
+            return None
+        local = proxy.mapFromScene(self.mapToScene(event.position().toPoint()))
+        widget = container.childAt(local.toPoint())
+        while widget is not None and widget is not container:
+            if isinstance(widget, QPlainTextEdit):
+                if widget.hasFocus() or self.scene().focusItem() is proxy:
+                    return widget
+                return None
+            widget = widget.parentWidget()
+        return None
+
     def mousePressEvent(self, event) -> None:
-        self.setFocus(Qt.FocusReason.MouseFocusReason)
+        if not isinstance(self.itemAt(event.position().toPoint()), QGraphicsProxyWidget):
+            self.setFocus(Qt.FocusReason.MouseFocusReason)
         if event.button() == Qt.MouseButton.MiddleButton:
             self._panning = True
             self._pan_origin = event.position().toPoint()
@@ -1126,11 +1163,16 @@ class NodeCanvas(QGraphicsView):
         super().mouseReleaseEvent(event)
 
     def keyPressEvent(self, event) -> None:
+        # An embedded editor owns the keyboard while it has focus: Delete must
+        # remove text, not the selected node.
+        if isinstance(self.scene().focusItem(), QGraphicsProxyWidget):
+            super().keyPressEvent(event)
+            return
         if event.key() == Qt.Key.Key_Escape:
             self.cancel_link()
             event.accept()
             return
-        if event.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
+        if event.key() == Qt.Key.Key_Delete:
             self.delete_selected()
             event.accept()
             return

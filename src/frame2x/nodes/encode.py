@@ -25,6 +25,7 @@ from ..core.registry import (
     choice_pairs,
 )
 from .common import as_float, as_int, as_str, ensure_parent, ffmpeg_common
+from .template import TemplateError, render_commands
 
 
 def _concat_escape(path: Path) -> str:
@@ -40,10 +41,65 @@ def _write_concat_file(frames: FrameSequence, fps: float, path) -> None:
     for frame in frame_paths:
         lines.append(f"file '{_concat_escape(frame)}'")
         lines.append(f"duration {duration:.8f}")
-    # the concat demuxer wants the last frame to be present twice
-    if frame_paths:
-        lines.append(f"file '{_concat_escape(frame_paths[-1])}'")
+    # Do not repeat the last frame: the concat demuxer would emit one extra
+    # frame even when the repeated entry has no duration.
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def default_template(parameters: dict, connected: set[str]) -> str:
+    """Starter command for template mode; paths stay as placeholders."""
+    codec = as_str(parameters.get("codec"), "libx265")
+    preset = as_str(parameters.get("preset"), "medium")
+    crf = max(0, min(51, as_int(parameters.get("crf"), 18)))
+    pix_fmt = as_str(parameters.get("pixel_format"), "yuv420p")
+    audio_mode = as_str(parameters.get("audio_mode"), "copy").lower()
+    output = as_str(parameters.get("output")).lower()
+
+    parts = [
+        "{ffmpeg}",
+        "-hide_banner",
+        "-nostdin",
+        "-loglevel",
+        "error",
+        "-nostats",
+        "-progress",
+        "pipe:1",
+        "-y",
+        "-f",
+        "concat",
+        "-safe",
+        "0",
+        "-i",
+        "{frames}",
+        "-r",
+        "{fps}",
+    ]
+    with_audio = "audio" in connected and audio_mode != "none"
+    if with_audio:
+        parts += ["-i", "{audio}", "-map", "0:v:0", "-map", "1:a:0"]
+        if audio_mode == "aac":
+            parts += ["-c:a", "aac", "-b:a", "192k"]
+        else:
+            parts += ["-c:a", "copy"]
+        parts += ["-t", "{duration}"]
+    else:
+        parts += ["-map", "0:v:0"]
+    parts += ["-c:v", codec]
+    if codec in {"libx265", "libx264"}:
+        parts += ["-preset", preset, "-crf", str(crf)]
+    parts += ["-pix_fmt", pix_fmt]
+    extra = as_str(parameters.get("extra_args")).strip()
+    if extra:
+        parts += extra.split()
+    if output.endswith((".mp4", ".mov", ".m4v")):
+        parts += ["-movflags", "+faststart"]
+    parts += ["{output}"]
+
+    lines = [" ".join(parts)]
+    if not with_audio:
+        audio_hint = ["-i", "{audio}", "-map", "1:a:0", "-c:a", "copy", "-t", "{duration}"]
+        lines.append("# 连接音频输入后，可加入：" + " ".join(audio_hint))
+    return "\n".join(lines)
 
 
 class EncodeExecutor(NodeExecutor):
@@ -57,6 +113,13 @@ class EncodeExecutor(NodeExecutor):
         output_value = as_str(parameters.get("output"))
         output = ctx.resolve(output_value) if output_value else ctx.workspace / "outputs" / f"{node.id}.mp4"
         ensure_parent(output)
+        fps = as_float(parameters.get("fps"), 0.0) or frames.fps or 24.0
+
+        if parameters.get("template_mode"):
+            return self._run_template(
+                parameters, ctx, ffmpeg, frames, audio_path, output, fps
+            )
+
         codec = as_str(parameters.get("codec"), "libx265")
         preset = as_str(parameters.get("preset"), "medium")
         crf = max(0, min(51, as_int(parameters.get("crf"), 18)))
@@ -64,7 +127,6 @@ class EncodeExecutor(NodeExecutor):
         audio_mode = as_str(parameters.get("audio_mode"), "copy").lower()
         if audio_mode not in {"copy", "aac"}:
             raise ExecutionError(f"未知的音频处理方式: {audio_mode}")
-        fps = as_float(parameters.get("fps"), 0.0) or frames.fps or 24.0
         if (
             audio_mode == "copy"
             and audio is not None
@@ -145,6 +207,72 @@ class EncodeExecutor(NodeExecutor):
         ctx.log(f"编码完成: {video.summary()}")
         return {"video": video}
 
+    def _run_template(
+        self,
+        parameters: dict,
+        ctx: ExecutionContext,
+        ffmpeg,
+        frames: FrameSequence,
+        audio_path,
+        output: Path,
+        fps: float,
+    ) -> dict:
+        template = as_str(parameters.get("template")).strip()
+        if not template:
+            raise ExecutionError("已启用命令模板，但模板为空")
+        if frames.frame_count == 0:
+            raise ExecutionError("帧序列为空，无法编码")
+        list_path = ctx.work_dir / "frames.ffconcat"
+        _write_concat_file(frames, fps, list_path)
+        values = {
+            "input": str(list_path),
+            "frames": str(list_path),
+            "frames_dir": str(frames.directory),
+            "frames_start": str(frames.first_number),
+            "frames_count": str(frames.frame_count),
+            "fps": f"{fps:.6f}",
+            "duration": f"{frames.frame_count / fps:.6f}",
+            "output": str(output),
+            "output_dir": str(output.parent),
+            "workspace": str(ctx.workspace),
+            "node": str(ctx.work_dir),
+            "ffmpeg": str(ffmpeg),
+        }
+        if frames.pattern:
+            values["frames_pattern"] = str(frames.directory / frames.pattern)
+        if audio_path is not None:
+            values["audio"] = str(audio_path)
+        ffprobe = tools.binary_path("ffprobe")
+        if ffprobe is not None:
+            values["ffprobe"] = str(ffprobe)
+        try:
+            commands = render_commands(template, values)
+        except TemplateError as exc:
+            raise ExecutionError(str(exc)) from exc
+        if audio_path is not None and "{audio}" not in template:
+            ctx.log("提示: 已连接音频输入，但命令模板没有引用 {audio}")
+
+        ctx.log("模板模式：结构化编码参数不再生效，按模板执行")
+        ctx.progress(0.0)
+        for command in commands:
+            ctx.log("执行: " + " ".join(command))
+            result = run_process(
+                command,
+                ctx,
+                on_line=FFmpegProgress(ctx, frames.frame_count),
+                log_filter=FFmpegProgress.is_progress_line,
+            )
+            if result.returncode != 0:
+                raise ExecutionError(
+                    f"命令模板执行失败（退出码 {result.returncode}）\n{result.tail}"
+                )
+        if not output.is_file() or output.stat().st_size == 0:
+            raise ExecutionError(f"命令模板执行完成，但没有生成有效文件: {output}")
+        video = VideoData.from_path(output)
+        ctx.progress(1.0)
+        ctx.log(f"编码完成: {video.summary()}")
+        return {"video": video}
+
 
 REGISTRY.register(
     NodeDefinition(
@@ -157,7 +285,7 @@ REGISTRY.register(
             PortDef("audio", "音频输入", AUDIO, optional=True, section="audio"),
         ),
         outputs=(PortDef("video", "视频", VIDEO),),
-        sections=("video", "audio"),
+        sections=("video", "audio", "command"),
         params=(
             ParamDef(
                 id="output",
@@ -201,10 +329,35 @@ REGISTRY.register(
             ),
             ParamDef(id="fps", label="帧率覆盖 (0=自动)", kind="float", default=0.0, minimum=0.0, step=0.001),
             ParamDef(id="extra_args", label="额外参数", kind="text", default="", placeholder="例如 -tune animation"),
+            ParamDef(
+                id="template_mode",
+                label="使用命令模板",
+                kind="bool",
+                default=False,
+                section="command",
+                help="打开后除输出路径外，结构化参数不再生效，只按模板执行。",
+            ),
+            ParamDef(
+                id="template",
+                label="命令模板",
+                kind="text",
+                multiline=True,
+                default="",
+                section="command",
+                placeholder="每行一条命令；变量：{frames} {audio} {output} {ffmpeg}",
+                help=(
+                    "每行一条命令，# 只注释当前行。\n"
+                    "常用变量：{frames} {audio} {output} {ffmpeg}\n"
+                    "其余变量与示例见 docs/architecture.md「命令模板」。"
+                ),
+            ),
         ),
         executor=EncodeExecutor,
         lifetime="persistent",
         color="#4f7a80",
         tools=("ffmpeg", "ffprobe"),
+        cacheable_when=lambda params: not params.get("template_mode"),
+        template_builder=default_template,
+        template_active_params=("output",),
     )
 )
