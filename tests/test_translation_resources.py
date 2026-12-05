@@ -14,6 +14,57 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 import update_translations as tool
 
+CHANGED_SOURCE = """<?xml version="1.0" encoding="utf-8"?>
+<TS version="2.1" language="en_US">
+    <context>
+        <name>Demo</name>
+        <message>
+            <location filename="../demo.py" line="12"/>
+            <source>输入视频</source>
+            <oldsource>视频输入</oldsource>
+            <translation type="unfinished">Video input</translation>
+        </message>
+    </context>
+</TS>
+"""
+
+REWORDED_WITHOUT_OLDSOURCE = """<?xml version="1.0" encoding="utf-8"?>
+<TS version="2.1" language="en_US">
+    <context>
+        <name>Demo</name>
+        <message>
+            <location filename="../demo.py" line="12"/>
+            <source>输入视频</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>视频输入</source>
+            <translation type="vanished">Video input</translation>
+        </message>
+    </context>
+</TS>
+"""
+
+OBSOLETE_SOURCE = """<?xml version="1.0" encoding="utf-8"?>
+<TS version="2.1" language="en_US">
+    <context>
+        <name>Demo</name>
+        <message>
+            <source>还在用</source>
+            <translation>Still used</translation>
+        </message>
+        <message>
+            <source>已删除</source>
+            <translation type="vanished">Removed</translation>
+        </message>
+        <message>
+            <source>已改名</source>
+            <translation>Renamed</translation>
+        </message>
+    </context>
+</TS>
+"""
+
 
 def test_no_unfinished_or_empty_translations():
     _translations, problems = tool.load_translations()
@@ -21,29 +72,111 @@ def test_no_unfinished_or_empty_translations():
     assert problems == []
 
 
-def test_every_gui_message_has_a_translation():
-    translations, _problems = tool.load_translations()
-
-    missing = [
-        f"[{context}] {source!r}"
-        for context, source in tool.gui_messages()
-        if (context, source) not in translations
-    ]
-
-    assert missing == []
+def test_every_gui_message_is_in_the_table():
+    assert tool.missing_gui_problems(tool.read_messages(), tool.gui_messages()) == []
 
 
-def test_every_core_message_has_a_translation():
-    from frame2x.core.i18n_en import ENGLISH
+def test_no_obsolete_entries():
+    assert tool.obsolete_problems(tool.read_messages(), tool.gui_messages()) == []
 
-    missing = [
-        source
-        for source in tool.core_messages()
-        if source not in ENGLISH or not ENGLISH[source].strip()
-    ]
 
-    assert missing == []
+def test_core_table_matches_the_sources():
+    assert tool.core_problems() == []
+
+
+def test_node_text_catalog_matches_the_sources():
+    assert tool.node_text_problems() == []
 
 
 def test_script_check_mode_passes():
     assert tool.main(["--check"]) == 0
+
+
+def test_unfinished_entry_reports_the_previous_wording(tmp_path):
+    path = tmp_path / "demo_en.ts"
+    path.write_text(CHANGED_SOURCE, encoding="utf-8")
+
+    _translations, problems = tool.load_translations(path)
+
+    assert problems == [
+        (
+            "未翻译: [Demo] '输入视频'，旧原文 '视频输入'，现有译文 'Video input'，"
+            "位置 ../demo.py:12"
+        )
+    ]
+
+
+def test_unfinished_entry_without_oldsource_points_at_a_vanished_entry(tmp_path):
+    path = tmp_path / "demo_en.ts"
+    path.write_text(REWORDED_WITHOUT_OLDSOURCE, encoding="utf-8")
+
+    _translations, problems = tool.load_translations(path)
+
+    assert problems == [
+        (
+            "未翻译: [Demo] '输入视频'，旧原文可能是 '视频输入'，可参考译文 'Video input'，"
+            "位置 ../demo.py:12"
+        )
+    ]
+
+
+def test_obsolete_entries_are_reported(tmp_path):
+    path = tmp_path / "demo_en.ts"
+    path.write_text(OBSOLETE_SOURCE, encoding="utf-8")
+    sources = [tool.SourceMessage("Demo", "还在用", "src/frame2x/gui/demo.py", 3)]
+
+    assert tool.obsolete_problems(tool.read_messages(path), sources) == [
+        "已废弃（源码中已删除）: [Demo] '已删除'，现有译文 'Removed'",
+        "源码中已不存在: [Demo] '已改名'，现有译文 'Renamed'",
+    ]
+
+
+def test_missing_gui_entry_reports_its_location():
+    sources = [tool.SourceMessage("Demo", "新文案", "src/frame2x/gui/demo.py", 7)]
+
+    assert tool.missing_gui_problems([], sources) == [
+        "缺少 Qt 翻译: [Demo] '新文案'（位置 src/frame2x/gui/demo.py:7）"
+    ]
+
+
+def test_reworded_core_message_points_at_the_previous_wording():
+    problems = tool.core_problems(
+        literals=["拆分后编码"],
+        english={"拆分并编码": "Split and encode"},
+        mentions=set(),
+    )
+
+    assert problems == [
+        "缺少核心翻译: '拆分后编码'（旧原文可能是 '拆分并编码' → 'Split and encode'）",
+        "核心翻译未使用（原文已改或已删）: '拆分并编码' → 'Split and encode'",
+    ]
+
+
+def test_core_message_reached_through_a_variable_is_not_unused():
+    problems = tool.core_problems(
+        literals=["缓存"],
+        english={"缓存": "Cache", "视频输入": "Video input"},
+        mentions={"视频输入"},
+    )
+
+    assert problems == []
+
+
+def test_empty_core_translation_is_reported():
+    problems = tool.core_problems(literals=["缓存"], english={"缓存": "  "}, mentions=set())
+
+    assert problems == ["核心翻译为空: '缓存'"]
+
+
+def test_node_text_catalog_reports_missing_and_orphan_entries():
+    problems = tool.node_text_problems(
+        catalog=["在用文案", "孤儿文案"],
+        live={"在用文案", "新增文案"},
+        mentions={"在用文案"},
+        translations={("NodeText", "孤儿文案"): "Orphan"},
+    )
+
+    assert problems == [
+        "NodeText 目录缺少条目: '新增文案'（注册表或预设在用）",
+        "NodeText 目录孤儿条目: '孤儿文案' → 'Orphan'",
+    ]

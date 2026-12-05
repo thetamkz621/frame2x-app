@@ -14,17 +14,25 @@ The script keeps three things in sync:
 * the compiled .qm resource in the user data directory
 
 It exits with a non-zero status when a message is untranslated, when a
-tr()/self.tr() literal has no entry, or when a tool is missing.
+tr()/self.tr() literal has no entry, when a translation outlives its source
+text, or when a tool is missing. Problems name the previous source text and
+the existing translation whenever they are known, so a reworded source string
+can be matched with the translation it replaces.
 """
 
 from __future__ import annotations
 
 import argparse
 import ast
+import difflib
+import json
+import re
 import shutil
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
+from collections.abc import Iterable
+from dataclasses import dataclass
 from importlib.util import find_spec
 from pathlib import Path
 
@@ -32,7 +40,18 @@ ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src"
 GUI_DIR = SRC / "frame2x" / "gui"
 TS_PATH = GUI_DIR / "i18n" / "frame2x_en.ts"
+PRESET_DIR = ROOT / "presets"
+GROUP_PRESET_DIR = PRESET_DIR / "groups"
 LANGUAGE = "en"
+CATALOG_MODULE = "node_text.py"
+CORE_TABLE_MODULE = "i18n_en.py"
+# GUI modules import the core translator under an alias; a bare tr() there
+# would be extracted by lupdate into an unnamed context.
+CORE_TR_NAMES = frozenset({"tr", "core_tr"})
+CJK = re.compile(r"[\u4e00-\u9fff]")
+# Short Chinese strings score low in difflib, so keep the cutoff modest; the
+# candidate pools only hold entries the current sources no longer produce.
+SIMILARITY = 0.5
 
 sys.path.insert(0, str(SRC))
 
@@ -120,25 +139,142 @@ def compile_resource() -> Path | None:
     return target
 
 
-def load_translations() -> tuple[dict[tuple[str, str], str], list[str]]:
-    """Return finished (context, source) translations plus problem messages."""
-    root = ET.parse(TS_PATH).getroot()
-    translations: dict[tuple[str, str], str] = {}
-    problems: list[str] = []
+@dataclass(frozen=True)
+class Message:
+    """One <message> entry of a .ts file."""
+
+    context: str
+    source: str
+    translation: str
+    status: str  # finished | unfinished | vanished | empty
+    old_source: str = ""
+    location: str = ""
+
+
+@dataclass(frozen=True)
+class SourceMessage:
+    """A translation call found in the GUI sources."""
+
+    context: str
+    source: str
+    path: str
+    line: int
+
+
+def describe(message: Message, previous: Message | None = None) -> str:
+    """Render a message with everything needed to match it with its source.
+
+    *previous* stands in for a missing <oldsource>: lupdate only fills that in
+    when its similar-text heuristic fires, which it does not always do.
+    """
+    parts = [f"[{message.context}] {message.source!r}"]
+    if message.old_source:
+        parts.append(f"旧原文 {message.old_source!r}")
+    elif previous is not None:
+        parts.append(f"旧原文可能是 {previous.source!r}")
+    if message.translation:
+        parts.append(f"现有译文 {message.translation!r}")
+    elif previous is not None and previous.translation:
+        parts.append(f"可参考译文 {previous.translation!r}")
+    if message.location:
+        parts.append(f"位置 {message.location}")
+    return "，".join(parts)
+
+
+def previous_wording(message: Message, vanished: list[Message]) -> Message | None:
+    """The vanished entry a reworded message most likely replaces."""
+    if message.old_source or not vanished:
+        return None
+    pool = [item for item in vanished if item.context == message.context] or vanished
+    close = difflib.get_close_matches(
+        message.source, [item.source for item in pool], n=1, cutoff=SIMILARITY
+    )
+    if not close:
+        return None
+    return next(item for item in pool if item.source == close[0])
+
+
+def read_messages(path: Path = TS_PATH) -> list[Message]:
+    """Parse every message of a .ts file, keeping lupdate's own annotations."""
+    root = ET.parse(path).getroot()
+    messages: list[Message] = []
     for context in root.findall("context"):
         name = (context.findtext("name") or "").strip()
-        if not name:
+        for element in context.findall("message"):
+            translation = element.find("translation")
+            text = (translation.text or "").strip() if translation is not None else ""
+            kind = (translation.get("type") or "") if translation is not None else ""
+            if kind == "vanished":
+                status = "vanished"
+            elif kind == "unfinished":
+                status = "unfinished"
+            elif not text:
+                status = "empty"
+            else:
+                status = "finished"
+            location = element.find("location")
+            where = ""
+            if location is not None:
+                where = f"{location.get('filename', '')}:{location.get('line', '')}"
+            messages.append(
+                Message(
+                    context=name,
+                    source=element.findtext("source") or "",
+                    translation=text,
+                    status=status,
+                    old_source=element.findtext("oldsource") or "",
+                    location=where,
+                )
+            )
+    return messages
+
+
+def load_translations(path: Path = TS_PATH) -> tuple[dict[tuple[str, str], str], list[str]]:
+    """Return finished (context, source) translations plus problem messages."""
+    messages = read_messages(path)
+    vanished = [message for message in messages if message.status == "vanished"]
+    translations: dict[tuple[str, str], str] = {}
+    problems: list[str] = []
+    for message in messages:
+        if not message.context:
             problems.append("未命名 context（应使用 core_tr() 等别名，避免 lupdate 误提取）")
-            continue
-        for message in context.findall("message"):
-            source = message.findtext("source") or ""
-            element = message.find("translation")
-            text = (element.text or "").strip() if element is not None else ""
-            if element is None or element.get("type") == "unfinished" or not text:
-                problems.append(f"未翻译: [{name}] {source!r}")
-                continue
-            translations[(name, source)] = text
+        elif message.status == "finished":
+            translations[(message.context, message.source)] = message.translation
+        elif message.status != "vanished":
+            previous = previous_wording(message, vanished)
+            problems.append(f"未翻译: {describe(message, previous)}")
     return translations, problems
+
+
+def missing_gui_problems(
+    messages: list[Message], sources: list[SourceMessage]
+) -> list[str]:
+    """Report translation calls that have no entry in the .ts file at all."""
+    present = {(message.context, message.source) for message in messages}
+    return [
+        f"缺少 Qt 翻译: [{item.context}] {item.source!r}（位置 {item.path}:{item.line}）"
+        for item in sources
+        if (item.context, item.source) not in present
+    ]
+
+
+def obsolete_problems(messages: list[Message], sources: list[SourceMessage]) -> list[str]:
+    """Report translations whose source text is gone from the code.
+
+    lupdate marks a deleted string as vanished and keeps its translation; a
+    stale entry is one that no translation call produces any more, for example
+    because the .ts file was edited by hand.
+    """
+    known = {(item.context, item.source) for item in sources}
+    problems: list[str] = []
+    for message in messages:
+        if not message.context:
+            continue
+        if message.status == "vanished":
+            problems.append(f"已废弃（源码中已删除）: {describe(message)}")
+        elif (message.context, message.source) not in known:
+            problems.append(f"源码中已不存在: {describe(message)}")
+    return problems
 
 
 def _literal(node: ast.AST) -> str:
@@ -150,9 +286,10 @@ def _literal(node: ast.AST) -> str:
 class _GuiVisitor(ast.NodeVisitor):
     """Collect Qt translation calls together with their context."""
 
-    def __init__(self) -> None:
+    def __init__(self, path: str) -> None:
+        self.path = path
         self.contexts: list[str] = []
-        self.found: list[tuple[str, str]] = []
+        self.found: list[SourceMessage] = []
 
     def visit_ClassDef(self, node: ast.ClassDef) -> None:
         self.contexts.append(node.name)
@@ -180,28 +317,31 @@ class _GuiVisitor(ast.NodeVisitor):
         if source_node is not None:
             source = _literal(source_node)
             if source:
-                self.found.append((context, source))
+                self.found.append(SourceMessage(context, source, self.path, node.lineno))
         self.generic_visit(node)
 
 
-def gui_messages() -> list[tuple[str, str]]:
-    found: list[tuple[str, str]] = []
+def gui_messages() -> list[SourceMessage]:
+    """Every translation call in the GUI sources, deduplicated."""
+    found: dict[tuple[str, str], SourceMessage] = {}
     for path in gui_sources():
-        visitor = _GuiVisitor()
+        visitor = _GuiVisitor(str(path.relative_to(ROOT)))
         visitor.visit(ast.parse(path.read_text(encoding="utf-8")))
-        found.extend(visitor.found)
-    return found
+        for item in visitor.found:
+            found.setdefault((item.context, item.source), item)
+    return list(found.values())
 
 
 def core_messages() -> list[str]:
+    """Source strings passed to the core translator, GUI aliases included."""
     keys: list[str] = []
-    for path in SRC.rglob("*.py"):
+    for path in sorted(SRC.rglob("*.py")):
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for node in ast.walk(tree):
             if (
                 isinstance(node, ast.Call)
                 and isinstance(node.func, ast.Name)
-                and node.func.id == "tr"
+                and node.func.id in CORE_TR_NAMES
                 and node.args
             ):
                 source = _literal(node.args[0])
@@ -210,19 +350,174 @@ def core_messages() -> list[str]:
     return keys
 
 
-def verify() -> list[str]:
-    translations, problems = load_translations()
-    for context, source in gui_messages():
-        if (context, source) not in translations:
-            problems.append(f"缺少 Qt 翻译: [{context}] {source!r}")
+def _string_literals(paths: Iterable[Path]) -> set[str]:
+    """Every string literal in the given modules, implicit joins resolved."""
+    literals: set[str] = set()
+    for path in paths:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                literals.add(node.value)
+    return literals
 
-    from frame2x.core.i18n_en import ENGLISH
 
-    for source in core_messages():
-        if source not in ENGLISH:
-            problems.append(f"缺少核心翻译: {source!r}")
-        elif not ENGLISH[source].strip():
+def _preset_strings() -> set[str]:
+    strings: set[str] = set()
+
+    def walk(value: object) -> None:
+        if isinstance(value, str):
+            strings.add(value)
+        elif isinstance(value, dict):
+            for item in value.values():
+                walk(item)
+        elif isinstance(value, list):
+            for item in value:
+                walk(item)
+
+    for path in sorted(PRESET_DIR.rglob("*.json")):
+        walk(json.loads(path.read_text(encoding="utf-8")))
+    return strings
+
+
+def core_sources() -> list[Path]:
+    return [
+        *sorted((SRC / "frame2x" / "core").rglob("*.py")),
+        *sorted((SRC / "frame2x" / "nodes").rglob("*.py")),
+        SRC / "frame2x" / "tools.py",
+    ]
+
+
+def core_mentions() -> set[str]:
+    """Strings that may reach tr() dynamically, such as node or format labels."""
+    return _string_literals(core_sources()) | _preset_strings()
+
+
+def catalog_mentions() -> set[str]:
+    """Strings anywhere in the sources that node_text.translate() may receive."""
+    paths = [
+        path
+        for path in sorted(SRC.rglob("*.py"))
+        if path.name not in {CATALOG_MODULE, CORE_TABLE_MODULE}
+    ]
+    return _string_literals(paths) | _preset_strings()
+
+
+def core_problems(
+    literals: Iterable[str] | None = None,
+    english: dict[str, str] | None = None,
+    mentions: set[str] | None = None,
+) -> list[str]:
+    """Check the core table and point at the previous wording of a changed string.
+
+    A key that no tr() literal produces is only reported when its text is gone
+    from the core sources as well, because labels reach tr() as variables.
+    """
+    used = set(core_messages() if literals is None else literals)
+    if english is None:
+        from frame2x.core.i18n_en import ENGLISH
+
+        english = ENGLISH
+    if mentions is None:
+        mentions = core_mentions()
+
+    unused = [key for key in english if key not in used and key not in mentions]
+
+    problems: list[str] = []
+    for source in sorted(used):
+        if source not in english:
+            close = difflib.get_close_matches(source, unused, n=2, cutoff=SIMILARITY)
+            hint = ""
+            if close:
+                pairs = "、".join(f"{key!r} → {english[key]!r}" for key in close)
+                hint = f"（旧原文可能是 {pairs}）"
+            problems.append(f"缺少核心翻译: {source!r}{hint}")
+        elif not english[source].strip():
             problems.append(f"核心翻译为空: {source!r}")
+    problems.extend(
+        f"核心翻译未使用（原文已改或已删）: {key!r} → {english[key]!r}" for key in unused
+    )
+    return problems
+
+
+def node_text_catalog() -> list[str]:
+    """Entries of the NodeText catalog, parsed without importing Qt."""
+    tree = ast.parse((GUI_DIR / CATALOG_MODULE).read_text(encoding="utf-8"))
+    entries: list[str] = []
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "QT_TRANSLATE_NOOP"
+            and len(node.args) >= 2
+            and _literal(node.args[0]) == "NodeText"
+        ):
+            source = _literal(node.args[1])
+            if source:
+                entries.append(source)
+    return entries
+
+
+def node_text_live() -> set[str]:
+    """Strings the node registry and the built-in group presets display."""
+    from frame2x import nodes  # noqa: F401  (registers the built-in nodes)
+    from frame2x.core.groups import load_group_preset
+    from frame2x.core.registry import REGISTRY
+
+    strings: set[str] = set()
+    for definition in REGISTRY.all():
+        strings.update({definition.label, definition.category, definition.description})
+        for port in (*definition.inputs, *definition.outputs):
+            strings.add(port.label)
+        for param in definition.params:
+            strings.update({param.label, param.placeholder, param.file_filter, param.help})
+            for label, _value in param.resolved_choices():
+                strings.add(label)
+    for path in sorted(GROUP_PRESET_DIR.glob("*.json")):
+        preset = load_group_preset(path)
+        for group in preset.groups:
+            strings.update({group.label, group.description})
+            strings.update(endpoint.label for endpoint in group.inputs)
+            strings.update(endpoint.label for endpoint in group.outputs)
+    return {text for text in strings if text and CJK.search(text)}
+
+
+def node_text_problems(
+    catalog: Iterable[str] | None = None,
+    live: set[str] | None = None,
+    mentions: set[str] | None = None,
+    translations: dict[tuple[str, str], str] | None = None,
+) -> list[str]:
+    """Check the NodeText catalog in both directions.
+
+    A missing entry leaves node metadata untranslated, and an orphan entry
+    keeps the previous wording of a string that was reworded or dropped.
+    """
+    entries = list(node_text_catalog() if catalog is None else catalog)
+    live = node_text_live() if live is None else live
+    mentions = catalog_mentions() if mentions is None else mentions
+    if translations is None:
+        translations, _ = load_translations()
+
+    problems = [
+        f"NodeText 目录缺少条目: {source!r}（注册表或预设在用）"
+        for source in sorted(live - set(entries))
+    ]
+    for source in entries:
+        if source in live or source in mentions:
+            continue
+        english = translations.get(("NodeText", source), "")
+        problems.append(f"NodeText 目录孤儿条目: {source!r} → {english!r}")
+    return problems
+
+
+def verify() -> list[str]:
+    messages = read_messages()
+    sources = gui_messages()
+    translations, problems = load_translations()
+    problems += missing_gui_problems(messages, sources)
+    problems += obsolete_problems(messages, sources)
+    problems += core_problems()
+    problems += node_text_problems(translations=translations)
     return problems
 
 
