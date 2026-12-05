@@ -267,6 +267,31 @@ class Scheduler:
             }
             self.hooks.state(node_id, NodeState.QUEUED, "等待执行")
 
+        history_error_reported = False
+
+        def write_history_progress() -> None:
+            nonlocal history_error_reported
+            if history_store is None or history_error_reported:
+                return
+            try:
+                history = self._build_history(
+                    self._run_id,
+                    "running",
+                    "",
+                    started_wall,
+                    time.time(),
+                    order,
+                    records,
+                    contexts,
+                    subset,
+                )
+                history_store.save(history, final=False)
+            except (OSError, TypeError, ValueError) as exc:
+                history_error_reported = True
+                self.hooks.emit_log("", "历史", f"写入运行中历史失败: {exc}")
+
+        write_history_progress()
+
         deps: dict[str, set[str]] = {node_id: set() for node_id in selected}
         dependents: dict[str, list[str]] = {node_id: [] for node_id in selected}
         for edge in subset.edges:
@@ -415,6 +440,7 @@ class Scheduler:
                             node_id, record.label, f"命中输出缓存（{key[:12]}），跳过执行"
                         )
                         progressed = True
+                        write_history_progress()
                         continue
                     node_keys[node_id] = key
                     if key:
@@ -519,6 +545,8 @@ class Scheduler:
                         record.message = summarize_outputs(record.outputs) or "完成"
                         self.hooks.progress(node_id, 1.0)
                         self.hooks.state(node_id, NodeState.SUCCEEDED, record.message)
+
+                write_history_progress()
 
         active = artifacts.active()
         if active:

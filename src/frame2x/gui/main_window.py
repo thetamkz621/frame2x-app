@@ -84,6 +84,10 @@ class MainWindow(QMainWindow):
         self.session = SessionStore(self.workspace)
         self._stale_session = self.session.read()
         self.session.start()
+        try:
+            self._stale_runs = HistoryStore(self.workspace).mark_stale_running()
+        except OSError:
+            self._stale_runs = 0
         self._current_path: Path | None = None
         self._dirty = False
         self._running = False
@@ -140,6 +144,9 @@ class MainWindow(QMainWindow):
                 self._stale_session.workspace,
             )
             self._show_hint("上次未正常退出；详情见日志", "warning")
+        if self._stale_runs:
+            LOGGER.warning("已将 %d 条未完成的执行历史标记为中断", self._stale_runs)
+            self._show_hint("上次运行记录已标记为中断", "warning")
         failure_store = FailureStore(self.workspace)
         try:
             failure_store.prune()

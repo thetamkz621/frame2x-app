@@ -9,6 +9,7 @@ from pathlib import Path
 
 from . import __version__, nodes, tools  # noqa: F401  (registers built-in nodes)
 from .core.graph import GraphError, WorkflowGraph
+from .core.history import HistoryStore
 from .core.logging import LOGGER, install_excepthooks, setup_logging
 from .core.registry import REGISTRY
 from .core.scheduler import Scheduler, SchedulerHooks
@@ -111,6 +112,13 @@ def main(argv: list[str] | None = None) -> int:
         not args.no_cache,
         not args.no_history,
     )
+    try:
+        stale_runs = HistoryStore(workspace).mark_stale_running()
+    except OSError as exc:
+        stale_runs = 0
+        LOGGER.warning("标记中断历史失败: %s", exc)
+    if stale_runs:
+        LOGGER.warning("已将 %d 条未完成的执行历史标记为中断", stale_runs)
     session = SessionStore(workspace)
     stale = session.read()
     if stale is not None:

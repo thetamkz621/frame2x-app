@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import os
 import threading
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -270,14 +271,32 @@ class HistoryStore:
         self.max_runs = history_max_runs() if max_runs is None else max(0, int(max_runs))
 
     # ------------------------------------------------------------------ write
-    def save(self, history: RunHistory) -> Path:
+    def save(self, history: RunHistory, *, final: bool = True) -> Path:
         with self._lock:
             self.root.mkdir(parents=True, exist_ok=True)
             path = self.root / f"{history.run_id}.json"
             self._write(path, history.to_dict())
-            self._mark_overwritten(history)
-            self._prune()
+            if final:
+                self._mark_overwritten(history)
+                self._prune()
             return path
+
+    def mark_stale_running(self) -> int:
+        """Mark records left in the running state by a previous process."""
+        changed = 0
+        with self._lock:
+            if not self.root.is_dir():
+                return 0
+            for path in self.root.glob("*.json"):
+                payload = self._read(path)
+                if payload is None or payload.get("state") != "running":
+                    continue
+                payload["state"] = "interrupted"
+                payload["ended_at"] = time.time()
+                payload["error"] = payload.get("error") or "上次运行未正常结束"
+                self._write(path, payload)
+                changed += 1
+        return changed
 
     def _mark_overwritten(self, history: RunHistory) -> None:
         """Flag older artefacts whose path the new run has replaced."""

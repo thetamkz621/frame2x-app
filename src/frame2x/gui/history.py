@@ -40,6 +40,7 @@ STATE_LABELS = {
     "failed": "失败",
     "blocked": "已阻断",
     "cancelled": "已取消",
+    "interrupted": "已中断",
 }
 STATUS_LABELS = {
     AVAILABLE: "可用",

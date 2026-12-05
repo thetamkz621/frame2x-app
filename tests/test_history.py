@@ -309,3 +309,41 @@ def test_scheduler_keeps_only_recent_run_directories(tmp_path):
     assert oldest is not None
     assert oldest.records[0].artifacts[0].status == RELEASED
     assert oldest.records[0].artifacts[0].reason == "run-cleanup"
+
+
+def test_mark_stale_running_history(tmp_path):
+    store = HistoryStore(tmp_path)
+    path = tmp_path / "out.bin"
+    history = make_run("running-run", make_artifact(path), state="running")
+    store.save(history, final=False)
+
+    assert store.mark_stale_running() == 1
+
+    loaded = store.load("running-run")
+    assert loaded is not None
+    assert loaded.state == "interrupted"
+    assert loaded.error == "上次运行未正常结束"
+    assert loaded.records[0].state == "running"
+    assert loaded.records[0].artifacts[0].status == AVAILABLE
+
+
+def test_scheduler_writes_running_history_before_final_save(tmp_path, monkeypatch):
+    calls: list[str] = []
+    registry = build_registry(calls)
+    graph = WorkflowGraph()
+    graph.add_node("task", node_id="a")
+    states: list[tuple[str, bool]] = []
+    original_save = HistoryStore.save
+
+    def capture_save(self, history, *, final=True):
+        states.append((history.state, final))
+        return original_save(self, history, final=final)
+
+    monkeypatch.setattr(HistoryStore, "save", capture_save)
+    report = Scheduler(registry=registry, workspace=tmp_path).run(graph)
+
+    assert ("running", False) in states
+    assert states[-1][0] == "succeeded"
+    assert states[-1][1] is True
+    loaded = HistoryStore(tmp_path).load(report.run_id)
+    assert loaded is not None and loaded.state == "succeeded"
