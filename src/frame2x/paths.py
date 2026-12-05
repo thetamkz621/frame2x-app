@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 SETTINGS_FILENAME = "settings.json"
+LOGS_DIRNAME = "logs"
 
 
 def user_data_root() -> Path:
@@ -25,6 +26,15 @@ def settings_path() -> Path:
     if override:
         return Path(override).expanduser()
     return user_data_root() / SETTINGS_FILENAME
+
+
+def logs_dir() -> Path:
+    """Directory for application logs; FRAME2X_LOG_DIR may override it."""
+    override = os.environ.get("FRAME2X_LOG_DIR")
+    root = Path(override).expanduser() if override else user_data_root() / LOGS_DIRNAME
+    root = root.resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    return root
 
 
 def ensure_workspace(root: str | Path) -> Path:

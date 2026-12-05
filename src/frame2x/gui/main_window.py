@@ -38,8 +38,10 @@ from ..core.groups import (
     save_group_preset,
 )
 from ..core.history import DELETED, HistoryStore
+from ..core.logging import LOGGER, log_environment, set_crash_callback
 from ..core.registry import REGISTRY
 from ..core.scheduler import NodeState, RunReport, Scheduler, SchedulerHooks
+from ..core.session import SessionStore
 from ..core.settings import Settings, SettingsError, SettingsStore, workspace_path
 from ..paths import default_workspace, ensure_workspace
 from . import theme
@@ -79,6 +81,9 @@ class MainWindow(QMainWindow):
             if selected_workspace is not None
             else default_workspace()
         )
+        self.session = SessionStore(self.workspace)
+        self._stale_session = self.session.read()
+        self.session.start()
         self._current_path: Path | None = None
         self._dirty = False
         self._running = False
@@ -121,11 +126,20 @@ class MainWindow(QMainWindow):
         self._create_log_dock()
         self._create_preview_dock()
         self._create_status_bar()
+        set_crash_callback(self._schedule_crash_dialog)
         self._update_title()
         self._print_environment()
         self._update_hint()
         if not self._environment_report.ok:
             self._show_hint("外部工具、模型或设置未就绪；可在「编辑 → 设置…」中检查", "warning")
+        if self._stale_session is not None:
+            LOGGER.warning(
+                "上次未正常退出: pid=%s started_at=%s workspace=%s",
+                self._stale_session.pid,
+                self._stale_session.started_at,
+                self._stale_session.workspace,
+            )
+            self._show_hint("上次未正常退出；详情见日志", "warning")
         failure_store = FailureStore(self.workspace)
         try:
             failure_store.prune()
@@ -570,6 +584,7 @@ class MainWindow(QMainWindow):
         self._append_log("环境", f"设置文件: {report.settings_path}")
         self._append_log("环境", f"工作区: {self.workspace}")
         self._environment_report = report
+        log_environment(self.workspace, report)
 
     # ------------------------------------------------------------------ run
     def run_all(self) -> None:
@@ -1233,6 +1248,37 @@ class MainWindow(QMainWindow):
                 failures += 1
         return failures
 
+    # ------------------------------------------------------------------ crash
+    def _schedule_crash_dialog(self, path: Path) -> None:
+        if threading.current_thread() is not threading.main_thread():
+            LOGGER.error("崩溃发生在工作线程，日志: %s", path)
+            return
+        QTimer.singleShot(0, lambda: self._show_crash(path))
+
+    def _show_crash(self, path: Path | None) -> None:
+        if path is None:
+            QMessageBox.critical(self, "错误", "发生未处理错误，但无法写入崩溃日志。")
+            return
+        from PySide6.QtCore import QUrl
+        from PySide6.QtGui import QDesktopServices
+
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Critical)
+        box.setWindowTitle("frame2x-app 发生错误")
+        box.setText("程序遇到未处理的错误，已写入崩溃日志。")
+        box.setInformativeText(str(path))
+        open_button = box.addButton("打开日志目录", QMessageBox.ButtonRole.ActionRole)
+        copy_button = box.addButton("复制诊断信息", QMessageBox.ButtonRole.ActionRole)
+        box.addButton(QMessageBox.StandardButton.Close)
+        box.exec()
+        if box.clickedButton() is open_button:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(path.parent)))
+        elif box.clickedButton() is copy_button:
+            try:
+                QApplication.clipboard().setText(path.read_text(encoding="utf-8"))
+            except OSError:
+                pass
+
     # ------------------------------------------------------------------ misc
     def _show_about(self) -> None:
         QMessageBox.about(
@@ -1260,4 +1306,7 @@ class MainWindow(QMainWindow):
         if not self._maybe_save():
             event.ignore()
             return
+        set_crash_callback(None)
+        self.session.finish()
+        LOGGER.info("main window closed")
         event.accept()

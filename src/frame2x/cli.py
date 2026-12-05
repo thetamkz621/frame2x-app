@@ -9,8 +9,10 @@ from pathlib import Path
 
 from . import __version__, nodes, tools  # noqa: F401  (registers built-in nodes)
 from .core.graph import GraphError, WorkflowGraph
+from .core.logging import LOGGER, install_excepthooks, setup_logging
 from .core.registry import REGISTRY
 from .core.scheduler import Scheduler, SchedulerHooks
+from .core.session import SessionStore
 from .core.settings import Settings, SettingsError, SettingsStore, workspace_path
 from .paths import default_workspace, ensure_workspace
 
@@ -61,6 +63,8 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    setup_logging()
+    install_excepthooks()
     args = build_parser().parse_args(argv)
     if args.check_env:
         report = tools.check_environment(refresh=True)
@@ -99,6 +103,24 @@ def main(argv: list[str] | None = None) -> int:
         workspace = ensure_workspace(selected) if selected is not None else default_workspace()
     workers = args.workers if args.workers is not None else settings.runtime.cpu_workers
 
+    LOGGER.info(
+        "workflow=%s workspace=%s workers=%s cache=%s history=%s",
+        args.workflow,
+        workspace,
+        workers,
+        not args.no_cache,
+        not args.no_history,
+    )
+    session = SessionStore(workspace)
+    stale = session.read()
+    if stale is not None:
+        LOGGER.warning(
+            "上次未正常退出: pid=%s started_at=%s workspace=%s",
+            stale.pid,
+            stale.started_at,
+            stale.workspace,
+        )
+    session.start()
     hooks = SchedulerHooks(log=None if args.quiet else _log)
     scheduler = Scheduler(
         registry=REGISTRY,
@@ -110,23 +132,27 @@ def main(argv: list[str] | None = None) -> int:
     )
     targets = args.target or graph.terminal_nodes()
     try:
-        report = scheduler.run(
-            graph, targets=args.target, force=targets if args.force else ()
-        )
-    except GraphError as exc:
-        print(f"工作流无效:\n{exc}", file=sys.stderr)
-        return 2
+        try:
+            report = scheduler.run(
+                graph, targets=args.target, force=targets if args.force else ()
+            )
+        except GraphError as exc:
+            print(f"工作流无效:\n{exc}", file=sys.stderr)
+            return 2
 
-    print(f"运行 {report.run_id}: {report.state} ({report.elapsed:.1f}s)")
-    for record in report.records.values():
-        line = f"  {record.label:<14} {record.state.value:<10} {record.message}"
-        print(line.rstrip())
-        if record.error and record.error != record.message:
-            print("    " + record.error.replace("\n", "\n    "))
-    print(f"运行目录: {report.run_dir}")
-    if report.history_path is not None:
-        print(f"执行历史: {report.history_path}")
-    return 0 if report.state == "succeeded" else 1
+        LOGGER.info("run %s state=%s elapsed=%.1fs", report.run_id, report.state, report.elapsed)
+        print(f"运行 {report.run_id}: {report.state} ({report.elapsed:.1f}s)")
+        for record in report.records.values():
+            line = f"  {record.label:<14} {record.state.value:<10} {record.message}"
+            print(line.rstrip())
+            if record.error and record.error != record.message:
+                print("    " + record.error.replace("\n", "\n    "))
+        print(f"运行目录: {report.run_dir}")
+        if report.history_path is not None:
+            print(f"执行历史: {report.history_path}")
+        return 0 if report.state == "succeeded" else 1
+    finally:
+        session.finish()
 
 
 if __name__ == "__main__":  # pragma: no cover
