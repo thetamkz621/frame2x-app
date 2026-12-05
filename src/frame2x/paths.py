@@ -8,6 +8,7 @@ from pathlib import Path
 
 SETTINGS_FILENAME = "settings.json"
 LOGS_DIRNAME = "logs"
+I18N_DIRNAME = "i18n"
 
 
 def user_data_root() -> Path:
@@ -32,6 +33,15 @@ def logs_dir() -> Path:
     """Directory for application logs; FRAME2X_LOG_DIR may override it."""
     override = os.environ.get("FRAME2X_LOG_DIR")
     root = Path(override).expanduser() if override else user_data_root() / LOGS_DIRNAME
+    root = root.resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    return root
+
+
+def i18n_cache_dir() -> Path:
+    """Directory for compiled translations; FRAME2X_I18N_DIR may override it."""
+    override = os.environ.get("FRAME2X_I18N_DIR")
+    root = Path(override).expanduser() if override else user_data_root() / I18N_DIRNAME
     root = root.resolve()
     root.mkdir(parents=True, exist_ok=True)
     return root

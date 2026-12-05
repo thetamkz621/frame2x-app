@@ -9,6 +9,9 @@ dist/
 .venv/
 .pytest_cache/
 
+# Compiled Qt translation resources, generated from src/frame2x/gui/i18n/*.ts
+*.qm
+
 # Default workspace when created inside the repo
 workspaces/
 outputs/

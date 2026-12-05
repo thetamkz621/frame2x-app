@@ -278,7 +278,7 @@ class NodeItem(QGraphicsObject):
             button = QPushButton("…")
             button.setObjectName("pathBrowse")
             button.setFixedSize(28, edit.sizeHint().height())
-            button.setToolTip("浏览文件")
+            button.setToolTip(self.tr("浏览文件"))
 
             def browse(_checked=False, edit=edit, param=param) -> None:
                 current = edit.text().strip()
@@ -293,7 +293,7 @@ class NodeItem(QGraphicsObject):
                         self.canvas,
                         param.label,
                         start,
-                        param.file_filter or "所有文件 (*)",
+                        param.file_filter or self.tr("所有文件 (*)"),
                         options=options,
                     )
                 else:
@@ -301,7 +301,7 @@ class NodeItem(QGraphicsObject):
                         self.canvas,
                         param.label,
                         start,
-                        param.file_filter or "所有文件 (*)",
+                        param.file_filter or self.tr("所有文件 (*)"),
                         options=options,
                     )
                 if selected:
@@ -538,17 +538,17 @@ class NodeItem(QGraphicsObject):
         painter.setPen(QColor(theme.TEXT_MUTED))
         metrics = QFontMetrics(footer_font)
         message = self._message or (
-            "右键添加/管理端点"
+            self.tr("右键添加/管理端点")
             if self.node.type in (GROUP_INPUT_NODE, GROUP_OUTPUT_NODE)
             else {
-                "idle": "就绪",
-            "queued": "等待执行",
-            "running": "执行中…",
-            "succeeded": "完成",
-            "cached": "缓存命中",
-            "failed": "失败",
-            "cancelled": "已取消",
-                "blocked": "已阻断",
+                "idle": self.tr("就绪"),
+                "queued": self.tr("等待执行"),
+                "running": self.tr("执行中…"),
+                "succeeded": self.tr("完成"),
+                "cached": self.tr("缓存命中"),
+                "failed": self.tr("失败"),
+                "cancelled": self.tr("已取消"),
+                "blocked": self.tr("已阻断"),
             }.get(self._status, "")
         )
         message = metrics.elidedText(message, Qt.TextElideMode.ElideRight, int(self.WIDTH) - 22)
@@ -654,11 +654,11 @@ class NodeItem(QGraphicsObject):
                     if is_input
                     else self.definition.output_port(port_id)
                 )
-                action_up = menu.addAction("上移端点")
-                action_down = menu.addAction("下移端点")
+                action_up = menu.addAction(self.tr("上移端点"))
+                action_down = menu.addAction(self.tr("下移端点"))
                 menu.addSeparator()
-                action_rename = menu.addAction("重命名端点…")
-                action_delete = menu.addAction("删除端点")
+                action_rename = menu.addAction(self.tr("重命名端点…"))
+                action_delete = menu.addAction(self.tr("删除端点"))
                 chosen = menu.exec(event.screenPos())
                 if chosen is action_up:
                     self.canvas.move_endpoint(self.node.type, port_id, -1)
@@ -667,8 +667,8 @@ class NodeItem(QGraphicsObject):
                 elif chosen is action_rename:
                     label, accepted = QInputDialog.getText(
                         self.canvas,
-                        "重命名端点",
-                        "名称：",
+                        self.tr("重命名端点"),
+                        self.tr("名称："),
                         text=port.label if port is not None else port_id,
                     )
                     if accepted and label.strip():
@@ -677,19 +677,19 @@ class NodeItem(QGraphicsObject):
                     self.canvas.delete_endpoint(self.node.type, port_id)
             else:
                 action_add = menu.addAction(
-                    "添加输入端点"
+                    self.tr("添加输入端点")
                     if self.node.type == GROUP_INPUT_NODE
-                    else "添加输出端点"
+                    else self.tr("添加输出端点")
                 )
                 if menu.exec(event.screenPos()) is action_add:
                     self.canvas.add_endpoint(self.node.type)
             event.accept()
             return
-        action_run = menu.addAction("运行到此节点")
-        action_rerun = menu.addAction("重跑此节点（忽略缓存）")
-        action_open = menu.addAction("打开输出")
+        action_run = menu.addAction(self.tr("运行到此节点"))
+        action_rerun = menu.addAction(self.tr("重跑此节点（忽略缓存）"))
+        action_open = menu.addAction(self.tr("打开输出"))
         action_ungroup = (
-            menu.addAction("打散节点组")
+            menu.addAction(self.tr("打散节点组"))
             if self.node.type in self.canvas.graph.groups
             else None
         )
@@ -697,10 +697,10 @@ class NodeItem(QGraphicsObject):
         action_retry = action_reset = None
         if state in {"failed", "blocked"}:
             menu.addSeparator()
-            action_retry = menu.addAction("重试此分支")
-            action_reset = menu.addAction("清除失败状态")
+            action_retry = menu.addAction(self.tr("重试此分支"))
+            action_reset = menu.addAction(self.tr("清除失败状态"))
         menu.addSeparator()
-        action_delete = menu.addAction("删除节点")
+        action_delete = menu.addAction(self.tr("删除节点"))
         chosen = menu.exec(event.screenPos())
         if chosen is action_run:
             self.canvas.request_run_node(self.node.id)

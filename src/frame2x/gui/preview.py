@@ -66,7 +66,7 @@ class PreviewPanel(QWidget):
         layout.setContentsMargins(10, 10, 10, 10)
         layout.setSpacing(8)
 
-        self.title = QLabel("预览")
+        self.title = QLabel(self.tr("预览"))
         layout.addWidget(self.title)
 
         self.image = PreviewImage()
@@ -79,7 +79,7 @@ class PreviewPanel(QWidget):
 
         self.setMinimumWidth(220)
         self.refresh_theme()
-        self.show_message("选择一个帧序列节点并运行，首帧会显示在这里")
+        self.show_message(self.tr("选择一个帧序列节点并运行，首帧会显示在这里"))
 
     # ------------------------------------------------------------------ content
     def show_message(self, message: str) -> None:
@@ -91,11 +91,13 @@ class PreviewPanel(QWidget):
         path = first_frame_path(frames)
         pixmap = QPixmap(str(path)) if path is not None else QPixmap()
         if pixmap.isNull():
-            self.show_message("首帧文件无法读取")
+            self.show_message(self.tr("首帧文件无法读取"))
             return
         self.image.set_source(pixmap)
         self.detail.setText(
-            f"{frames.frame_count} 帧 · {frames.width}x{frames.height} · {frames.fps:g} fps"
+            self.tr("{} 帧 · {}x{} · {:g} fps").format(
+                frames.frame_count, frames.width, frames.height, frames.fps
+            )
         )
 
     def clear(self) -> None:

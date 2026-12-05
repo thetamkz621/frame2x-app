@@ -59,6 +59,20 @@ def test_dialog_saves_all_runtime_fields(app, tmp_path, monkeypatch):
     assert loaded.runtime.failure_max_entries == 9
 
 
+def test_dialog_saves_language(app, tmp_path, monkeypatch):
+    settings_path = tmp_path / "settings.json"
+    monkeypatch.setenv("FRAME2X_SETTINGS", str(settings_path))
+    store = SettingsStore(settings_path)
+    dialog = SettingsDialog(store, Settings(), tmp_path)
+
+    index = dialog.language_combo.findData("en")
+    assert index >= 0
+    dialog.language_combo.setCurrentIndex(index)
+    dialog._save()
+
+    assert store.load().ui.language == "en"
+
+
 def test_dialog_preserves_ui_and_performance(app, tmp_path):
     original = Settings(
         ui=UiSettings(language="en", theme="light"),

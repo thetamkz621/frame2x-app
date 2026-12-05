@@ -6,7 +6,7 @@ import json
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QUrl
+from PySide6.QtCore import QCoreApplication, Qt, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QDialog,
@@ -31,23 +31,28 @@ from ..core.history import (
     RunHistory,
 )
 
-STATE_LABELS = {
-    "idle": "空闲",
-    "queued": "排队",
-    "running": "运行中",
-    "succeeded": "成功",
-    "cached": "缓存命中",
-    "failed": "失败",
-    "blocked": "已阻断",
-    "cancelled": "已取消",
-    "interrupted": "已中断",
-}
-STATUS_LABELS = {
-    AVAILABLE: "可用",
-    RELEASED: "已释放",
-    DELETED: "已删除",
-    MISSING: "丢失",
-}
+
+def state_label(state: str) -> str:
+    return {
+        "idle": QCoreApplication.translate("HistoryDialog", "空闲"),
+        "queued": QCoreApplication.translate("HistoryDialog", "排队"),
+        "running": QCoreApplication.translate("HistoryDialog", "运行中"),
+        "succeeded": QCoreApplication.translate("HistoryDialog", "成功"),
+        "cached": QCoreApplication.translate("HistoryDialog", "缓存命中"),
+        "failed": QCoreApplication.translate("HistoryDialog", "失败"),
+        "blocked": QCoreApplication.translate("HistoryDialog", "已阻断"),
+        "cancelled": QCoreApplication.translate("HistoryDialog", "已取消"),
+        "interrupted": QCoreApplication.translate("HistoryDialog", "已中断"),
+    }.get(state, state)
+
+
+def status_label(status: str) -> str:
+    return {
+        AVAILABLE: QCoreApplication.translate("HistoryDialog", "可用"),
+        RELEASED: QCoreApplication.translate("HistoryDialog", "已释放"),
+        DELETED: QCoreApplication.translate("HistoryDialog", "已删除"),
+        MISSING: QCoreApplication.translate("HistoryDialog", "丢失"),
+    }.get(status, status)
 
 
 class HistoryDialog(QDialog):
@@ -55,7 +60,7 @@ class HistoryDialog(QDialog):
 
     def __init__(self, workspace: str | Path, parent=None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("执行历史")
+        self.setWindowTitle(self.tr("执行历史"))
         self.resize(920, 560)
         self.store = HistoryStore(workspace)
         self._runs: list[RunHistory] = []
@@ -73,7 +78,9 @@ class HistoryDialog(QDialog):
 
         self.tree = QTreeWidget()
         self.tree.setColumnCount(3)
-        self.tree.setHeaderLabels(["节点 / 产物", "状态", "路径"])
+        self.tree.setHeaderLabels(
+            [self.tr("节点 / 产物"), self.tr("状态"), self.tr("路径")]
+        )
         self.tree.setRootIsDecorated(True)
         self.tree.setAlternatingRowColors(True)
         self.tree.currentItemChanged.connect(self._sync_buttons)
@@ -81,13 +88,13 @@ class HistoryDialog(QDialog):
         layout.addLayout(content, 1)
 
         buttons = QHBoxLayout()
-        self.open_button = QPushButton("打开产物")
+        self.open_button = QPushButton(self.tr("打开产物"))
         self.open_button.clicked.connect(self._open_artifact)
-        self.reveal_button = QPushButton("打开所在目录")
+        self.reveal_button = QPushButton(self.tr("打开所在目录"))
         self.reveal_button.clicked.connect(self._reveal_artifact)
-        refresh = QPushButton("刷新")
+        refresh = QPushButton(self.tr("刷新"))
         refresh.clicked.connect(self.reload)
-        close = QPushButton("关闭")
+        close = QPushButton(self.tr("关闭"))
         close.clicked.connect(self.accept)
         buttons.addWidget(self.open_button)
         buttons.addWidget(self.reveal_button)
@@ -108,17 +115,21 @@ class HistoryDialog(QDialog):
             item = QListWidgetItem(self._run_title(run))
             item.setData(Qt.ItemDataRole.UserRole, run.run_id)
             item.setToolTip(
-                f"{run.run_id}\n用时 {run.duration:.1f}s"
+                self.tr("{}\n用时 {:.1f}s").format(run.run_id, run.duration)
                 + (f"\n{run.error}" if run.error else "")
             )
             self.run_list.addItem(item)
         self.run_list.blockSignals(False)
         if not self._runs:
-            self.summary.setText("暂无执行历史。运行一次工作流后，这里会显示每个节点的结果与产物状态。")
+            self.summary.setText(
+                self.tr("暂无执行历史。运行一次工作流后，这里会显示每个节点的结果与产物状态。")
+            )
             self.tree.clear()
             self._sync_buttons()
             return
-        self.summary.setText(f"共 {len(self._runs)} 次运行 · {self.store.root}")
+        self.summary.setText(
+            self.tr("共 {} 次运行 · {}").format(len(self._runs), self.store.root)
+        )
         row = next(
             (index for index, run in enumerate(self._runs) if run.run_id == current),
             0,
@@ -133,7 +144,7 @@ class HistoryDialog(QDialog):
     @staticmethod
     def _run_title(run: RunHistory) -> str:
         stamp = datetime.fromtimestamp(run.started_at).strftime("%Y-%m-%d %H:%M:%S")
-        return f"{stamp} · {STATE_LABELS.get(run.state, run.state)} · {run.run_id}"
+        return f"{stamp} · {state_label(run.state)} · {run.run_id}"
 
     def _show_run(self, row: int) -> None:
         self.tree.clear()
@@ -145,7 +156,7 @@ class HistoryDialog(QDialog):
             node_item = QTreeWidgetItem(
                 [
                     f"{record.label} ({record.node_type})",
-                    STATE_LABELS.get(record.state, record.state),
+                    state_label(record.state),
                     record.message,
                 ]
             )
@@ -156,7 +167,7 @@ class HistoryDialog(QDialog):
                 child = QTreeWidgetItem(
                     [
                         f"{artifact.port} · {artifact.type}",
-                        STATUS_LABELS.get(artifact.status, artifact.status),
+                        status_label(artifact.status),
                         str(artifact.path),
                     ]
                 )
@@ -166,32 +177,36 @@ class HistoryDialog(QDialog):
                 node_item.addChild(child)
             node_item.setExpanded(True)
         if run.error:
-            error_item = QTreeWidgetItem(["运行错误", "", run.error])
+            error_item = QTreeWidgetItem([self.tr("运行错误"), "", run.error])
             self.tree.addTopLevelItem(error_item)
         self.tree.resizeColumnToContents(0)
         self._sync_buttons()
 
-    @staticmethod
-    def _record_tooltip(record: ExecutionRecord) -> str:
-        lines = [f"节点: {record.node_id}", f"耗时: {record.duration:.2f}s"]
+    def _record_tooltip(self, record: ExecutionRecord) -> str:
+        lines = [
+            self.tr("节点: {}").format(record.node_id),
+            self.tr("耗时: {:.2f}s").format(record.duration),
+        ]
         if record.parameters:
-            lines.append("参数:")
+            lines.append(self.tr("参数:"))
             lines.append(json.dumps(record.parameters, ensure_ascii=False, indent=2, default=str))
         if record.inputs:
-            lines.append("输入来源:")
+            lines.append(self.tr("输入来源:"))
             for port, source in record.inputs.items():
                 lines.append(
                     f"  {port} ← {source.get('label', '')} ({source.get('node_id', '')}))"
                 )
         return "\n".join(lines)
 
-    @staticmethod
-    def _artifact_tooltip(artifact: ArtifactRecord) -> str:
-        detail = [f"ID: {artifact.id}", f"生命周期: {artifact.lifetime}"]
+    def _artifact_tooltip(self, artifact: ArtifactRecord) -> str:
+        detail = [
+            f"ID: {artifact.id}",
+            self.tr("生命周期: {}").format(artifact.lifetime),
+        ]
         if artifact.reason:
-            detail.append(f"原因: {artifact.reason}")
+            detail.append(self.tr("原因: {}").format(artifact.reason))
         if artifact.size:
-            detail.append(f"大小: {artifact.size} 字节")
+            detail.append(self.tr("大小: {} 字节").format(artifact.size))
         return "\n".join(detail)
 
     # --------------------------------------------------------------- actions

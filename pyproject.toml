@@ -33,6 +33,9 @@ version = {attr = "frame2x.__version__"}
 where = ["src"]
 include = ["frame2x*"]
 
+[tool.setuptools.package-data]
+"frame2x.gui" = ["i18n/*.ts"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]

@@ -14,7 +14,6 @@ from PySide6.QtWidgets import (
 
 LEVELS = ("info", "success", "warning", "error")
 DEFAULT_TIMEOUTS = {"info": 3500, "success": 3500, "warning": 7000, "error": 0}
-PREFIXES = {"success": "成功：", "warning": "警告：", "error": "错误："}
 MAX_VISIBLE = 3
 MARGIN = 12
 MIN_CARD_WIDTH = 240
@@ -46,7 +45,12 @@ class Toast(QFrame):
         row.setContentsMargins(10, 6, 6, 6)
         row.setSpacing(8)
 
-        label = QLabel(PREFIXES.get(self.level, "") + text)
+        prefix = {
+            "success": self.tr("成功："),
+            "warning": self.tr("警告："),
+            "error": self.tr("错误："),
+        }.get(self.level, "")
+        label = QLabel(prefix + text)
         label.setObjectName("toastText")
         label.setProperty("level", self.level)
         label.setWordWrap(True)
@@ -58,8 +62,8 @@ class Toast(QFrame):
         if self.level == "error":
             action = QToolButton(self)
             action.setObjectName("toastAction")
-            action.setText("查看日志")
-            action.setToolTip("在运行日志中查看完整错误")
+            action.setText(self.tr("查看日志"))
+            action.setToolTip(self.tr("在运行日志中查看完整错误"))
             action.clicked.connect(self.log_requested.emit)
             row.addWidget(action, 0, Qt.AlignmentFlag.AlignTop)
             self.log_button = action
@@ -67,7 +71,7 @@ class Toast(QFrame):
         close = QToolButton(self)
         close.setObjectName("toastClose")
         close.setText("×")
-        close.setToolTip("关闭提示")
+        close.setToolTip(self.tr("关闭提示"))
         close.clicked.connect(self.dismiss)
         row.addWidget(close, 0, Qt.AlignmentFlag.AlignTop)
         self.close_button = close
