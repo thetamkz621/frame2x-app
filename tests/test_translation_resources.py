@@ -162,6 +162,45 @@ def test_core_message_reached_through_a_variable_is_not_unused():
     assert problems == []
 
 
+def test_core_translator_aliases_are_detected(tmp_path):
+    module = tmp_path / "module.py"
+    module.write_text(
+        "from frame2x.core.i18n import tr as _t\n"
+        "from ..core import i18n\n"
+        '_t("别名")\n'
+        'i18n.tr("属性")\n',
+        encoding="utf-8",
+    )
+
+    assert tool.core_messages([module]) == ["别名", "属性"]
+
+
+def test_placeholder_mismatch_is_reported():
+    problems = tool.core_problems(
+        literals=["{} 帧"], english={"{} 帧": "{} frames {}"}, mentions=set()
+    )
+
+    assert problems == [
+        "核心译文占位符不一致: '{} 帧' → '{} frames {}'（原文 ['']，译文 ['', '']）"
+    ]
+
+
+def test_unbalanced_braces_in_a_translation_are_reported():
+    problems = tool.core_problems(
+        literals=["缓存"], english={"缓存": "Cache {"}, mentions=set()
+    )
+
+    assert problems == ["核心译文花括号不配对: '缓存' → 'Cache {'"]
+
+
+def test_untranslated_core_message_is_reported():
+    problems = tool.core_problems(
+        literals=["缓存"], english={"缓存": "缓存"}, mentions=set()
+    )
+
+    assert problems == ["核心译文与原文相同（未翻译）: '缓存'"]
+
+
 def test_empty_core_translation_is_reported():
     problems = tool.core_problems(literals=["缓存"], english={"缓存": "  "}, mentions=set())
 

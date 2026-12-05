@@ -35,6 +35,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from importlib.util import find_spec
 from pathlib import Path
+from string import Formatter
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src"
@@ -45,9 +46,6 @@ GROUP_PRESET_DIR = PRESET_DIR / "groups"
 LANGUAGE = "en"
 CATALOG_MODULE = "node_text.py"
 CORE_TABLE_MODULE = "i18n_en.py"
-# GUI modules import the core translator under an alias; a bare tr() there
-# would be extracted by lupdate into an unnamed context.
-CORE_TR_NAMES = frozenset({"tr", "core_tr"})
 CJK = re.compile(r"[\u4e00-\u9fff]")
 # Short Chinese strings score low in difflib, so keep the cutoff modest; the
 # candidate pools only hold entries the current sources no longer produce.
@@ -332,22 +330,83 @@ def gui_messages() -> list[SourceMessage]:
     return list(found.values())
 
 
-def core_messages() -> list[str]:
-    """Source strings passed to the core translator, GUI aliases included."""
+def core_tr_bindings(tree: ast.Module) -> tuple[set[str], set[str]]:
+    """Names and module aliases that refer to the core translator in one module.
+
+    Reading the imports keeps a new alias, such as "tr as _", from slipping
+    past the checks.
+    """
+    names: set[str] = set()
+    modules: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            module = node.module or ""
+            for alias in node.names:
+                if alias.name == "tr" and module.endswith("i18n"):
+                    names.add(alias.asname or "tr")
+                elif alias.name == "*" and module.endswith("i18n"):
+                    names.add("tr")
+                elif alias.name == "i18n":
+                    modules.add(alias.asname or "i18n")
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.asname and alias.name.endswith("i18n"):
+                    modules.add(alias.asname)
+    return names, modules
+
+
+def core_messages(paths: Iterable[Path] | None = None) -> list[str]:
+    """Source strings passed to the core translator, aliases included."""
     keys: list[str] = []
-    for path in sorted(SRC.rglob("*.py")):
+    for path in sorted(SRC.rglob("*.py")) if paths is None else paths:
         tree = ast.parse(path.read_text(encoding="utf-8"))
+        names, modules = core_tr_bindings(tree)
         for node in ast.walk(tree):
-            if (
-                isinstance(node, ast.Call)
-                and isinstance(node.func, ast.Name)
-                and node.func.id in CORE_TR_NAMES
-                and node.args
-            ):
-                source = _literal(node.args[0])
-                if source:
-                    keys.append(source)
+            if not isinstance(node, ast.Call) or not node.args:
+                continue
+            func = node.func
+            if isinstance(func, ast.Name):
+                bound = func.id in names
+            elif isinstance(func, ast.Attribute):
+                bound = (
+                    func.attr == "tr"
+                    and isinstance(func.value, ast.Name)
+                    and func.value.id in modules
+                )
+            else:
+                bound = False
+            if not bound:
+                continue
+            source = _literal(node.args[0])
+            if source:
+                keys.append(source)
     return keys
+
+
+def _format_fields(text: str) -> list[str] | None:
+    """Field names of a str.format() template, or None on unbalanced braces."""
+    fields: list[str] = []
+    try:
+        for _literal_text, name, _spec, _conversion in Formatter().parse(text):
+            if name is not None:
+                fields.append(name)
+    except ValueError:
+        return None
+    return fields
+
+
+def _format_problem(source: str, value: str) -> str:
+    """tr() formats its result, so both sides need the same fields in order."""
+    fields = _format_fields(value)
+    if fields is None:
+        return f"核心译文花括号不配对: {source!r} → {value!r}"
+    expected = _format_fields(source)
+    if expected is not None and expected != fields:
+        return (
+            f"核心译文占位符不一致: {source!r} → {value!r}"
+            f"（原文 {expected}，译文 {fields}）"
+        )
+    return ""
 
 
 def _string_literals(paths: Iterable[Path]) -> set[str]:
@@ -431,8 +490,16 @@ def core_problems(
                 pairs = "、".join(f"{key!r} → {english[key]!r}" for key in close)
                 hint = f"（旧原文可能是 {pairs}）"
             problems.append(f"缺少核心翻译: {source!r}{hint}")
-        elif not english[source].strip():
+            continue
+        value = english[source]
+        if not value.strip():
             problems.append(f"核心翻译为空: {source!r}")
+        elif value.strip() == source.strip():
+            problems.append(f"核心译文与原文相同（未翻译）: {source!r}")
+        else:
+            problem = _format_problem(source, value)
+            if problem:
+                problems.append(problem)
     problems.extend(
         f"核心翻译未使用（原文已改或已删）: {key!r} → {english[key]!r}" for key in unused
     )
