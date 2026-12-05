@@ -18,6 +18,7 @@ from typing import Any
 
 from .. import __version__ as APP_VERSION
 from .data import AudioData, FrameSequence, VideoData
+from .i18n import tr
 from .migrations import MigrationError, migrate, register_format
 from .registry import NodeDefinition
 from .settings import DEFAULT_MAX_RUNS, load_quiet
@@ -295,7 +296,7 @@ class HistoryStore:
                     continue
                 payload["state"] = "interrupted"
                 payload["ended_at"] = time.time()
-                payload["error"] = payload.get("error") or "上次运行未正常结束"
+                payload["error"] = payload.get("error") or tr("上次运行未正常结束")
                 self._write(path, payload)
                 changed += 1
         return changed
@@ -338,7 +339,7 @@ class HistoryStore:
     ) -> int:
         """Mark artefacts under the given paths as released or deleted."""
         if status not in _EXPLICIT_STATUSES:
-            raise ValueError(f"不支持的产物状态: {status}")
+            raise ValueError(tr("不支持的产物状态: {}", status))
         bases = [Path(path).expanduser().resolve() for path in paths]
         if not bases:
             return 0

@@ -21,6 +21,7 @@ from typing import Any
 
 from .. import __version__
 from ..paths import logs_dir
+from .i18n import tr
 
 LOGGER_NAME = "frame2x"
 LOGGER = logging.getLogger(LOGGER_NAME)
@@ -51,7 +52,7 @@ def setup_logging(level: int = logging.INFO) -> Path | None:
     except OSError as exc:
         if _HANDLER is None:
             LOGGER.addHandler(logging.NullHandler())
-        LOGGER.error("无法打开日志文件: %s", exc)
+        LOGGER.error("%s", tr("无法打开日志文件: {}", exc))
         return None
 
     handler.setFormatter(
@@ -153,7 +154,7 @@ def report_crash(
         path = _crash_path()
         path.write_text(text, encoding="utf-8")
     except OSError:
-        LOGGER.exception("无法写入崩溃报告")
+        LOGGER.exception("%s", tr("无法写入崩溃报告"))
         return None
 
     LOGGER.critical("unhandled exception from %s", source, exc_info=(exc_type, exc_value, exc_tb))
@@ -161,7 +162,7 @@ def report_crash(
         try:
             _CRASH_CALLBACK(path)
         except Exception:
-            LOGGER.exception("崩溃回调失败")
+            LOGGER.exception("%s", tr("崩溃回调失败"))
     return path
 
 

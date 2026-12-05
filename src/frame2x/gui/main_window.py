@@ -38,6 +38,7 @@ from ..core.groups import (
     save_group_preset,
 )
 from ..core.history import DELETED, HistoryStore
+from ..core.i18n import tr as core_tr
 from ..core.logging import LOGGER, log_environment, set_crash_callback
 from ..core.registry import REGISTRY
 from ..core.scheduler import NodeState, RunReport, Scheduler, SchedulerHooks
@@ -140,14 +141,20 @@ class MainWindow(QMainWindow):
             )
         if self._stale_session is not None:
             LOGGER.warning(
-                "上次未正常退出: pid=%s started_at=%s workspace=%s",
-                self._stale_session.pid,
-                self._stale_session.started_at,
-                self._stale_session.workspace,
+                "%s",
+                core_tr(
+                    "上次未正常退出: pid={} started_at={} workspace={}",
+                    self._stale_session.pid,
+                    self._stale_session.started_at,
+                    self._stale_session.workspace,
+                ),
             )
             self._show_hint(self.tr("上次未正常退出；详情见日志"), "warning")
         if self._stale_runs:
-            LOGGER.warning("已将 %d 条未完成的执行历史标记为中断", self._stale_runs)
+            LOGGER.warning(
+                "%s",
+                core_tr("已将 {} 条未完成的执行历史标记为中断", self._stale_runs),
+            )
             self._show_hint(self.tr("上次运行记录已标记为中断"), "warning")
         failure_store = FailureStore(self.workspace)
         try:
@@ -159,7 +166,9 @@ class MainWindow(QMainWindow):
         if persisted:
             self._append_log(
                 "工作区",
-                f"有 {persisted} 个失败缓存标记；可在「运行 → 清除失败状态」清除",
+                self.tr(
+                    "有 {} 个失败缓存标记；可在「运行 → 清除失败状态」清除"
+                ).format(persisted),
             )
 
     # ------------------------------------------------------------------ window
@@ -319,8 +328,8 @@ class MainWindow(QMainWindow):
         self.preview_panel.refresh_theme()
         self._update_preview()
         self._sync_theme_actions()
-        label = theme.MODE_LABELS[mode]
-        self._append_log("界面", f"已切换到{label}模式")
+        label = self.tr("深色") if mode == "dark" else self.tr("浅色")
+        self._append_log("界面", self.tr("已切换到{}模式").format(label))
         self._show_hint(self.tr("已切换到{}模式").format(label))
 
     def _create_menus(self) -> None:
@@ -557,7 +566,18 @@ class MainWindow(QMainWindow):
         bar.addPermanentWidget(self.workspace_label, 1)
 
     # ------------------------------------------------------------------ logging
+    def _log_label(self, label: str) -> str:
+        return {
+            "界面": self.tr("界面"),
+            "环境": self.tr("环境"),
+            "编辑": self.tr("编辑"),
+            "文件": self.tr("文件"),
+            "工作区": self.tr("工作区"),
+            "运行": self.tr("运行"),
+        }.get(label, label)
+
     def _append_log(self, label: str, message: str) -> None:
+        label = self._log_label(label)
         stamp = time.strftime("%H:%M:%S")
         prefix = f"[{stamp}]"
         if label:
@@ -599,20 +619,26 @@ class MainWindow(QMainWindow):
     def _print_environment(self) -> None:
         report = tools.check_environment()
         if report.settings_error:
-            self._append_log("环境", f"设置文件错误: {report.settings_error}")
+            self._append_log(
+                "环境", self.tr("设置文件错误: {}").format(report.settings_error)
+            )
         for status in report.tools:
             if status.ok:
                 detail = f"{status.label}: {status.path} [{status.source}]"
                 if status.models:
-                    detail += f"，模型 {len(status.models)} 个"
+                    detail += self.tr("，模型 {} 个").format(len(status.models))
                 self._append_log("环境", detail)
             else:
                 self._append_log(
                     "环境",
-                    f"警告: {status.label} 不可用：{status.error} [{status.source}]",
+                    self.tr("警告: {} 不可用：{} [{}]").format(
+                        status.label, status.error, status.source
+                    ),
                 )
-        self._append_log("环境", f"设置文件: {report.settings_path}")
-        self._append_log("环境", f"工作区: {self.workspace}")
+        self._append_log(
+            "环境", self.tr("设置文件: {}").format(report.settings_path)
+        )
+        self._append_log("环境", self.tr("工作区: {}").format(self.workspace))
         self._environment_report = report
         log_environment(self.workspace, report)
 
@@ -644,7 +670,7 @@ class MainWindow(QMainWindow):
         label = title.strip() or self.tr("节点组")
         group_node = self.canvas.create_group(label)
         if group_node is not None:
-            self._append_log("编辑", f"已创建节点组「{label}」")
+            self._append_log("编辑", self.tr("已创建节点组「{}」").format(label))
             self._show_hint(self.tr("已创建节点组「{}」").format(label), "success")
 
     def export_group_preset(self) -> None:
@@ -672,7 +698,7 @@ class MainWindow(QMainWindow):
         except (OSError, GraphError) as exc:
             QMessageBox.critical(self, self.tr("无法保存预设"), str(exc))
             return
-        self._append_log("编辑", f"已保存节点组预设: {path}")
+        self._append_log("编辑", self.tr("已保存节点组预设: {}").format(path))
         self._show_hint(self.tr("节点组预设已保存"), "success")
 
     def import_group_preset(self) -> None:
@@ -691,13 +717,15 @@ class MainWindow(QMainWindow):
             return
         if self.canvas.instantiate_preset(preset) is None:
             return
-        self._append_log("编辑", f"已添加节点组预设「{preset.label}」")
+        self._append_log(
+            "编辑", self.tr("已添加节点组预设「{}」").format(preset.label)
+        )
         self._show_hint(self.tr("已添加节点组预设「{}」").format(preset.label), "success")
 
     def ungroup_selected(self) -> None:
         count = self.canvas.ungroup()
         if count:
-            self._append_log("编辑", f"已打散 {count} 个节点组")
+            self._append_log("编辑", self.tr("已打散 {} 个节点组").format(count))
             self._show_hint(self.tr("节点组已打散"), "success")
         else:
             self._show_hint(self.tr("请选择要打散的节点组"), "warning")
@@ -779,7 +807,12 @@ class MainWindow(QMainWindow):
         )
         mode = self.tr("DAG") if len(plan) > 1 else self.tr("单节点")
         detail = self.tr("；强制重跑 {} 个").format(len(forced)) if forced else ""
-        self._append_log("运行", f"开始运行 {self._node_total} 个节点（{mode}{detail}）")
+        self._append_log(
+            "运行",
+            self.tr("开始运行 {} 个节点（{}{}）").format(
+                self._node_total, mode, detail
+            ),
+        )
 
         hooks = SchedulerHooks(
             node_state=lambda node_id, state, message: self._bridge.node_state.emit(node_id, state, message),
@@ -806,7 +839,7 @@ class MainWindow(QMainWindow):
             report = scheduler.run(graph, targets=targets, force=force)
             payload = {"report": report, "state": report.state, "error": report.error}
         except Exception as exc:  # noqa: BLE001 - GraphError or an unexpected engine failure
-            self._bridge.log.emit("", "运行", f"运行失败: {exc}")
+            self._bridge.log.emit("", "运行", self.tr("运行失败: {}").format(exc))
             payload = {"report": None, "state": "failed", "error": str(exc)}
         self._bridge.finished.emit(payload)
 
@@ -815,7 +848,7 @@ class MainWindow(QMainWindow):
             return
         self.action_cancel.setEnabled(False)
         self._set_run_status(self.tr("正在取消…"), "running")
-        self._append_log("运行", "已请求取消")
+        self._append_log("运行", self.tr("已请求取消"))
         self._scheduler.cancel()
 
     def _on_node_state(self, node_id: str, state: str, message: str) -> None:
@@ -879,11 +912,13 @@ class MainWindow(QMainWindow):
             self._show_hint(
                 self.tr("运行完成 · {:.1f}s{}").format(elapsed, suffix), "success"
             )
-            self._append_log("运行", f"完成，用时 {elapsed:.1f}s{suffix}")
+            self._append_log(
+                "运行", self.tr("完成，用时 {:.1f}s{}").format(elapsed, suffix)
+            )
         elif state == "cancelled":
             self._set_run_status(self.tr("已取消"))
             self._show_hint(self.tr("运行已取消"), "info")
-            self._append_log("运行", "运行已取消")
+            self._append_log("运行", self.tr("运行已取消"))
         else:
             self._set_run_status(
                 self.tr("运行失败 · {:.1f}s").format(elapsed), "error"
@@ -892,9 +927,11 @@ class MainWindow(QMainWindow):
                 self.tr("运行失败：{}").format(error) if error else self.tr("运行失败"),
                 "error",
             )
-            self._append_log("运行", f"失败: {error}")
+            self._append_log("运行", self.tr("失败: {}").format(error))
         if report is not None and report.history_path is not None:
-            self._append_log("运行", f"执行历史: {report.history_path}")
+            self._append_log(
+                "运行", self.tr("执行历史: {}").format(report.history_path)
+            )
         self._scheduler = None
         self._thread = None
         self.canvas.setFocus()
@@ -1000,7 +1037,10 @@ class MainWindow(QMainWindow):
         }
         targets = sorted({candidate.split("::", 1)[0] for candidate in terminals})
         self._append_log(
-            "运行", f"重试 {len(seeds)} 个失败节点（运行 {len(targets)} 个目标）"
+            "运行",
+            self.tr("重试 {} 个失败节点（运行 {} 个目标）").format(
+                len(seeds), len(targets)
+            ),
         )
         self._show_hint(self.tr("重试 {} 个失败节点").format(len(seeds)), "info")
         self._start_run(targets, sorted(seeds))
@@ -1142,7 +1182,7 @@ class MainWindow(QMainWindow):
         self._current_path = Path(filename)
         self._dirty = False
         self._update_title()
-        self._append_log("文件", f"已打开 {filename}")
+        self._append_log("文件", self.tr("已打开 {}").format(filename))
         self._show_hint(self.tr("已打开 {}").format(Path(filename).name), "success")
 
     def save_workflow(self) -> bool:
@@ -1155,7 +1195,9 @@ class MainWindow(QMainWindow):
             return False
         self._dirty = False
         self._update_title()
-        self._append_log("文件", f"已保存 {self._current_path}")
+        self._append_log(
+            "文件", self.tr("已保存 {}").format(self._current_path)
+        )
         self._show_hint(self.tr("已保存"), "success")
         return True
 
@@ -1180,7 +1222,7 @@ class MainWindow(QMainWindow):
         self._current_path = path
         self._dirty = False
         self._update_title()
-        self._append_log("文件", f"已保存 {path}")
+        self._append_log("文件", self.tr("已保存 {}").format(path))
         return True
 
     def open_workspace(self) -> None:
@@ -1223,7 +1265,7 @@ class MainWindow(QMainWindow):
         self._current_path = None
         self._dirty = False
         self._update_title()
-        self._append_log("文件", "已载入示例工作流")
+        self._append_log("文件", self.tr("已载入示例工作流"))
         self._show_hint(self.tr("已载入示例工作流"), "success")
 
     def cleanup_runs(self) -> None:
@@ -1286,10 +1328,10 @@ class MainWindow(QMainWindow):
         except OSError:
             pass
         failures = self._clear_directory(cache_dir)
-        self._append_log(
-            "工作区",
-            "已清理输出缓存" + (f"（{failures} 项失败）" if failures else ""),
-        )
+        text = self.tr("已清理输出缓存")
+        if failures:
+            text += self.tr("（{} 项失败）").format(failures)
+        self._append_log("工作区", text)
         self._show_hint(self.tr("输出缓存已清理"), "success")
 
     @staticmethod
@@ -1308,7 +1350,7 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------ crash
     def _schedule_crash_dialog(self, path: Path) -> None:
         if threading.current_thread() is not threading.main_thread():
-            LOGGER.error("崩溃发生在工作线程，日志: %s", path)
+            LOGGER.error("%s", core_tr("崩溃发生在工作线程，日志: {}", path))
             return
         QTimer.singleShot(0, lambda: self._show_crash(path))
 

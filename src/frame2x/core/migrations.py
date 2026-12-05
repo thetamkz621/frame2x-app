@@ -14,6 +14,8 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
+from .i18n import tr
+
 MigrationStep = Callable[[dict[str, Any]], dict[str, Any]]
 _FORMATS: dict[str, tuple[int, dict[int, MigrationStep], str]] = {}
 
@@ -31,7 +33,7 @@ def group_v1_to_v2(payload: dict[str, Any]) -> dict[str, Any]:
     """Turn the single-group v1 preset into the groups/root v2 shape."""
     group = payload.get("group")
     if not isinstance(group, dict) or not isinstance(group.get("id"), str):
-        raise MigrationError("节点组预设 v1 缺少 group 内容")
+        raise MigrationError(tr("节点组预设 v1 缺少 group 内容"))
     result = dict(payload)
     result.pop("group", None)
     result["root"] = group["id"]
@@ -53,26 +55,35 @@ def migrate(payload: Any, format_name: str) -> dict[str, Any]:
     """Validate and migrate *payload* to the registered current version."""
     info = _FORMATS.get(format_name)
     if info is None:
-        raise MigrationError(f"未注册的数据格式: {format_name}")
+        raise MigrationError(tr("未注册的数据格式: {}", format_name))
     current, steps, label = info
     if not isinstance(payload, dict):
-        raise MigrationError(f"{label}内容不是对象")
+        raise MigrationError(tr("{}内容不是对象", tr(label)))
     if payload.get("format") != format_name:
-        raise MigrationError(f"{label}格式标识无效")
+        raise MigrationError(tr("{}格式标识无效", tr(label)))
     try:
         version = int(payload.get("version", 1))
     except (TypeError, ValueError) as exc:
-        raise MigrationError(f"{label}版本无效") from exc
+        raise MigrationError(tr("{}版本无效", tr(label))) from exc
     if version < 1:
-        raise MigrationError(f"{label}版本无效: {version}")
+        raise MigrationError(tr("{}版本无效: {}", tr(label), version))
     if version > current:
-        raise MigrationError(f"{label}版本 {version} 高于当前程序支持的版本 {current}")
+        raise MigrationError(
+            tr(
+                "{}版本 {} 高于当前程序支持的版本 {}",
+                tr(label),
+                version,
+                current,
+            )
+        )
 
     data = dict(payload)
     while version < current:
         step = steps.get(version)
         if step is None:
-            raise MigrationError(f"{label}缺少 {version}→{version + 1} 迁移")
+            raise MigrationError(
+                tr("{}缺少 {}→{} 迁移", tr(label), version, version + 1)
+            )
         data = step(data)
         version += 1
         data["version"] = version

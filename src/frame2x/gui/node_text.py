@@ -93,6 +93,11 @@ CATALOG = (
     QT_TRANSLATE_NOOP("NodeText", "文件不存在: {}"),
     QT_TRANSLATE_NOOP("NodeText", "不是视频文件: {}"),
     QT_TRANSLATE_NOOP("NodeText", "无法读取视频信息"),
+    QT_TRANSLATE_NOOP("NodeText", "通用"),
+    QT_TRANSLATE_NOOP("NodeText", "打开后除输出路径外，结构化参数不再生效，只按模板执行。"),
+    QT_TRANSLATE_NOOP("NodeText", "每行一条命令，# 只注释当前行。\n常用变量：{frames} {audio} {output} {ffmpeg}\n其余变量与示例见 docs/architecture.md「命令模板」。"),
+    QT_TRANSLATE_NOOP("NodeText", "打开后结构化参数（除图像格式）不再生效，只按模板执行。"),
+    QT_TRANSLATE_NOOP("NodeText", "每行一条命令，# 只注释当前行。\n常用变量：{video} {frames_pattern} {audio} {ffmpeg}\n其余变量与示例见 docs/architecture.md「命令模板」。"),
 )
 
 

@@ -11,6 +11,8 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Any
 
+from .i18n import tr
+
 # Port types. Only exact matches are connectable in the first version.
 VIDEO = "video"
 FRAME_SEQUENCE = "frame_sequence"
@@ -111,7 +113,7 @@ class NodeRegistry:
 
     def register(self, definition: NodeDefinition) -> NodeDefinition:
         if definition.type in self._definitions:
-            raise ValueError(f"节点类型重复注册: {definition.type}")
+            raise ValueError(tr("节点类型重复注册: {}", definition.type))
         self._definitions[definition.type] = definition
         return definition
 
@@ -121,7 +123,7 @@ class NodeRegistry:
     def require(self, node_type: str) -> NodeDefinition:
         definition = self.get(node_type)
         if definition is None:
-            raise KeyError(f"未知的节点类型: {node_type}")
+            raise KeyError(tr("未知的节点类型: {}", node_type))
         return definition
 
     def all(self) -> list[NodeDefinition]:

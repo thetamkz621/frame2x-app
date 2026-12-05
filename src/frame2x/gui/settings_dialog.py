@@ -108,6 +108,8 @@ class SettingsDialog(QDialog):
 
         self.language_combo = QComboBox()
         for code, label in LANGUAGES.items():
+            if code == "system":
+                label = self.tr("跟随系统")
             self.language_combo.addItem(label, code)
         index = self.language_combo.findData(self._original.ui.language)
         self.language_combo.setCurrentIndex(max(0, index))
@@ -328,8 +330,8 @@ class SettingsDialog(QDialog):
             else:
                 lines.append(f"{label}: {missing} {path}")
         for label, edit in (
-            ("RIFE 模型", self.rife_models_edit),
-            ("Real-CUGAN 模型", self.realcugan_models_edit),
+            (self.tr("RIFE 模型"), self.rife_models_edit),
+            (self.tr("Real-CUGAN 模型"), self.realcugan_models_edit),
         ):
             text = edit.text().strip()
             if not text:

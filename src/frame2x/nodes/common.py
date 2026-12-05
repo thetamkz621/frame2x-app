@@ -6,6 +6,7 @@ import shutil
 from pathlib import Path
 
 from ..core.executor import ExecutionContext, ExecutionError
+from ..core.i18n import tr
 
 
 def as_str(value, default: str = "") -> str:
@@ -47,14 +48,14 @@ def gpu_args(value) -> list[str]:
     try:
         index = int(text)
     except ValueError as exc:
-        raise ExecutionError(f"无效的 GPU 参数: {value}") from exc
+        raise ExecutionError(tr("无效的 GPU 参数: {}", value)) from exc
     return ["-g", str(index)]
 
 
 def require_directory(value, label: str) -> Path:
     path = Path(str(value)).expanduser()
     if not value or not path.is_dir():
-        raise ExecutionError(f"{label}不存在: {value}")
+        raise ExecutionError(tr("{}不存在: {}", tr(label), value))
     return path
 
 

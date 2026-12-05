@@ -22,6 +22,8 @@ from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
+from .core.i18n import tr
+
 _VK_STRUCTURE_TYPE_APPLICATION_INFO = 0
 _VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO = 1
 _VK_SUCCESS = 0
@@ -230,7 +232,7 @@ def _enumerate() -> tuple[VulkanDevice, ...]:
             raw_name = raw[20 : 20 + _DEVICE_NAME_SIZE]
             name = raw_name.split(b"\0", 1)[0].decode("utf-8", "replace").strip()
             if not name:
-                name = f"Vulkan 设备 {index}"
+                name = tr("Vulkan 设备 {}", index)
             devices.append(
                 VulkanDevice(
                     index=index,
@@ -347,7 +349,7 @@ def gpu_choices() -> tuple[tuple[str, str], ...]:
     """Build choice pairs for ncnn-vulkan device parameters."""
 
     pairs: list[tuple[str, str]] = [
-        ("自动", "auto"),
+        (tr("自动"), "auto"),
         ("CPU", "cpu"),
     ]
     devices = list_vulkan_devices()

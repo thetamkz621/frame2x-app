@@ -25,6 +25,7 @@ from .graph import (
     WorkflowGraph,
     new_group_id,
 )
+from .i18n import tr
 from .migrations import (
     MigrationError,
     backup_if_older,
@@ -86,10 +87,10 @@ def _expand_group(
 ) -> _Expanded:
     group = graph.groups.get(node.type)
     if group is None:
-        raise GraphError(f"未知的节点组: {node.type}")
+        raise GraphError(tr("未知的节点组: {}", node.type))
     if group.id in stack:
         chain = " → ".join([*stack, group.id])
-        raise GraphError(f"节点组存在循环引用: {chain}")
+        raise GraphError(tr("节点组存在循环引用: {}", chain))
 
     result = _Expanded()
     inner_prefix = f"{prefix}{node.id}{SEPARATOR}"
@@ -108,24 +109,28 @@ def _expand_group(
     def output_of(local_id: str, port_id: str) -> tuple[str, str]:
         target = resolved.get(local_id)
         if target is None:
-            raise GraphError(f"节点组「{group.label}」引用了不存在的内部节点")
+            raise GraphError(tr("节点组「{}」引用了不存在的内部节点", group.label))
         if isinstance(target, str):
             return target, port_id
         try:
             return target.outputs[port_id]
         except KeyError as exc:
-            raise GraphError(f"节点组「{group.label}」的输出端口未映射: {port_id}") from exc
+            raise GraphError(
+                    tr("节点组「{}」的输出端口未映射: {}", group.label, port_id)
+                ) from exc
 
     def input_of(local_id: str, port_id: str) -> list[tuple[str, str]]:
         target = resolved.get(local_id)
         if target is None:
-            raise GraphError(f"节点组「{group.label}」引用了不存在的内部节点")
+            raise GraphError(tr("节点组「{}」引用了不存在的内部节点", group.label))
         if isinstance(target, str):
             return [(target, port_id)]
         try:
             return target.inputs[port_id]
         except KeyError as exc:
-            raise GraphError(f"节点组「{group.label}」的输入端口未映射: {port_id}") from exc
+            raise GraphError(
+                    tr("节点组「{}」的输入端口未映射: {}", group.label, port_id)
+                ) from exc
 
     for edge in group.edges:
         if edge.source_node == GROUP_INPUT_NODE or edge.target_node == GROUP_OUTPUT_NODE:
@@ -162,7 +167,7 @@ def collect_group_definitions(
         seen.add(identifier)
         group = graph.groups.get(identifier)
         if group is None:
-            raise GraphError(f"节点组定义不存在: {identifier}")
+            raise GraphError(tr("节点组定义不存在: {}", identifier))
         for node in group.nodes:
             if node.type in graph.groups:
                 visit(node.type)
@@ -197,12 +202,12 @@ def load_group_preset(path: str | Path) -> GroupPreset:
     raw_groups = data.get("groups")
     root = data.get("root")
     if not isinstance(raw_groups, list) or not isinstance(root, str):
-        raise GraphError("节点组预设缺少 groups 或 root")
+        raise GraphError(tr("节点组预设缺少 groups 或 root"))
     groups = tuple(GroupDefinition.from_dict(raw) for raw in raw_groups)
     if len({group.id for group in groups}) != len(groups):
-        raise GraphError("节点组预设包含重复的组 ID")
+        raise GraphError(tr("节点组预设包含重复的组 ID"))
     if root not in {group.id for group in groups}:
-        raise GraphError("节点组预设的 root 不在 groups 中")
+        raise GraphError(tr("节点组预设的 root 不在 groups 中"))
     return GroupPreset(root=root, groups=groups, source=source)
 
 
@@ -353,7 +358,7 @@ def expand_workflow(graph: WorkflowGraph) -> tuple[WorkflowGraph, dict[str, list
         source = top.get(edge.source_node)
         target = top.get(edge.target_node)
         if source is None or target is None:
-            raise GraphError("连接引用了不存在的节点")
+            raise GraphError(tr("连接引用了不存在的节点"))
         if isinstance(source, str):
             source_node, source_port = source, edge.source_port
         else:
@@ -361,7 +366,11 @@ def expand_workflow(graph: WorkflowGraph) -> tuple[WorkflowGraph, dict[str, list
                 source_node, source_port = source.outputs[edge.source_port]
             except KeyError as exc:
                 raise GraphError(
-                    f"节点组 {edge.source_node} 没有输出端口 {edge.source_port}"
+                    tr(
+                        "节点组 {} 没有输出端口 {}",
+                        edge.source_node,
+                        edge.source_port,
+                    )
                 ) from exc
         if isinstance(target, str):
             consumers = [(target, edge.target_port)]
@@ -370,10 +379,16 @@ def expand_workflow(graph: WorkflowGraph) -> tuple[WorkflowGraph, dict[str, list
                 consumers = target.inputs[edge.target_port]
             except KeyError as exc:
                 raise GraphError(
-                    f"节点组 {edge.target_node} 没有输入端口 {edge.target_port}"
+                    tr(
+                        "节点组 {} 没有输入端口 {}",
+                        edge.target_node,
+                        edge.target_port,
+                    )
                 ) from exc
         if not consumers:
-            raise GraphError(f"节点组 {edge.target_node} 的输入端口没有内部连接")
+            raise GraphError(
+                tr("节点组 {} 的输入端口没有内部连接", edge.target_node)
+            )
         for target_node, target_port in consumers:
             edges.append(Edge(source_node, source_port, target_node, target_port))
 

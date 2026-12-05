@@ -17,6 +17,7 @@ from pathlib import Path
 from PySide6.QtCore import QLocale, QTranslator
 from PySide6.QtWidgets import QApplication
 
+from ..core.i18n import set_language
 from ..paths import i18n_cache_dir
 
 LOGGER = logging.getLogger("frame2x")
@@ -125,6 +126,7 @@ def install_translator(app: QApplication, setting: str) -> str:
         app.removeTranslator(_TRANSLATOR)
         _TRANSLATOR = None
     code = resolve_language(setting)
+    set_language(code)
     path = translation_path(code)
     if path is None:
         return code

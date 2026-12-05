@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from .i18n import tr
 from .migrations import (
     MigrationError,
     backup_if_older,
@@ -190,7 +191,7 @@ class WorkflowGraph:
     ) -> NodeInstance:
         identifier = node_id or new_node_id()
         if identifier in self.nodes:
-            raise GraphError(f"节点 ID 重复: {identifier}")
+            raise GraphError(tr("节点 ID 重复: {}", identifier))
         node = NodeInstance(identifier, node_type, (float(position[0]), float(position[1])), dict(parameters or {}))
         self.nodes[identifier] = node
         return node
@@ -214,7 +215,7 @@ class WorkflowGraph:
             if error:
                 raise GraphError(error)
         elif source_node not in self.nodes or target_node not in self.nodes:
-            raise GraphError("连接引用了不存在的节点")
+            raise GraphError(tr("连接引用了不存在的节点"))
         # one edge per input port: a new connection replaces the old one
         self.edges = [
             e for e in self.edges if not (e.target_node == target_node and e.target_port == target_port)
@@ -296,7 +297,7 @@ class WorkflowGraph:
                 if indegree[nxt] == 0:
                     queue.append(nxt)
         if len(order) != len(selected):
-            raise GraphError("工作流中存在循环连接")
+            raise GraphError(tr("工作流中存在循环连接"))
         return order
 
     # ------------------------------------------------------------------ validation
@@ -361,14 +362,14 @@ class WorkflowGraph:
         errors: list[str] = []
         for node in self.nodes.values():
             if self.definition_for(node.type, registry) is None:
-                errors.append(f"未知的节点类型: {node.type}")
+                errors.append(tr("未知的节点类型: {}", node.type))
         for group in self.groups.values():
             errors.extend(self._validate_group(group, registry))
         for edge in self.edges:
             source = self.nodes.get(edge.source_node)
             target = self.nodes.get(edge.target_node)
             if source is None or target is None:
-                errors.append("连接引用了不存在的节点")
+                errors.append(tr("连接引用了不存在的节点"))
                 continue
             source_def = self.definition_for(source.type, registry)
             target_def = self.definition_for(target.type, registry)
@@ -377,21 +378,44 @@ class WorkflowGraph:
             source_port = source_def.output_port(edge.source_port)
             target_port = target_def.input_port(edge.target_port)
             if source_port is None:
-                errors.append(f"{source_def.label}: 不存在的输出端口 {edge.source_port}")
+                errors.append(
+                    tr(
+                        "{}: 不存在的输出端口 {}",
+                        tr(source_def.label),
+                        edge.source_port,
+                    )
+                )
                 continue
             if target_port is None:
-                errors.append(f"{target_def.label}: 不存在的输入端口 {edge.target_port}")
+                errors.append(
+                    tr(
+                        "{}: 不存在的输入端口 {}",
+                        tr(target_def.label),
+                        edge.target_port,
+                    )
+                )
                 continue
             if source_port.type != target_port.type:
                 errors.append(
-                    f"{source_def.label} → {target_def.label}: 端口类型不匹配 "
-                    f"({source_port.type} → {target_port.type})"
+                    tr(
+                        "{} → {}: 端口类型不匹配 ({} → {})",
+                        tr(source_def.label),
+                        tr(target_def.label),
+                        source_port.type,
+                        target_port.type,
+                    )
                 )
         seen_inputs: set[tuple[str, str]] = set()
         for edge in self.edges:
             key = (edge.target_node, edge.target_port)
             if key in seen_inputs:
-                errors.append(f"输入端口被重复连接: {edge.target_node}.{edge.target_port}")
+                errors.append(
+                    tr(
+                        "输入端口被重复连接: {}.{}",
+                        edge.target_node,
+                        edge.target_port,
+                    )
+                )
             seen_inputs.add(key)
         for node in self.nodes.values():
             definition = self.definition_for(node.type, registry)
@@ -400,7 +424,14 @@ class WorkflowGraph:
             incoming = self.incoming(node.id)
             for port in definition.inputs:
                 if not port.optional and port.id not in incoming:
-                    errors.append(f"{definition.label}({node.id}): 缺少必需输入「{port.label}」")
+                    errors.append(
+                        tr(
+                            "{}({}): 缺少必需输入「{}」",
+                            tr(definition.label),
+                            node.id,
+                            tr(port.label),
+                        )
+                    )
         try:
             self.topological_order()
         except GraphError as exc:
@@ -409,18 +440,18 @@ class WorkflowGraph:
 
     def _validate_group(self, group: GroupDefinition, registry) -> list[str]:
         errors: list[str] = []
-        name = f"节点组「{group.label}」"
+        name = tr("节点组「{}」", group.label)
         inner_ids = {node.id for node in group.nodes}
         input_ids = [endpoint.id for endpoint in group.inputs]
         output_ids = [endpoint.id for endpoint in group.outputs]
         for label, ids in (("输入", input_ids), ("输出", output_ids)):
             if len(set(ids)) != len(ids):
-                errors.append(f"{name}存在重复的{label}端点 ID")
+                errors.append(tr("{}{}端点 ID 重复", name, tr(label)))
         if GROUP_INPUT_NODE in inner_ids or GROUP_OUTPUT_NODE in inner_ids:
-            errors.append(f"{name}使用了保留节点 ID")
+            errors.append(tr("{}使用了保留节点 ID", name))
         for node in group.nodes:
             if self._definition_for(node.type, registry, frozenset({group.id})) is None:
-                errors.append(f"{name}包含未知节点类型: {node.type}")
+                errors.append(tr("{}包含未知节点类型: {}", name, node.type))
 
         input_types: dict[str, set[str]] = {endpoint_id: set() for endpoint_id in input_ids}
         output_types: dict[str, set[str]] = {endpoint_id: set() for endpoint_id in output_ids}
@@ -430,18 +461,34 @@ class WorkflowGraph:
             target_sentinel = edge.target_node == GROUP_OUTPUT_NODE
             if source_sentinel:
                 if edge.source_port not in input_types:
-                    errors.append(f"{name}引用了不存在的输入端点: {edge.source_port}")
+                    errors.append(
+                        tr("{}引用了不存在的输入端点: {}", name, edge.source_port)
+                    )
                     continue
             elif edge.source_node not in inner_ids:
-                errors.append(f"{name}的内部连接引用了不存在的节点: {edge.source_node}")
+                errors.append(
+                        tr(
+                            "{}的内部连接引用了不存在的节点: {}",
+                            name,
+                            edge.source_node,
+                        )
+                    )
                 continue
             if target_sentinel:
                 if edge.target_port not in output_types:
-                    errors.append(f"{name}引用了不存在的输出端点: {edge.target_port}")
+                    errors.append(
+                        tr("{}引用了不存在的输出端点: {}", name, edge.target_port)
+                    )
                     continue
                 output_edges[edge.target_port] = output_edges.get(edge.target_port, 0) + 1
             elif edge.target_node not in inner_ids:
-                errors.append(f"{name}的内部连接引用了不存在的节点: {edge.target_node}")
+                errors.append(
+                        tr(
+                            "{}的内部连接引用了不存在的节点: {}",
+                            name,
+                            edge.target_node,
+                        )
+                    )
                 continue
 
             source_def = target_def = None
@@ -454,7 +501,7 @@ class WorkflowGraph:
                 if source_def is not None:
                     source_port = source_def.output_port(edge.source_port)
                     if source_port is None:
-                        errors.append(f"{name}: 不存在的输出端口 {edge.source_port}")
+                        errors.append(tr("{}: 不存在的输出端口 {}", name, edge.source_port))
                         continue
                     if target_sentinel:
                         output_types[edge.target_port].add(source_port.type)
@@ -466,7 +513,7 @@ class WorkflowGraph:
                 if target_def is not None:
                     target_port = target_def.input_port(edge.target_port)
                     if target_port is None:
-                        errors.append(f"{name}: 不存在的输入端口 {edge.target_port}")
+                        errors.append(tr("{}: 不存在的输入端口 {}", name, edge.target_port))
                         continue
                     if source_sentinel:
                         input_types[edge.source_port].add(target_port.type)
@@ -476,17 +523,28 @@ class WorkflowGraph:
                 and source_port.type != target_port.type
             ):
                 errors.append(
-                    f"{name}: 内部端口类型不匹配 ({source_port.type} → {target_port.type})"
+                    tr(
+                        "{}: 内部端口类型不匹配 ({} → {})",
+                        name,
+                        source_port.type,
+                        target_port.type,
+                    )
                 )
 
         for endpoint_id, types in input_types.items():
             if len(types) > 1:
-                errors.append(f"{name}: 输入端点 {endpoint_id} 连接了不同类型的端口")
+                errors.append(
+                    tr("{}: 输入端点 {} 连接了不同类型的端口", name, endpoint_id)
+                )
         for endpoint_id, types in output_types.items():
             if len(types) > 1:
-                errors.append(f"{name}: 输出端点 {endpoint_id} 连接了不同类型的端口")
+                errors.append(
+                    tr("{}: 输出端点 {} 连接了不同类型的端口", name, endpoint_id)
+                )
             if output_edges.get(endpoint_id, 0) > 1:
-                errors.append(f"{name}: 输出端点 {endpoint_id} 只能连接一条内部连线")
+                errors.append(
+                    tr("{}: 输出端点 {} 只能连接一条内部连线", name, endpoint_id)
+                )
         return errors
 
     def check(self, registry) -> None:
@@ -511,7 +569,7 @@ class WorkflowGraph:
     @classmethod
     def from_dict(cls, data: dict) -> WorkflowGraph:
         if not isinstance(data, dict):
-            raise GraphError("工作流内容不是对象")
+            raise GraphError(tr("工作流内容不是对象"))
         if data.get("format") is None:
             data = {**data, "format": FORMAT_NAME}
         try:
@@ -528,7 +586,7 @@ class WorkflowGraph:
         for raw in data.get("groups") or []:
             group = GroupDefinition.from_dict(raw)
             if group.id in graph.groups:
-                raise GraphError(f"节点组 ID 重复: {group.id}")
+                raise GraphError(tr("节点组 ID 重复: {}", group.id))
             graph.groups[group.id] = group
         return graph
 
@@ -562,9 +620,9 @@ def check_connection(
     source = graph.nodes.get(source_node)
     target = graph.nodes.get(target_node)
     if source is None or target is None:
-        return "连接引用了不存在的节点"
+        return tr("连接引用了不存在的节点")
     if source_node == target_node:
-        return "节点不能连接到自身"
+        return tr("节点不能连接到自身")
     if resolver is not None:
         source_def = resolver(source.type)
         target_def = resolver(target.type)
@@ -572,15 +630,15 @@ def check_connection(
         source_def = graph.definition_for(source.type, registry)
         target_def = graph.definition_for(target.type, registry)
     if source_def is None or target_def is None:
-        return "节点类型未注册"
+        return tr("节点类型未注册")
     out_port = source_def.output_port(source_port)
     in_port = target_def.input_port(target_port)
     if out_port is None:
-        return f"不存在的输出端口: {source_port}"
+        return tr("不存在的输出端口: {}", source_port)
     if in_port is None:
-        return f"不存在的输入端口: {target_port}"
+        return tr("不存在的输入端口: {}", target_port)
     if out_port.type != in_port.type and "any" not in (out_port.type, in_port.type):
-        return f"端口类型不匹配: {out_port.type} → {in_port.type}"
+        return tr("端口类型不匹配: {} → {}", out_port.type, in_port.type)
     if graph.would_create_cycle(source_node, target_node):
-        return "连接会形成循环"
+        return tr("连接会形成循环")
     return None

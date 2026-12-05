@@ -8,6 +8,7 @@ import shutil
 from .. import tools
 from ..core.data import FrameSequence, scan_frames
 from ..core.executor import ExecutionContext, ExecutionError, NodeExecutor, run_process
+from ..core.i18n import tr
 from ..core.registry import (
     FRAME_SEQUENCE,
     REGISTRY,
@@ -26,16 +27,16 @@ class RifeExecutor(NodeExecutor):
     def run(self, node, parameters: dict, inputs: dict, ctx: ExecutionContext) -> dict:
         frames: FrameSequence = inputs["frames"]
         if frames.frame_count < 2:
-            raise ExecutionError("RIFE 至少需要 2 帧输入")
+            raise ExecutionError(tr("RIFE 至少需要 2 帧输入"))
         rife = tools.require_binary("rife", "RIFE (rife-ncnn-vulkan)")
         model = as_str(parameters.get("model"))
         if not model:
-            raise ExecutionError("没有找到 RIFE 模型，请把模型目录放到 RIFE 程序同级目录")
-        require_directory(model, "RIFE 模型目录")
+            raise ExecutionError(tr("没有找到 RIFE 模型，请把模型目录放到 RIFE 程序同级目录"))
+        require_directory(model, tr("RIFE 模型目录"))
         multiplier = max(2, as_int(parameters.get("multiplier"), 2))
         passes = max(1, round(math.log2(multiplier)))
         if 2 ** passes != multiplier:
-            raise ExecutionError(f"暂不支持 {multiplier} 倍插帧，请选择 2 或 4")
+            raise ExecutionError(tr("暂不支持 {} 倍插帧，请选择 2 或 4", multiplier))
         tta = as_bool(parameters.get("tta"))
         uhd = as_bool(parameters.get("uhd"))
         gpu = gpu_args(parameters.get("gpu"))
@@ -59,29 +60,49 @@ class RifeExecutor(NodeExecutor):
             if uhd:
                 cmd.append("-u")
             ctx.log(
-                f"RIFE 第 {index}/{passes} 遍: {current.frame_count} 帧 "
-                f"({current.width}x{current.height})，模型 {model}"
+                tr(
+                    "RIFE 第 {}/{} 遍: {} 帧 ({}x{})，模型 {}",
+                    index,
+                    passes,
+                    current.frame_count,
+                    current.width,
+                    current.height,
+                    model,
+                )
             )
             ctx.progress(None)
             result = run_process(cmd, ctx)
             if result.returncode != 0:
                 if "vk" in result.tail.lower() or "vulkan" in result.tail.lower():
                     raise ExecutionError(
-                        f"RIFE 执行失败（退出码 {result.returncode}）。"
-                        f"请确认 Vulkan 驱动可用。\n{result.tail}"
+                        tr(
+                            "RIFE 执行失败（退出码 {}）。请确认 Vulkan 驱动可用。\n{}",
+                            result.returncode,
+                            result.tail,
+                        )
                     )
-                raise ExecutionError(f"RIFE 执行失败（退出码 {result.returncode}）\n{result.tail}")
+                raise ExecutionError(
+                    tr("RIFE 执行失败（退出码 {}）\n{}", result.returncode, result.tail)
+                )
 
             new_frames = scan_frames(output_dir, current.fps)
             if new_frames.frame_count <= current.frame_count:
                 raise ExecutionError(
-                    f"RIFE 没有生成足够的帧（{current.frame_count} → {new_frames.frame_count}）"
+                    tr(
+                        "RIFE 没有生成足够的帧（{} → {}）",
+                        current.frame_count,
+                        new_frames.frame_count,
+                    )
                 )
             scale = new_frames.frame_count / current.frame_count
             new_frames = new_frames.with_fps(current.fps * scale)
             ctx.log(
-                f"RIFE 第 {index} 遍完成: {new_frames.frame_count} 帧，"
-                f"输出帧率 {new_frames.fps:.4g} fps"
+                tr(
+                    "RIFE 第 {} 遍完成: {} 帧，输出帧率 {:.4g} fps",
+                    index,
+                    new_frames.frame_count,
+                    new_frames.fps,
+                )
             )
             old_dir = current.directory
             current = new_frames

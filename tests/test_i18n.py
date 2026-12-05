@@ -9,6 +9,7 @@ pytest.importorskip("PySide6")
 from PySide6.QtCore import QCoreApplication
 from PySide6.QtWidgets import QApplication
 
+from frame2x.core import i18n as core_i18n
 from frame2x.gui.translations import (
     install_translator,
     resolve_language,
@@ -42,10 +43,13 @@ def test_english_resources_translate_settings_dialog(app):
     assert QCoreApplication.translate("NodeText", "视频输入") == "Video input"
     assert QCoreApplication.translate("NodeText", "帧序列") == "Frame sequence"
     assert QCoreApplication.translate("NodeText", "插帧倍率") == "Interpolation multiplier"
+    assert core_i18n.current_language() == "en"
+    assert core_i18n.tr("等待执行") == "Queued"
 
     install_translator(app, "zh_CN")
     assert QCoreApplication.translate("SettingsDialog", "设置") == "设置"
     assert QCoreApplication.translate("MainWindow", "新建") == "新建"
+    assert core_i18n.current_language() == "zh_CN"
 
 
 def test_explicit_language_resolution():

@@ -19,6 +19,8 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
+from .i18n import tr
+
 LogCallback = Callable[[str], None]
 ProgressCallback = Callable[[float | None], None]
 
@@ -188,7 +190,7 @@ def run_process(
     try:
         proc = subprocess.Popen(cmd, **popen_kwargs)
     except OSError as exc:
-        raise ExecutionError(f"无法启动外部程序: {exc}") from exc
+        raise ExecutionError(tr("无法启动外部程序: {}", exc)) from exc
 
     lines: list[str] = []
     output_queue: queue.Queue[str | None] = queue.Queue()
@@ -207,7 +209,7 @@ def run_process(
     while True:
         if ctx.cancelled and proc.poll() is None:
             cancelled = True
-            ctx.log("正在终止外部程序…")
+            ctx.log(tr("正在终止外部程序…"))
             _terminate_process(proc)
         try:
             line = output_queue.get(timeout=0.1)

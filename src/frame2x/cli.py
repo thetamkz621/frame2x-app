@@ -10,11 +10,18 @@ from pathlib import Path
 from . import __version__, nodes, tools  # noqa: F401  (registers built-in nodes)
 from .core.graph import GraphError, WorkflowGraph
 from .core.history import HistoryStore
+from .core.i18n import set_language, tr
 from .core.logging import LOGGER, install_excepthooks, setup_logging
 from .core.registry import REGISTRY
 from .core.scheduler import Scheduler, SchedulerHooks
 from .core.session import SessionStore
-from .core.settings import Settings, SettingsError, SettingsStore, workspace_path
+from .core.settings import (
+    Settings,
+    SettingsError,
+    SettingsStore,
+    load_quiet,
+    workspace_path,
+)
 from .paths import default_workspace, ensure_workspace
 
 
@@ -68,10 +75,11 @@ def main(argv: list[str] | None = None) -> int:
     install_excepthooks()
     args = build_parser().parse_args(argv)
     if args.check_env:
+        set_language(load_quiet().ui.language)
         report = tools.check_environment(refresh=True)
-        print(f"设置文件: {report.settings_path}")
+        print(tr("设置文件: {}", report.settings_path))
         if report.settings_error:
-            print(f"设置错误: {report.settings_error}", file=sys.stderr)
+            print(tr("设置错误: {}", report.settings_error), file=sys.stderr)
         for status in report.tools:
             state = "OK" if status.ok else "MISSING"
             line = f"[{state:7}] {status.label}: {status.path or '-'} [{status.source}]"
@@ -82,12 +90,12 @@ def main(argv: list[str] | None = None) -> int:
             print(line)
         return 0 if report.ok else 1
     if args.workflow is None:
-        print("需要工作流文件（或使用 --check-env）", file=sys.stderr)
+        print(tr("需要工作流文件（或使用 --check-env）"), file=sys.stderr)
         return 2
     try:
         graph = WorkflowGraph.load(args.workflow)
     except (OSError, GraphError, ValueError) as exc:
-        print(f"无法读取工作流: {exc}", file=sys.stderr)
+        print(tr("无法读取工作流: {}", exc), file=sys.stderr)
         return 2
 
     store = SettingsStore()
@@ -95,13 +103,14 @@ def main(argv: list[str] | None = None) -> int:
         settings = store.load()
     except SettingsError as exc:
         settings = Settings()
-        print(f"设置文件错误: {exc}", file=sys.stderr)
+        print(tr("设置文件错误: {}", exc), file=sys.stderr)
 
     if args.workspace is not None:
         workspace = ensure_workspace(args.workspace)
     else:
         selected = workspace_path(settings, store.path.parent)
         workspace = ensure_workspace(selected) if selected is not None else default_workspace()
+    set_language(settings.ui.language)
     workers = args.workers if args.workers is not None else settings.runtime.cpu_workers
 
     LOGGER.info(
@@ -116,17 +125,20 @@ def main(argv: list[str] | None = None) -> int:
         stale_runs = HistoryStore(workspace).mark_stale_running()
     except OSError as exc:
         stale_runs = 0
-        LOGGER.warning("标记中断历史失败: %s", exc)
+        LOGGER.warning("%s", tr("标记中断历史失败: {}", exc))
     if stale_runs:
-        LOGGER.warning("已将 %d 条未完成的执行历史标记为中断", stale_runs)
+        LOGGER.warning("%s", tr("已将 {} 条未完成的执行历史标记为中断", stale_runs))
     session = SessionStore(workspace)
     stale = session.read()
     if stale is not None:
         LOGGER.warning(
-            "上次未正常退出: pid=%s started_at=%s workspace=%s",
-            stale.pid,
-            stale.started_at,
-            stale.workspace,
+            "%s",
+            tr(
+                "上次未正常退出: pid={} started_at={} workspace={}",
+                stale.pid,
+                stale.started_at,
+                stale.workspace,
+            ),
         )
     session.start()
     hooks = SchedulerHooks(log=None if args.quiet else _log)
@@ -145,19 +157,21 @@ def main(argv: list[str] | None = None) -> int:
                 graph, targets=args.target, force=targets if args.force else ()
             )
         except GraphError as exc:
-            print(f"工作流无效:\n{exc}", file=sys.stderr)
+            print(tr("工作流无效:\n{}", exc), file=sys.stderr)
             return 2
 
         LOGGER.info("run %s state=%s elapsed=%.1fs", report.run_id, report.state, report.elapsed)
-        print(f"运行 {report.run_id}: {report.state} ({report.elapsed:.1f}s)")
+        print(
+            tr("运行 {}: {} ({:.1f}s)", report.run_id, report.state, report.elapsed)
+        )
         for record in report.records.values():
             line = f"  {record.label:<14} {record.state.value:<10} {record.message}"
             print(line.rstrip())
             if record.error and record.error != record.message:
                 print("    " + record.error.replace("\n", "\n    "))
-        print(f"运行目录: {report.run_dir}")
+        print(tr("运行目录: {}", report.run_dir))
         if report.history_path is not None:
-            print(f"执行历史: {report.history_path}")
+            print(tr("执行历史: {}", report.history_path))
         return 0 if report.state == "succeeded" else 1
     finally:
         session.finish()

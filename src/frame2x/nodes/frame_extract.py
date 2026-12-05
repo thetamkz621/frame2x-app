@@ -11,6 +11,7 @@ from ..core.executor import (
     NodeExecutor,
     run_process,
 )
+from ..core.i18n import tr
 from ..core.registry import (
     AUDIO,
     FRAME_SEQUENCE,
@@ -120,7 +121,15 @@ class VideoSplitExecutor(NodeExecutor):
         cmd += [str(output_dir / pattern)]
 
         expected = _expected_frames(video, start, duration, fps)
-        ctx.log(f"解码 {video.path.name} → {image_format.upper()} 序列（{fps:.3g} fps，约 {expected} 帧）")
+        ctx.log(
+            tr(
+                "解码 {} → {} 序列（{:.3g} fps，约 {} 帧）",
+                video.path.name,
+                image_format.upper(),
+                fps,
+                expected,
+            )
+        )
         ctx.progress(0.0)
         result = run_process(
             cmd,
@@ -129,10 +138,12 @@ class VideoSplitExecutor(NodeExecutor):
             log_filter=FFmpegProgress.is_progress_line,
         )
         if result.returncode != 0:
-            raise ExecutionError(f"FFmpeg 拆帧失败（退出码 {result.returncode}）\n{result.tail}")
+            raise ExecutionError(
+                tr("FFmpeg 拆帧失败（退出码 {}）\n{}", result.returncode, result.tail)
+            )
 
         frames = scan_frames(output_dir, fps)
-        ctx.log(f"拆帧完成: {frames.frame_count} 帧 → {output_dir}")
+        ctx.log(tr("拆帧完成: {} 帧 → {}", frames.frame_count, output_dir))
         ctx.progress(0.9)
         audio = self._extract_audio(video, start, duration, ffmpeg, ctx)
         ctx.progress(1.0)
@@ -151,7 +162,7 @@ class VideoSplitExecutor(NodeExecutor):
     ) -> dict:
         template = as_str(parameters.get("template")).strip()
         if not template:
-            raise ExecutionError("已启用命令模板，但模板为空")
+            raise ExecutionError(tr("已启用命令模板，但模板为空"))
         output_dir = ctx.fresh_dir("frames")
         pattern = f"frame_%08d.{image_format}"
         audio_path = ctx.work_dir / f"audio{_audio_extension(video)}"
@@ -178,13 +189,13 @@ class VideoSplitExecutor(NodeExecutor):
         except TemplateError as exc:
             raise ExecutionError(str(exc)) from exc
         if video.has_audio and "{audio}" not in template:
-            ctx.log("提示: 命令模板没有引用 {audio}，本次音频输出为空")
+            ctx.log(tr("提示: 命令模板没有引用 {audio}，本次音频输出为空"))
 
         expected = _expected_frames(video, start, duration, fps)
-        ctx.log("模板模式：结构化参数不再生效，按模板执行")
+        ctx.log(tr("模板模式：结构化参数不再生效，按模板执行"))
         ctx.progress(0.0)
         for command in commands:
-            ctx.log("执行: " + " ".join(command))
+            ctx.log(tr("执行: {}").format(" ".join(command)))
             result = run_process(
                 command,
                 ctx,
@@ -193,17 +204,23 @@ class VideoSplitExecutor(NodeExecutor):
             )
             if result.returncode != 0:
                 raise ExecutionError(
-                    f"命令模板执行失败（退出码 {result.returncode}）\n{result.tail}"
+                    tr(
+                        "命令模板执行失败（退出码 {}）\n{}",
+                        result.returncode,
+                        result.tail,
+                    )
                 )
 
         frames = scan_frames(output_dir, fps)
         if frames.frame_count == 0:
-            raise ExecutionError(f"命令模板执行完成，但没有生成帧序列: {output_dir}")
-        ctx.log(f"拆帧完成: {frames.frame_count} 帧 → {output_dir}")
+            raise ExecutionError(
+                tr("命令模板执行完成，但没有生成帧序列: {}", output_dir)
+            )
+        ctx.log(tr("拆帧完成: {} 帧 → {}", frames.frame_count, output_dir))
         audio = None
         if audio_path.is_file() and audio_path.stat().st_size > 0:
             audio = AudioData.from_path(audio_path)
-            ctx.log(f"音轨完成: {audio.summary()}")
+            ctx.log(tr("音轨完成: {}", audio.summary()))
         ctx.progress(1.0)
         return {"frames": frames, "audio": audio}
 
@@ -216,7 +233,7 @@ class VideoSplitExecutor(NodeExecutor):
         ctx: ExecutionContext,
     ) -> AudioData | None:
         if not video.has_audio:
-            ctx.log("源视频没有音轨，音频输出为空")
+            ctx.log(tr("源视频没有音轨，音频输出为空"))
             return None
 
         codec = (video.audio_codec or "").lower()
@@ -245,14 +262,24 @@ class VideoSplitExecutor(NodeExecutor):
             "copy",
             str(audio_path),
         ]
-        ctx.log(f"提取音轨（copy, {codec or 'unknown'}）→ {audio_path.name}")
+        ctx.log(
+            tr(
+                "提取音轨（copy, {}）→ {}",
+                codec or "unknown",
+                audio_path.name,
+            )
+        )
         result = run_process(cmd, ctx, log_filter=FFmpegProgress.is_progress_line)
         if result.returncode != 0:
             raise ExecutionError(
-                f"FFmpeg 提取音轨失败（退出码 {result.returncode}）\n{result.tail}"
+                tr(
+                    "FFmpeg 提取音轨失败（退出码 {}）\n{}",
+                    result.returncode,
+                    result.tail,
+                )
             )
         audio = AudioData.from_path(audio_path)
-        ctx.log(f"音轨完成: {audio.summary()}")
+        ctx.log(tr("音轨完成: {}", audio.summary()))
         return audio
 
 

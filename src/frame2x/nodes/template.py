@@ -12,6 +12,8 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 
+from ..core.i18n import tr
+
 _NAME_RE = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)\}")
 _OPEN = "@@BRACE_OPEN@@"
 _CLOSE = "@@BRACE_CLOSE@@"
@@ -59,7 +61,7 @@ def split_command(line: str) -> list[str]:
         current.append(char)
         index += 1
     if quote:
-        raise TemplateError(f"命令模板中的引号没有闭合: {line}")
+        raise TemplateError(tr("命令模板中的引号没有闭合: {}", line))
     if current:
         tokens.append("".join(current))
     return tokens
@@ -69,7 +71,7 @@ def _substitute(token: str, values: Mapping[str, str]) -> str:
     def replace(match: re.Match[str]) -> str:
         name = match.group(1)
         if name not in values:
-            raise TemplateError(f"命令模板引用了未连接或未知的变量: {{{name}}}")
+            raise TemplateError(tr("命令模板引用了未连接或未知的变量: {{{}}}", name))
         return str(values[name])
 
     return _NAME_RE.sub(replace, token)
@@ -91,5 +93,5 @@ def render_commands(template: str, values: Mapping[str, str]) -> list[list[str]]
         if rendered:
             commands.append(rendered)
     if not commands:
-        raise TemplateError("命令模板为空")
+        raise TemplateError(tr("命令模板为空"))
     return commands

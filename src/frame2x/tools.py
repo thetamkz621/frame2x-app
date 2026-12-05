@@ -25,6 +25,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .core.executor import ExecutionError
+from .core.i18n import tr
 from .core.settings import Settings, SettingsError, SettingsStore
 from .paths import user_data_root
 
@@ -237,8 +238,11 @@ def require_binary(key: str, label: str) -> Path:
     path = binary_path(key)
     if path is None:
         raise ToolNotFoundError(
-            f"找不到 {label}。请在设置中指定路径、把程序放到 tools/ 目录，"
-            f"或设置环境变量 {_ENV_VARS[key]}。"
+            tr(
+                "找不到 {}。请在设置中指定路径、把程序放到 tools/ 目录，或设置环境变量 {}。",
+                label,
+                _ENV_VARS[key],
+            )
         )
     return path
 
@@ -350,13 +354,13 @@ def check_environment(refresh: bool = False) -> EnvironmentReport:
         error = ""
         if path is None:
             if source == "env":
-                error = f"环境变量 {_ENV_VARS[key]} 指定的文件不存在"
+                error = tr("环境变量 {} 指定的文件不存在", _ENV_VARS[key])
             elif source == "settings":
-                error = "设置文件中指定的路径不存在"
+                error = tr("设置文件中指定的路径不存在")
             else:
-                error = "未找到可执行文件"
+                error = tr("未找到可执行文件")
         elif needs_models and not models:
-            error = "未找到模型目录（需包含 .param）"
+            error = tr("未找到模型目录（需包含 .param）")
         statuses.append(
             ToolStatus(
                 key=key,
@@ -386,7 +390,7 @@ def _run_capture(cmd: list[str], timeout: float = 30.0) -> str:
             timeout=timeout,
         )
     except (OSError, subprocess.SubprocessError) as exc:
-        raise ToolNotFoundError(f"无法执行 {cmd[0]}: {exc}") from exc
+        raise ToolNotFoundError(tr("无法执行 {}: {}", cmd[0], exc)) from exc
     if proc.returncode != 0:
         raise RuntimeError(proc.stderr.strip() or f"{cmd[0]} exited with {proc.returncode}")
     return proc.stdout
@@ -425,7 +429,7 @@ def probe_video(path: str | Path) -> dict:
     streams = data.get("streams", [])
     video = next((s for s in streams if s.get("codec_type") == "video"), None)
     if video is None:
-        raise RuntimeError(f"文件中没有视频流: {path}")
+        raise RuntimeError(tr("文件中没有视频流: {}", path))
     fmt = data.get("format", {})
     fps = _fraction_to_float(video.get("avg_frame_rate")) or _fraction_to_float(video.get("r_frame_rate"))
     duration = None
@@ -477,7 +481,7 @@ def probe_audio(path: str | Path) -> dict:
     streams = data.get("streams", [])
     audio = next((s for s in streams if s.get("codec_type") == "audio"), None)
     if audio is None:
-        raise RuntimeError(f"文件中没有音频流: {path}")
+        raise RuntimeError(tr("文件中没有音频流: {}", path))
     fmt = data.get("format", {})
     duration = 0.0
     for raw in (audio.get("duration"), fmt.get("duration")):
@@ -521,5 +525,5 @@ def probe_image_size(path: str | Path) -> tuple[int, int]:
     ).strip()
     match = re.match(r"(\d+)x(\d+)", out)
     if not match:
-        raise RuntimeError(f"无法读取图像尺寸: {path}")
+        raise RuntimeError(tr("无法读取图像尺寸: {}", path))
     return int(match.group(1)), int(match.group(2))

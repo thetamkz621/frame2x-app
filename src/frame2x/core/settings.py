@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from ..paths import settings_path
+from .i18n import tr
 from .migrations import MigrationError, backup_if_older, migrate, register_format
 
 SETTINGS_FORMAT = "frame2x.settings"
@@ -255,9 +256,11 @@ class SettingsStore:
         try:
             payload = json.loads(self.path.read_text(encoding="utf-8"))
         except (OSError, ValueError) as exc:
-            raise SettingsError(f"无法读取设置文件 {self.path}: {exc}") from exc
+            raise SettingsError(
+                tr("无法读取设置文件 {}: {}", self.path, exc)
+            ) from exc
         if not isinstance(payload, dict):
-            raise SettingsError(f"设置文件格式无效: {self.path}")
+            raise SettingsError(tr("设置文件格式无效: {}", self.path))
         try:
             payload = migrate(payload, SETTINGS_FORMAT)
         except MigrationError as exc:

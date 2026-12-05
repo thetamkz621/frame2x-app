@@ -26,6 +26,7 @@ from typing import Any
 from .. import __version__ as APP_VERSION
 from .. import tools
 from .data import AudioData, FrameSequence, VideoData, scan_image_files
+from .i18n import tr
 from .registry import NodeDefinition
 from .settings import DEFAULT_CACHE_LIMIT_BYTES, load_quiet
 
@@ -159,7 +160,9 @@ def _encode_value(value: Any) -> Any:
                 continue  # FrameSequence._paths is a cache, rebuilt by rescanning
             fields[field.name] = _encode_value(getattr(value, field.name))
         return {"$type": type(value).__name__, "fields": fields}
-    raise UncacheableError(f"无法缓存的输出类型: {type(value).__name__}")
+    raise UncacheableError(
+            tr("无法缓存的输出类型: {}", type(value).__name__)
+        )
 
 
 def _decode_value(payload: Any) -> Any:
@@ -173,7 +176,7 @@ def _decode_value(payload: Any) -> Any:
         name = payload["$type"]
         cls = _DATA_TYPES.get(name)
         if cls is None:
-            raise UncacheableError(f"未知的数据类型: {name}")
+            raise UncacheableError(tr("未知的数据类型: {}", name))
         fields = payload.get("fields", {})
         return cls(**{key: _decode_value(value) for key, value in fields.items()})
     return {key: _decode_value(item) for key, item in payload.items()}

@@ -14,6 +14,7 @@ from pathlib import Path
 
 from .. import tools
 from .executor import ExecutionError
+from .i18n import tr
 
 IMAGE_EXTENSIONS = (".png", ".jpg", ".jpeg", ".webp")
 _NAME_RE = re.compile(r"^(?P<prefix>.*?)(?P<number>\d+)\.(?P<ext>png|jpe?g|webp)$", re.IGNORECASE)
@@ -58,7 +59,7 @@ class VideoData:
     def from_path(cls, path: str | Path) -> VideoData:
         resolved = Path(path).expanduser().resolve()
         if not resolved.is_file():
-            raise DataError(f"视频文件不存在: {resolved}")
+            raise DataError(tr("视频文件不存在: {}", resolved))
         info = tools.probe_video(resolved)
         return cls(
             path=resolved,
@@ -97,7 +98,7 @@ class AudioData:
     def from_path(cls, path: str | Path) -> AudioData:
         resolved = Path(path).expanduser().resolve()
         if not resolved.is_file():
-            raise DataError(f"音频文件不存在: {resolved}")
+            raise DataError(tr("音频文件不存在: {}", resolved))
         info = tools.probe_audio(resolved)
         return cls(
             path=resolved,
@@ -140,7 +141,13 @@ class FrameSequence:
         return sorted(scan_image_files(self.directory))
 
     def summary(self) -> str:
-        return f"{self.frame_count} 帧 · {self.width}x{self.height} · {self.fps:.3g} fps"
+        return tr(
+            "{} 帧 · {}x{} · {:g} fps",
+            self.frame_count,
+            self.width,
+            self.height,
+            self.fps,
+        )
 
     def duration(self) -> float:
         return self.frame_count / self.fps if self.fps else 0.0
@@ -189,7 +196,7 @@ def scan_frames(directory: str | Path, fps: float) -> FrameSequence:
     directory = Path(directory).resolve()
     files = scan_image_files(directory)
     if not files:
-        raise DataError(f"目录中没有图像帧: {directory}")
+        raise DataError(tr("目录中没有图像帧: {}", directory))
     fps = float(fps) if fps and fps > 0 else 24.0
 
     first_match = _NAME_RE.match(files[0].name)

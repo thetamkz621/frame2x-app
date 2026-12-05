@@ -14,6 +14,7 @@ from ..core.executor import (
     NodeExecutor,
     run_process,
 )
+from ..core.i18n import tr
 from ..core.registry import (
     AUDIO,
     FRAME_SEQUENCE,
@@ -98,7 +99,7 @@ def default_template(parameters: dict, connected: set[str]) -> str:
     lines = [" ".join(parts)]
     if not with_audio:
         audio_hint = ["-i", "{audio}", "-map", "1:a:0", "-c:a", "copy", "-t", "{duration}"]
-        lines.append("# 连接音频输入后，可加入：" + " ".join(audio_hint))
+        lines.append(tr("# 连接音频输入后，可加入：") + " ".join(audio_hint))
     return "\n".join(lines)
 
 
@@ -108,7 +109,7 @@ class EncodeExecutor(NodeExecutor):
         audio: AudioData | None = inputs.get("audio")
         audio_path = audio.path if audio is not None else None
         if audio_path is not None and not Path(audio_path).is_file():
-            raise ExecutionError(f"音频文件不存在: {audio_path}")
+            raise ExecutionError(tr("音频文件不存在: {}", audio_path))
         ffmpeg = tools.require_binary("ffmpeg", "FFmpeg")
         output_value = as_str(parameters.get("output"))
         output = ctx.resolve(output_value) if output_value else ctx.workspace / "outputs" / f"{node.id}.mp4"
@@ -126,7 +127,7 @@ class EncodeExecutor(NodeExecutor):
         pix_fmt = as_str(parameters.get("pixel_format"), "yuv420p")
         audio_mode = as_str(parameters.get("audio_mode"), "copy").lower()
         if audio_mode not in {"copy", "aac"}:
-            raise ExecutionError(f"未知的音频处理方式: {audio_mode}")
+            raise ExecutionError(tr("未知的音频处理方式: {}", audio_mode))
         if (
             audio_mode == "copy"
             and audio is not None
@@ -135,13 +136,22 @@ class EncodeExecutor(NodeExecutor):
             and audio.codec.lower() not in {"aac", "mp3", "ac3", "eac3", "alac", "opus"}
         ):
             raise ExecutionError(
-                f"{audio.codec} 音轨不能直接复制到 {output.suffix}，"
-                "请把“音频处理”改为 AAC 重编码，或输出 .mkv"
+                tr(
+                    "{} 音轨不能直接复制到 {}，请把“音频处理”改为 AAC 重编码，或输出 .mkv",
+                    audio.codec,
+                    output.suffix,
+                )
             )
 
         cmd = [str(ffmpeg), *ffmpeg_common(ctx), "-y"]
         if frames.contiguous and frames.pattern:
-            ctx.log(f"按编号序列读取 {frames.frame_count} 帧（{frames.pattern}）")
+            ctx.log(
+                tr(
+                    "按编号序列读取 {} 帧（{}）",
+                    frames.frame_count,
+                    frames.pattern,
+                )
+            )
             cmd += [
                 "-framerate",
                 f"{fps:.8f}",
@@ -151,16 +161,18 @@ class EncodeExecutor(NodeExecutor):
                 str(frames.directory / frames.pattern),
             ]
         else:
-            ctx.log(f"帧编号不连续，使用 concat 列表读取 {frames.frame_count} 帧")
+            ctx.log(
+                tr("帧编号不连续，使用 concat 列表读取 {} 帧", frames.frame_count)
+            )
             list_path = ctx.work_dir / "frames.ffconcat"
             _write_concat_file(frames, fps, list_path)
             cmd += ["-f", "concat", "-safe", "0", "-i", str(list_path), "-r", f"{fps:.8f}"]
 
         if audio_path is not None:
-            ctx.log(f"音频输入: {audio_path}")
+            ctx.log(tr("音频输入: {}", audio_path))
             cmd += ["-i", str(audio_path)]
         else:
-            ctx.log("未连接音频输入，输出无音轨")
+            ctx.log(tr("未连接音频输入，输出无音轨"))
         cmd += ["-map", "0:v:0"]
         if audio_path is not None:
             cmd += ["-map", "1:a:0"]
@@ -173,7 +185,9 @@ class EncodeExecutor(NodeExecutor):
             cmd += ["-t", f"{frames.frame_count / fps:.6f}"]
 
         if codec == "libx264" and pix_fmt not in {"yuv420p", "yuvj420p"}:
-            raise ExecutionError("libx264 不支持 10-bit 像素格式，请改用 libx265 或 8-bit 输出")
+            raise ExecutionError(
+                tr("libx264 不支持 10-bit 像素格式，请改用 libx265 或 8-bit 输出")
+            )
         cmd += ["-c:v", codec]
         if codec in {"libx265", "libx264"}:
             cmd += ["-preset", preset, "-crf", str(crf)]
@@ -186,10 +200,19 @@ class EncodeExecutor(NodeExecutor):
             cmd += ["-movflags", "+faststart"]
         cmd += [str(output)]
 
-        audio_desc = "无音频" if audio_path is None else f"音频 {audio_mode}"
+        audio_desc = (
+            tr("无音频") if audio_path is None else tr("音频 {}", audio_mode)
+        )
         ctx.log(
-            f"编码: {frames.summary()} → {output}（{codec}, CRF {crf}, "
-            f"{fps:.4g} fps, {audio_desc}）"
+            tr(
+                "编码: {} → {}（{}, CRF {}, {:.4g} fps, {}）",
+                frames.summary(),
+                output,
+                codec,
+                crf,
+                fps,
+                audio_desc,
+            )
         )
         ctx.progress(0.0)
         result = run_process(
@@ -199,12 +222,14 @@ class EncodeExecutor(NodeExecutor):
             log_filter=FFmpegProgress.is_progress_line,
         )
         if result.returncode != 0:
-            raise ExecutionError(f"FFmpeg 编码失败（退出码 {result.returncode}）\n{result.tail}")
+            raise ExecutionError(
+                tr("FFmpeg 编码失败（退出码 {}）\n{}", result.returncode, result.tail)
+            )
         if not output.is_file() or output.stat().st_size == 0:
-            raise ExecutionError(f"编码结束但没有生成有效文件: {output}")
+            raise ExecutionError(tr("编码结束但没有生成有效文件: {}", output))
         video = VideoData.from_path(output)
         ctx.progress(1.0)
-        ctx.log(f"编码完成: {video.summary()}")
+        ctx.log(tr("编码完成: {}", video.summary()))
         return {"video": video}
 
     def _run_template(
@@ -219,9 +244,9 @@ class EncodeExecutor(NodeExecutor):
     ) -> dict:
         template = as_str(parameters.get("template")).strip()
         if not template:
-            raise ExecutionError("已启用命令模板，但模板为空")
+            raise ExecutionError(tr("已启用命令模板，但模板为空"))
         if frames.frame_count == 0:
-            raise ExecutionError("帧序列为空，无法编码")
+            raise ExecutionError(tr("帧序列为空，无法编码"))
         list_path = ctx.work_dir / "frames.ffconcat"
         _write_concat_file(frames, fps, list_path)
         values = {
@@ -250,12 +275,12 @@ class EncodeExecutor(NodeExecutor):
         except TemplateError as exc:
             raise ExecutionError(str(exc)) from exc
         if audio_path is not None and "{audio}" not in template:
-            ctx.log("提示: 已连接音频输入，但命令模板没有引用 {audio}")
+            ctx.log(tr("提示: 已连接音频输入，但命令模板没有引用 {audio}"))
 
-        ctx.log("模板模式：结构化编码参数不再生效，按模板执行")
+        ctx.log(tr("模板模式：结构化编码参数不再生效，按模板执行"))
         ctx.progress(0.0)
         for command in commands:
-            ctx.log("执行: " + " ".join(command))
+            ctx.log(tr("执行: {}").format(" ".join(command)))
             result = run_process(
                 command,
                 ctx,
@@ -264,13 +289,19 @@ class EncodeExecutor(NodeExecutor):
             )
             if result.returncode != 0:
                 raise ExecutionError(
-                    f"命令模板执行失败（退出码 {result.returncode}）\n{result.tail}"
+                    tr(
+                        "命令模板执行失败（退出码 {}）\n{}",
+                        result.returncode,
+                        result.tail,
+                    )
                 )
         if not output.is_file() or output.stat().st_size == 0:
-            raise ExecutionError(f"命令模板执行完成，但没有生成有效文件: {output}")
+            raise ExecutionError(
+                tr("命令模板执行完成，但没有生成有效文件: {}", output)
+            )
         video = VideoData.from_path(output)
         ctx.progress(1.0)
-        ctx.log(f"编码完成: {video.summary()}")
+        ctx.log(tr("编码完成: {}", video.summary()))
         return {"video": video}
 
 

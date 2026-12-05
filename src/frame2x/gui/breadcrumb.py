@@ -21,7 +21,7 @@ class BreadcrumbLabel(QLabel):
         self.setTextFormat(Qt.TextFormat.RichText)
         self.setOpenExternalLinks(False)
         self.linkActivated.connect(self._on_link)
-        self._segments: list[tuple[int, str]] = [(0, "根")]
+        self._segments: list[tuple[int, str]] = [(0, self.tr("根"))]
         self.set_segments(self._segments)
 
     def set_segments(self, segments: list[tuple[int, str]]) -> None:
@@ -38,7 +38,7 @@ class BreadcrumbLabel(QLabel):
                     f'<a href="{target}" style="color:{color}; '
                     f'text-decoration:none;">{text}</a>'
                 )
-        self.setText("位置: " + " / ".join(parts))
+        self.setText(self.tr("位置: ") + " / ".join(parts))
         self.adjustSize()
 
     def plain_text(self) -> str:

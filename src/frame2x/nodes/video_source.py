@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from ..core.data import VideoData
 from ..core.executor import ExecutionContext, ExecutionError, NodeExecutor
+from ..core.i18n import tr
 from ..core.registry import REGISTRY, VIDEO, NodeDefinition, ParamDef, PortDef
 from .common import as_str
 
@@ -12,10 +13,12 @@ class VideoSourceExecutor(NodeExecutor):
     def run(self, node, parameters: dict, inputs: dict, ctx: ExecutionContext) -> dict:
         raw = as_str(parameters.get("path"))
         if not raw:
-            raise ExecutionError("请先在「视频输入」节点中选择一个视频文件")
+            raise ExecutionError(tr("请先在「视频输入」节点中选择一个视频文件"))
         video = VideoData.from_path(ctx.resolve(raw))
-        ctx.log(f"输入视频: {video.path}")
-        ctx.log(f"  {video.summary()}" + (" · 含音频" if video.has_audio else ""))
+        ctx.log(tr("输入视频: {}", video.path))
+        ctx.log(
+            f"  {video.summary()}" + (tr(" · 含音频") if video.has_audio else "")
+        )
         ctx.progress(1.0)
         return {"video": video}
 

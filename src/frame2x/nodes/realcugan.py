@@ -5,6 +5,7 @@ from __future__ import annotations
 from .. import tools
 from ..core.data import FrameSequence, scan_frames
 from ..core.executor import ExecutionContext, ExecutionError, NodeExecutor, run_process
+from ..core.i18n import tr
 from ..core.registry import (
     FRAME_SEQUENCE,
     REGISTRY,
@@ -25,8 +26,8 @@ class RealCuganExecutor(NodeExecutor):
         binary = tools.require_binary("realcugan", "Real-CUGAN (realcugan-ncnn-vulkan)")
         model = as_str(parameters.get("model"))
         if not model:
-            raise ExecutionError("没有找到 Real-CUGAN 模型，请把 models-* 目录放到程序同级目录")
-        model_path = require_directory(model, "Real-CUGAN 模型目录")
+            raise ExecutionError(tr("没有找到 Real-CUGAN 模型，请把 models-* 目录放到程序同级目录"))
+        model_path = require_directory(model, tr("Real-CUGAN 模型目录"))
         scale = as_int(parameters.get("scale"), 2)
         denoise = as_int(parameters.get("denoise"), -1)
         tile = max(0, as_int(parameters.get("tile"), 0))
@@ -35,8 +36,9 @@ class RealCuganExecutor(NodeExecutor):
 
         if model_path.name == "models-pro" and denoise not in (-1, 3):
             raise ExecutionError(
-                "models-pro 只提供 -1（不降噪）和 3（强降噪）两种模型，"
-                "请切换降噪等级或改用 models-se"
+                tr(
+                    "models-pro 只提供 -1（不降噪）和 3（强降噪）两种模型，请切换降噪等级或改用 models-se"
+                )
             )
 
         output_dir = ctx.fresh_dir("out")
@@ -61,21 +63,38 @@ class RealCuganExecutor(NodeExecutor):
         if tta:
             cmd.append("-x")
         ctx.log(
-            f"Real-CUGAN: {frames.frame_count} 帧 ({frames.width}x{frames.height})，"
-            f"{scale}x，降噪 {denoise}，模型 {model_path.name}"
+            tr(
+                "Real-CUGAN: {} 帧 ({}x{})，{}x，降噪 {}，模型 {}",
+                frames.frame_count,
+                frames.width,
+                frames.height,
+                scale,
+                denoise,
+                model_path.name,
+            )
         )
         ctx.progress(None)
         result = run_process(cmd, ctx)
         if result.returncode != 0:
-            raise ExecutionError(f"Real-CUGAN 执行失败（退出码 {result.returncode}）\n{result.tail}")
+            raise ExecutionError(
+                tr(
+                    "Real-CUGAN 执行失败（退出码 {}）\n{}",
+                    result.returncode,
+                    result.tail,
+                )
+            )
 
         upscaled = scan_frames(output_dir, frames.fps)
         if upscaled.frame_count != frames.frame_count:
             ctx.log(
-                f"警告: 输入 {frames.frame_count} 帧，输出 {upscaled.frame_count} 帧"
+                tr(
+                    "警告: 输入 {} 帧，输出 {} 帧",
+                    frames.frame_count,
+                    upscaled.frame_count,
+                )
             )
         ctx.progress(1.0)
-        ctx.log(f"Real-CUGAN 完成: {upscaled.summary()} → {output_dir}")
+        ctx.log(tr("Real-CUGAN 完成: {} → {}", upscaled.summary(), output_dir))
         return {"frames": upscaled}
 
 
