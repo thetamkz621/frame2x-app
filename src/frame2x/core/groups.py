@@ -25,10 +25,23 @@ from .graph import (
     WorkflowGraph,
     new_group_id,
 )
+from .migrations import (
+    MigrationError,
+    backup_if_older,
+    group_v1_to_v2,
+    migrate,
+    register_format,
+)
 
 SEPARATOR = "::"
 PRESET_FORMAT = "frame2x.group"
 PRESET_VERSION = 2
+register_format(
+    PRESET_FORMAT,
+    PRESET_VERSION,
+    {1: group_v1_to_v2},
+    "节点组预设",
+)
 
 
 @dataclass(frozen=True)
@@ -161,6 +174,7 @@ def collect_group_definitions(
 
 def save_group_preset(graph: WorkflowGraph, group_id: str, path: str | Path) -> Path:
     target = Path(path).expanduser().resolve()
+    backup_if_older(target, PRESET_VERSION)
     target.parent.mkdir(parents=True, exist_ok=True)
     groups = collect_group_definitions(graph, group_id)
     payload = {
@@ -176,11 +190,10 @@ def save_group_preset(graph: WorkflowGraph, group_id: str, path: str | Path) -> 
 def load_group_preset(path: str | Path) -> GroupPreset:
     source = Path(path).expanduser().resolve()
     data = json.loads(source.read_text(encoding="utf-8"))
-    if data.get("format") != PRESET_FORMAT:
-        raise GraphError("不是 frame2x-app 节点组预设")
-    version = int(data.get("version", 0))
-    if version != PRESET_VERSION:
-        raise GraphError(f"不支持的节点组预设版本: {version}（请用当前版本重新保存）")
+    try:
+        data = migrate(data, PRESET_FORMAT)
+    except MigrationError as exc:
+        raise GraphError(str(exc)) from exc
     raw_groups = data.get("groups")
     root = data.get("root")
     if not isinstance(raw_groups, list) or not isinstance(root, str):

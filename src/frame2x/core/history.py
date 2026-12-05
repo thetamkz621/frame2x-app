@@ -18,12 +18,14 @@ from typing import Any
 
 from .. import __version__ as APP_VERSION
 from .data import AudioData, FrameSequence, VideoData
+from .migrations import MigrationError, migrate, register_format
 from .registry import NodeDefinition
 from .settings import DEFAULT_MAX_RUNS, load_quiet
 
 HISTORY_FORMAT = "frame2x.history"
 HISTORY_VERSION = 1
 HISTORY_DIRNAME = "history"
+register_format(HISTORY_FORMAT, HISTORY_VERSION, {}, "执行历史")
 
 AVAILABLE = "available"
 RELEASED = "released"
@@ -200,9 +202,9 @@ class RunHistory:
     def from_dict(cls, payload: dict[str, Any]) -> RunHistory | None:
         if not isinstance(payload, dict):
             return None
-        if payload.get("format") != HISTORY_FORMAT:
-            return None
-        if payload.get("version") != HISTORY_VERSION:
+        try:
+            payload = migrate(payload, HISTORY_FORMAT)
+        except MigrationError:
             return None
         try:
             return cls(

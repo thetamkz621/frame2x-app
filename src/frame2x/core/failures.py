@@ -20,12 +20,14 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .cache import MANIFEST_NAME
+from .migrations import MigrationError, migrate, register_format
 from .settings import DEFAULT_MAX_ENTRIES, load_quiet
 
 FAILURE_FORMAT = "frame2x.failures"
 FAILURE_VERSION = 1
 FAILURE_DIRNAME = "state"
 FAILURE_FILENAME = "failures.json"
+register_format(FAILURE_FORMAT, FAILURE_VERSION, {}, "失败标记")
 
 
 @dataclass(frozen=True)
@@ -172,9 +174,9 @@ class FailureStore:
             return {}
         if not isinstance(payload, dict):
             return {}
-        if payload.get("format") != FAILURE_FORMAT:
-            return {}
-        if payload.get("version") != FAILURE_VERSION:
+        try:
+            payload = migrate(payload, FAILURE_FORMAT)
+        except MigrationError:
             return {}
         entries = payload.get("entries")
         if not isinstance(entries, dict):

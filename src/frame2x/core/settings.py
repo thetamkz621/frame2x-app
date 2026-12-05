@@ -21,9 +21,11 @@ from pathlib import Path
 from typing import Any
 
 from ..paths import settings_path
+from .migrations import MigrationError, backup_if_older, migrate, register_format
 
 SETTINGS_FORMAT = "frame2x.settings"
 SETTINGS_VERSION = 1
+register_format(SETTINGS_FORMAT, SETTINGS_VERSION, {}, "设置")
 
 # Keep runtime defaults in one place; cache/history/artifacts/failures import
 # these names so the settings file and the runtime cannot drift apart.
@@ -238,15 +240,6 @@ class Settings:
         )
 
 
-def _migrate(payload: dict[str, Any], version: int) -> dict[str, Any]:
-    """Return a current-version payload; add explicit steps when needed."""
-    if version == SETTINGS_VERSION:
-        return payload
-    # There is no older format yet. Keep the hook so v2 can add a conversion
-    # without changing SettingsStore.load().
-    return payload
-
-
 class SettingsStore:
     """Reads and writes one settings JSON file."""
 
@@ -265,22 +258,15 @@ class SettingsStore:
             raise SettingsError(f"无法读取设置文件 {self.path}: {exc}") from exc
         if not isinstance(payload, dict):
             raise SettingsError(f"设置文件格式无效: {self.path}")
-        if payload.get("format") != SETTINGS_FORMAT:
-            raise SettingsError(f"设置文件格式标识无效: {self.path}")
         try:
-            version = int(payload.get("version", SETTINGS_VERSION))
-        except (TypeError, ValueError) as exc:
-            raise SettingsError(f"设置文件版本无效: {self.path}") from exc
-        if version < 1 or version > SETTINGS_VERSION:
-            raise SettingsError(
-                f"设置文件版本 {version} 不受支持（当前 {SETTINGS_VERSION}）: {self.path}"
-            )
-        if version < SETTINGS_VERSION:
-            payload = _migrate(payload, version)
+            payload = migrate(payload, SETTINGS_FORMAT)
+        except MigrationError as exc:
+            raise SettingsError(f"{exc}: {self.path}") from exc
         return Settings.from_dict(payload)
 
     def save(self, settings: Settings) -> Path:
         with self._lock:
+            backup_if_older(self.path, SETTINGS_VERSION)
             self.path.parent.mkdir(parents=True, exist_ok=True)
             temporary = self.path.with_name(f".{self.path.name}.{os.getpid()}.tmp")
             try:

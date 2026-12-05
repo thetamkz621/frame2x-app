@@ -14,10 +14,23 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from .migrations import (
+    MigrationError,
+    backup_if_older,
+    identity,
+    migrate,
+    register_format,
+)
 from .registry import NodeDefinition, PortDef
 
 FORMAT_NAME = "frame2x.workflow"
 FORMAT_VERSION = 3
+register_format(
+    FORMAT_NAME,
+    FORMAT_VERSION,
+    {1: identity, 2: identity},
+    "工作流",
+)
 
 # Virtual nodes that only exist inside a group definition. Edges may use them
 # as endpoints; they never appear in the graph and never execute.
@@ -497,11 +510,14 @@ class WorkflowGraph:
 
     @classmethod
     def from_dict(cls, data: dict) -> WorkflowGraph:
-        if data.get("format") not in (None, FORMAT_NAME):
-            raise GraphError("不是 frame2x-app 工作流文件")
-        version = int(data.get("version", 1))
-        if version > FORMAT_VERSION:
-            raise GraphError(f"工作流版本 {version} 高于当前程序支持的版本 {FORMAT_VERSION}")
+        if not isinstance(data, dict):
+            raise GraphError("工作流内容不是对象")
+        if data.get("format") is None:
+            data = {**data, "format": FORMAT_NAME}
+        try:
+            data = migrate(data, FORMAT_NAME)
+        except MigrationError as exc:
+            raise GraphError(str(exc)) from exc
         graph = cls()
         for raw in data.get("nodes") or []:
             node = NodeInstance.from_dict(raw)
@@ -518,6 +534,7 @@ class WorkflowGraph:
 
     def save(self, path: str | Path) -> Path:
         target = Path(path).expanduser().resolve()
+        backup_if_older(target, FORMAT_VERSION)
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(json.dumps(self.to_dict(), ensure_ascii=False, indent=2), encoding="utf-8")
         return target
