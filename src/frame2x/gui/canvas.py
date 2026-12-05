@@ -48,7 +48,7 @@ from ..core.groups import (
     resolve_group_output,
 )
 from ..core.registry import ANY, REGISTRY, NodeDefinition, NodeRegistry, PortDef
-from . import theme
+from . import node_text, theme
 from .breadcrumb import BreadcrumbLabel
 from .commands import GraphSnapshotCommand
 from .edge_item import EdgeItem
@@ -171,7 +171,12 @@ class NodeCanvas(QGraphicsView):
         segments = [(0, self.tr("根"))]
         for index, group_id in enumerate(self._path, start=1):
             group = self._root.groups.get(group_id)
-            segments.append((index, group.label if group is not None else group_id))
+            segments.append(
+                (
+                    index,
+                    node_text.translate(group.label) if group is not None else group_id,
+                )
+            )
         return segments
 
     def jump_to(self, index: int) -> bool:
@@ -1251,10 +1256,10 @@ class NodeCanvas(QGraphicsView):
 
     def _build_add_menu(self, menu: QMenu) -> None:
         for category, definitions in self._registry.by_category().items():
-            submenu = menu.addMenu(category)
+            submenu = menu.addMenu(node_text.translate(category))
             for definition in definitions:
-                action = submenu.addAction(definition.label)
-                action.setToolTip(definition.description)
+                action = submenu.addAction(node_text.translate(definition.label))
+                action.setToolTip(node_text.translate(definition.description))
                 action.triggered.connect(
                     lambda _checked=False, node_type=definition.type: self.add_node(node_type)
                 )
@@ -1265,7 +1270,7 @@ class NodeCanvas(QGraphicsView):
             empty.setEnabled(False)
         else:
             for path, preset in presets:
-                action = submenu.addAction(preset.label)
+                action = submenu.addAction(node_text.translate(preset.label))
                 action.setToolTip(str(path))
                 action.triggered.connect(
                     lambda _checked=False, item=preset: self.instantiate_preset(item)

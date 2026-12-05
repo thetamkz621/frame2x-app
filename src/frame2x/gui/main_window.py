@@ -44,7 +44,7 @@ from ..core.scheduler import NodeState, RunReport, Scheduler, SchedulerHooks
 from ..core.session import SessionStore
 from ..core.settings import Settings, SettingsError, SettingsStore, workspace_path
 from ..paths import default_workspace, ensure_workspace
-from . import theme
+from . import node_text, theme
 from .canvas import NodeCanvas
 from .history import HistoryDialog
 from .node_item import NodeItem
@@ -409,10 +409,10 @@ class MainWindow(QMainWindow):
     def _populate_add_menu(self) -> None:
         self.add_menu.clear()
         for category, definitions in self.registry.by_category().items():
-            submenu = self.add_menu.addMenu(category)
+            submenu = self.add_menu.addMenu(node_text.translate(category))
             for definition in definitions:
-                action = submenu.addAction(definition.label)
-                action.setToolTip(definition.description)
+                action = submenu.addAction(node_text.translate(definition.label))
+                action.setToolTip(node_text.translate(definition.description))
                 action.triggered.connect(
                     lambda _checked=False, node_type=definition.type: self.canvas.add_node(node_type)
                 )
@@ -423,7 +423,7 @@ class MainWindow(QMainWindow):
             empty.setEnabled(False)
         else:
             for path, preset in presets:
-                action = submenu.addAction(preset.label)
+                action = submenu.addAction(node_text.translate(preset.label))
                 action.setToolTip(str(path))
                 action.triggered.connect(
                     lambda _checked=False, item=preset: self.canvas.instantiate_preset(item)

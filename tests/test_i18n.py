@@ -39,6 +39,9 @@ def test_english_resources_translate_settings_dialog(app):
     assert QCoreApplication.translate("NodeCanvas", "返回上级组") == "Go to parent group"
     assert QCoreApplication.translate("HistoryDialog", "已中断") == "Interrupted"
     assert QCoreApplication.translate("Toast", "警告：") == "Warning: "
+    assert QCoreApplication.translate("NodeText", "视频输入") == "Video input"
+    assert QCoreApplication.translate("NodeText", "帧序列") == "Frame sequence"
+    assert QCoreApplication.translate("NodeText", "插帧倍率") == "Interpolation multiplier"
 
     install_translator(app, "zh_CN")
     assert QCoreApplication.translate("SettingsDialog", "设置") == "设置"

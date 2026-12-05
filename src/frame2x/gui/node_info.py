@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..core.data import VideoData, format_duration
-from . import theme
+from . import node_text, theme
 
 if TYPE_CHECKING:
     from .node_item import NodeItem
@@ -104,7 +104,7 @@ class VideoSourceInfoPanel(NodeInfoPanel):
         self.name.setFont(name_font)
         layout.addWidget(self.name)
 
-        self.hint = QLabel("选择视频后显示格式信息")
+        self.hint = QLabel(node_text.translate("选择视频后显示格式信息"))
         self.hint.setWordWrap(True)
         self.hint.setStyleSheet(f"color:{theme.TEXT_MUTED}; font-size:10px;")
         layout.addWidget(self.hint)
@@ -116,9 +116,18 @@ class VideoSourceInfoPanel(NodeInfoPanel):
         grid.setVerticalSpacing(2)
         self._values: dict[str, QLabel] = {}
         rows = (
-            (("resolution", "分辨率"), ("fps", "帧率")),
-            (("frames", "帧数"), ("duration", "时长")),
-            (("codec", "视频"), ("audio", "音频")),
+            (
+                ("resolution", node_text.translate("分辨率")),
+                ("fps", node_text.translate("帧率")),
+            ),
+            (
+                ("frames", node_text.translate("帧数")),
+                ("duration", node_text.translate("时长")),
+            ),
+            (
+                ("codec", node_text.translate("视频")),
+                ("audio", node_text.translate("音频")),
+            ),
         )
         for row, pair in enumerate(rows):
             for column, (key, label) in enumerate(pair):
@@ -197,7 +206,7 @@ class VideoSourceInfoPanel(NodeInfoPanel):
         self._last_key = None
         self._set_editor_error(None)
         self._set_panel_error(False)
-        self.name.setText("未选择视频")
+        self.name.setText(node_text.translate("未选择视频"))
         self.name.setToolTip("")
         self.name.setStyleSheet(f"color:{theme.TEXT_MUTED}; font-size:11px; font-weight:600;")
         self.hint.show()
@@ -214,18 +223,21 @@ class VideoSourceInfoPanel(NodeInfoPanel):
         self.name.setStyleSheet(f"color:{theme.TEXT}; font-size:11px; font-weight:600;")
         self._set_value(
             "resolution",
-            f"{video.width}×{video.height}" if video.width and video.height else "未知",
+            f"{video.width}×{video.height}"
+            if video.width and video.height
+            else node_text.translate("未知"),
         )
-        self._set_value("fps", f"{video.fps:.3g} fps" if video.fps else "未知")
-        self._set_value("frames", str(video.frame_count) if video.frame_count else "未知")
+        unknown = node_text.translate("未知")
+        self._set_value("fps", f"{video.fps:.3g} fps" if video.fps else unknown)
+        self._set_value("frames", str(video.frame_count) if video.frame_count else unknown)
         self._set_value(
-            "duration", format_duration(video.duration) if video.duration else "未知"
+            "duration", format_duration(video.duration) if video.duration else unknown
         )
-        self._set_value("codec", video.codec.upper() if video.codec else "未知")
+        self._set_value("codec", video.codec.upper() if video.codec else unknown)
         if video.has_audio:
-            self._set_value("audio", video.audio_codec.upper() or "有音频")
+            self._set_value("audio", video.audio_codec.upper() or node_text.translate("有音频"))
         else:
-            self._set_value("audio", "无音频")
+            self._set_value("audio", node_text.translate("无音频"))
         self.hint.hide()
         self.grid_widget.show()
         self.error.hide()
@@ -235,7 +247,7 @@ class VideoSourceInfoPanel(NodeInfoPanel):
     def _show_error(self, message: str) -> None:
         self._set_editor_error(message)
         self._set_panel_error(True)
-        self.name.setText("无法解析视频")
+        self.name.setText(node_text.translate("无法解析视频"))
         self.name.setToolTip("")
         self.name.setStyleSheet(f"color:{theme.ERROR}; font-size:11px; font-weight:600;")
         self.error.setText(self._break_long_tokens(message))
@@ -270,11 +282,15 @@ class VideoSourceInfoPanel(NodeInfoPanel):
             stat = path.stat()
         except OSError:
             self._last_key = None
-            self._show_error(f"文件不存在: {path.name}")
+            self._show_error(
+                node_text.translate("文件不存在: {}").format(path.name)
+            )
             return
         if not path.is_file():
             self._last_key = None
-            self._show_error(f"不是视频文件: {path.name}")
+            self._show_error(
+                node_text.translate("不是视频文件: {}").format(path.name)
+            )
             return
 
         key = (str(path), stat.st_mtime_ns, stat.st_size)
@@ -284,7 +300,11 @@ class VideoSourceInfoPanel(NodeInfoPanel):
         try:
             video = VideoData.from_path(path)
         except Exception as exc:  # noqa: BLE001 - surface probe errors on the node
-            text = str(exc).strip().splitlines()[0] if str(exc).strip() else "无法读取视频信息"
+            text = (
+                str(exc).strip().splitlines()[0]
+                if str(exc).strip()
+                else node_text.translate("无法读取视频信息")
+            )
             if len(text) > 110:
                 text = text[:107] + "..."
             self._show_error(text)

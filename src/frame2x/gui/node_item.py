@@ -28,7 +28,7 @@ from PySide6.QtWidgets import (
 
 from ..core.graph import GROUP_INPUT_NODE, GROUP_OUTPUT_NODE, NodeInstance
 from ..core.registry import NodeDefinition, NodeRegistry, ParamDef
-from . import theme
+from . import node_text, theme
 from .node_info import NodeInfoPanel, create_node_info
 
 
@@ -57,7 +57,7 @@ class NodeItem(QGraphicsObject):
         )
         self.setAcceptHoverEvents(True)
         self.setZValue(1.0)
-        tooltip = definition.description
+        tooltip = node_text.translate(definition.description)
         if tooltip:
             self.setToolTip(tooltip)
 
@@ -210,7 +210,7 @@ class NodeItem(QGraphicsObject):
         for param in params:
             value = self._value(param)
             if param.kind == "bool":
-                checkbox = QCheckBox(param.label)
+                checkbox = QCheckBox(node_text.translate(param.label))
                 checkbox.setChecked(bool(value))
                 checkbox.toggled.connect(
                     lambda checked, pid=param.id: self._set_param(pid, bool(checked))
@@ -219,7 +219,7 @@ class NodeItem(QGraphicsObject):
                 layout.addWidget(checkbox)
                 continue
 
-            label = QLabel(param.label)
+            label = QLabel(node_text.translate(param.label))
             label.setStyleSheet(
                 f"color:{theme.TEXT_MUTED}; font-size:11px; background:transparent;"
             )
@@ -236,8 +236,9 @@ class NodeItem(QGraphicsObject):
         if param.kind == "choice":
             combo = QComboBox()
             for index, (label, stored) in enumerate(param.resolved_choices()):
-                combo.addItem(label, stored)
-                combo.setItemData(index, label, Qt.ItemDataRole.ToolTipRole)
+                display = node_text.translate(label)
+                combo.addItem(display, stored)
+                combo.setItemData(index, display, Qt.ItemDataRole.ToolTipRole)
             index = combo.findData(value)
             index = max(index, 0)
             combo.setCurrentIndex(index)
@@ -273,7 +274,7 @@ class NodeItem(QGraphicsObject):
             layout.setContentsMargins(0, 0, 0, 0)
             layout.setSpacing(4)
             edit = QLineEdit(str(value))
-            edit.setPlaceholderText(param.placeholder)
+            edit.setPlaceholderText(node_text.translate(param.placeholder))
             edit.setMinimumWidth(0)
             button = QPushButton("…")
             button.setObjectName("pathBrowse")
@@ -316,17 +317,17 @@ class NodeItem(QGraphicsObject):
         if param.multiline:
             text_edit = QPlainTextEdit()
             text_edit.setPlainText(str(value))
-            text_edit.setPlaceholderText(param.placeholder)
+            text_edit.setPlaceholderText(node_text.translate(param.placeholder))
             text_edit.setFixedHeight(120)
             text_edit.setTabChangesFocus(True)
-            text_edit.setToolTip(param.help)
+            text_edit.setToolTip(node_text.translate(param.help))
             text_edit.textChanged.connect(
                 lambda pid=param.id, editor=text_edit: self._set_param(pid, editor.toPlainText())
             )
             return text_edit
 
         edit = QLineEdit(str(value))
-        edit.setPlaceholderText(param.placeholder)
+        edit.setPlaceholderText(node_text.translate(param.placeholder))
         edit.textChanged.connect(lambda text, pid=param.id: self._set_param(pid, text))
         return edit
 
@@ -474,7 +475,7 @@ class NodeItem(QGraphicsObject):
         painter.drawText(
             QRectF(12.0, 0.0, self.WIDTH - 42.0, self.HEADER_H),
             int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft),
-            self.definition.label,
+            node_text.translate(self.definition.label),
         )
 
         status_color = QColor(theme.STATUS_COLORS.get(self._status, "#6b7280"))
@@ -522,13 +523,13 @@ class NodeItem(QGraphicsObject):
                     painter.drawText(
                         QRectF(12.0, y - 9.0, self.WIDTH - 24.0, 18.0),
                         int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft),
-                        port.label,
+                        node_text.translate(port.label),
                     )
                 else:
                     painter.drawText(
                         QRectF(12.0, y - 9.0, self.WIDTH - 24.0, 18.0),
                         int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight),
-                        port.label,
+                        node_text.translate(port.label),
                     )
 
         # footer status

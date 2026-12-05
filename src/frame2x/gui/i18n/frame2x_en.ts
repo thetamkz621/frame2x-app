@@ -902,198 +902,198 @@ FFmpeg · RIFE (ncnn-vulkan) · Real-CUGAN (ncnn-vulkan)</translation>
             <translation>Root</translation>
         </message>
         <message>
-            <location filename="../canvas.py" line="234" />
+            <location filename="../canvas.py" line="239" />
             <source>不能进入正在编辑的节点组</source>
             <translation>Cannot enter the node group currently being edited</translation>
         </message>
         <message>
-            <location filename="../canvas.py" line="283" />
+            <location filename="../canvas.py" line="288" />
             <source>输入</source>
             <translation>Input</translation>
         </message>
         <message>
-            <location filename="../canvas.py" line="286" />
+            <location filename="../canvas.py" line="291" />
             <source>添加组输入端点</source>
             <translation>Add group input endpoint</translation>
         </message>
         <message>
-            <location filename="../canvas.py" line="290" />
+            <location filename="../canvas.py" line="295" />
             <source>输出</source>
             <translation>Output</translation>
         </message>
         <message>
-            <location filename="../canvas.py" line="293" />
+            <location filename="../canvas.py" line="298" />
             <source>添加组输出端点</source>
             <translation>Add group output endpoint</translation>
         </message>
         <message>
-            <location filename="../canvas.py" line="322" />
+            <location filename="../canvas.py" line="327" />
             <source>端点已经在边界</source>
             <translation>Endpoint is already at the boundary</translation>
         </message>
         <message>
-            <location filename="../canvas.py" line="330" />
+            <location filename="../canvas.py" line="335" />
             <source>调整端点顺序</source>
             <translation>Reorder endpoints</translation>
         </message>
         <message>
-            <location filename="../canvas.py" line="357" />
+            <location filename="../canvas.py" line="362" />
             <source>重命名端点</source>
             <translation>Rename endpoint</translation>
         </message>
         <message>
-            <location filename="../canvas.py" line="388" />
+            <location filename="../canvas.py" line="393" />
             <source>删除端点</source>
             <translation>Delete endpoint</translation>
         </message>
         <message>
-            <location filename="../canvas.py" line="479" />
+            <location filename="../canvas.py" line="484" />
             <source>组输入</source>
             <translation>Group input</translation>
         </message>
         <message>
-            <location filename="../canvas.py" line="480" />
-            <location filename="../canvas.py" line="489" />
-            <location filename="../canvas.py" line="653" />
+            <location filename="../canvas.py" line="485" />
+            <location filename="../canvas.py" line="494" />
+            <location filename="../canvas.py" line="658" />
             <source>节点组</source>
             <translation>Node groups</translation>
         </message>
         <message>
-            <location filename="../canvas.py" line="481" />
+            <location filename="../canvas.py" line="486" />
             <source>组的外部输入；每个端点对应组外的一个输入端口。</source>
             <translation>External group input; each endpoint maps to one input port outside the group.</translation>
         </message>
         <message>
-            <location filename="../canvas.py" line="488" />
+            <location filename="../canvas.py" line="493" />
             <source>组输出</source>
             <translation>Group output</translation>
         </message>
         <message>
-            <location filename="../canvas.py" line="490" />
+            <location filename="../canvas.py" line="495" />
             <source>组的外部输出；每个端点对应组外的一个输出端口。</source>
             <translation>External group output; each endpoint maps to one output port outside the group.</translation>
         </message>
         <message>
-            <location filename="../canvas.py" line="500" />
+            <location filename="../canvas.py" line="505" />
             <source>未知的节点类型: {}</source>
             <translation>Unknown node type: {}</translation>
         </message>
         <message>
-            <location filename="../canvas.py" line="520" />
+            <location filename="../canvas.py" line="525" />
             <source>添加节点</source>
             <translation>Add node</translation>
         </message>
         <message>
-            <location filename="../canvas.py" line="542" />
-            <location filename="../canvas.py" line="569" />
+            <location filename="../canvas.py" line="547" />
+            <location filename="../canvas.py" line="574" />
             <source>删除节点</source>
             <translation>Delete node</translation>
         </message>
         <message>
-            <location filename="../canvas.py" line="569" />
+            <location filename="../canvas.py" line="574" />
             <source>删除</source>
             <translation>Delete</translation>
         </message>
         <message>
-            <location filename="../canvas.py" line="654" />
+            <location filename="../canvas.py" line="659" />
             <source>由 {} 个节点组成</source>
             <translation>Made of {} nodes</translation>
         </message>
         <message>
-            <location filename="../canvas.py" line="682" />
+            <location filename="../canvas.py" line="687" />
             <source>创建节点组</source>
             <translation>Create node group</translation>
         </message>
         <message>
-            <location filename="../canvas.py" line="704" />
+            <location filename="../canvas.py" line="709" />
             <source>添加节点组预设</source>
             <translation>Add node group preset</translation>
         </message>
         <message>
-            <location filename="../canvas.py" line="776" />
+            <location filename="../canvas.py" line="781" />
             <source>打散节点组</source>
             <translation>Ungroup node group</translation>
         </message>
         <message>
-            <location filename="../canvas.py" line="800" />
-            <location filename="../canvas.py" line="1036" />
+            <location filename="../canvas.py" line="805" />
+            <location filename="../canvas.py" line="1041" />
             <source>断开连接</source>
             <translation>Disconnect</translation>
         </message>
         <message>
-            <location filename="../canvas.py" line="805" />
-            <location filename="../canvas.py" line="1024" />
+            <location filename="../canvas.py" line="810" />
+            <location filename="../canvas.py" line="1029" />
             <source>连接</source>
             <translation>Connect</translation>
         </message>
         <message>
-            <location filename="../canvas.py" line="811" />
+            <location filename="../canvas.py" line="816" />
             <source>参数已修改，需重新运行</source>
             <translation>Parameters changed; rerun required</translation>
         </message>
         <message>
-            <location filename="../canvas.py" line="819" />
+            <location filename="../canvas.py" line="824" />
             <source>修改参数</source>
             <translation>Change parameters</translation>
         </message>
         <message>
-            <location filename="../canvas.py" line="843" />
+            <location filename="../canvas.py" line="848" />
             <source>已断开 {} 条与组端口不兼容的连线</source>
             <translation>Disconnected {} edges incompatible with group ports</translation>
         </message>
         <message>
-            <location filename="../canvas.py" line="867" />
+            <location filename="../canvas.py" line="872" />
             <source>移动节点</source>
             <translation>Move node</translation>
         </message>
         <message>
-            <location filename="../canvas.py" line="984" />
+            <location filename="../canvas.py" line="989" />
             <source>松开以连接</source>
             <translation>Release to connect</translation>
         </message>
         <message>
-            <location filename="../canvas.py" line="1006" />
+            <location filename="../canvas.py" line="1011" />
             <source>请连接一个输出端口到一个输入端口</source>
             <translation>Connect an output port to an input port</translation>
         </message>
         <message>
-            <location filename="../canvas.py" line="1024" />
+            <location filename="../canvas.py" line="1029" />
             <source>改线</source>
             <translation>Reroute</translation>
         </message>
         <message>
-            <location filename="../canvas.py" line="1071" />
+            <location filename="../canvas.py" line="1076" />
             <source>该节点还没有可打开的输出</source>
             <translation>This node has no output to open yet</translation>
         </message>
         <message>
-            <location filename="../canvas.py" line="1076" />
+            <location filename="../canvas.py" line="1081" />
             <source>该节点的输出无法直接打开</source>
             <translation>This node's output cannot be opened directly</translation>
         </message>
         <message>
-            <location filename="../canvas.py" line="1242" />
+            <location filename="../canvas.py" line="1247" />
             <source>返回上级组</source>
             <translation>Go to parent group</translation>
         </message>
         <message>
-            <location filename="../canvas.py" line="1248" />
+            <location filename="../canvas.py" line="1253" />
             <source>适应视图</source>
             <translation>Fit view</translation>
         </message>
         <message>
-            <location filename="../canvas.py" line="1262" />
+            <location filename="../canvas.py" line="1267" />
             <source>节点组预设</source>
             <translation>Node group presets</translation>
         </message>
         <message>
-            <location filename="../canvas.py" line="1264" />
+            <location filename="../canvas.py" line="1269" />
             <source>暂无节点组预设</source>
             <translation>No node group presets</translation>
         </message>
         <message>
-            <location filename="../canvas.py" line="1282" />
-            <location filename="../canvas.py" line="1292" />
+            <location filename="../canvas.py" line="1287" />
+            <location filename="../canvas.py" line="1297" />
             <source>删除连线</source>
             <translation>Delete edge</translation>
         </message>
@@ -1101,135 +1101,533 @@ FFmpeg · RIFE (ncnn-vulkan) · Real-CUGAN (ncnn-vulkan)</translation>
     <context>
         <name>NodeItem</name>
         <message>
-            <location filename="../node_item.py" line="281" />
+            <location filename="../node_item.py" line="282" />
             <source>浏览文件</source>
             <translation>Browse file</translation>
         </message>
         <message>
-            <location filename="../node_item.py" line="296" />
-            <location filename="../node_item.py" line="304" />
+            <location filename="../node_item.py" line="297" />
+            <location filename="../node_item.py" line="305" />
             <source>所有文件 (*)</source>
             <translation>All files (*)</translation>
         </message>
         <message>
-            <location filename="../node_item.py" line="541" />
+            <location filename="../node_item.py" line="542" />
             <source>右键添加/管理端点</source>
             <translation>Right-click to add/manage endpoints</translation>
         </message>
         <message>
-            <location filename="../node_item.py" line="544" />
+            <location filename="../node_item.py" line="545" />
             <source>就绪</source>
             <translation>Ready</translation>
         </message>
         <message>
-            <location filename="../node_item.py" line="545" />
+            <location filename="../node_item.py" line="546" />
             <source>等待执行</source>
             <translation>Queued</translation>
         </message>
         <message>
-            <location filename="../node_item.py" line="546" />
+            <location filename="../node_item.py" line="547" />
             <source>执行中…</source>
             <translation>Running…</translation>
         </message>
         <message>
-            <location filename="../node_item.py" line="547" />
+            <location filename="../node_item.py" line="548" />
             <source>完成</source>
             <translation>Done</translation>
         </message>
         <message>
-            <location filename="../node_item.py" line="548" />
+            <location filename="../node_item.py" line="549" />
             <source>缓存命中</source>
             <translation>Cache hit</translation>
         </message>
         <message>
-            <location filename="../node_item.py" line="549" />
+            <location filename="../node_item.py" line="550" />
             <source>失败</source>
             <translation>Failed</translation>
         </message>
         <message>
-            <location filename="../node_item.py" line="550" />
+            <location filename="../node_item.py" line="551" />
             <source>已取消</source>
             <translation>Cancelled</translation>
         </message>
         <message>
-            <location filename="../node_item.py" line="551" />
+            <location filename="../node_item.py" line="552" />
             <source>已阻断</source>
             <translation>Blocked</translation>
         </message>
         <message>
-            <location filename="../node_item.py" line="657" />
+            <location filename="../node_item.py" line="658" />
             <source>上移端点</source>
             <translation>Move endpoint up</translation>
         </message>
         <message>
-            <location filename="../node_item.py" line="658" />
+            <location filename="../node_item.py" line="659" />
             <source>下移端点</source>
             <translation>Move endpoint down</translation>
         </message>
         <message>
-            <location filename="../node_item.py" line="660" />
+            <location filename="../node_item.py" line="661" />
             <source>重命名端点…</source>
             <translation>Rename endpoint…</translation>
         </message>
         <message>
-            <location filename="../node_item.py" line="661" />
+            <location filename="../node_item.py" line="662" />
             <source>删除端点</source>
             <translation>Delete endpoint</translation>
         </message>
         <message>
-            <location filename="../node_item.py" line="670" />
+            <location filename="../node_item.py" line="671" />
             <source>重命名端点</source>
             <translation>Rename endpoint</translation>
         </message>
         <message>
-            <location filename="../node_item.py" line="671" />
+            <location filename="../node_item.py" line="672" />
             <source>名称：</source>
             <translation>Name:</translation>
         </message>
         <message>
-            <location filename="../node_item.py" line="680" />
+            <location filename="../node_item.py" line="681" />
             <source>添加输入端点</source>
             <translation>Add input endpoint</translation>
         </message>
         <message>
-            <location filename="../node_item.py" line="682" />
+            <location filename="../node_item.py" line="683" />
             <source>添加输出端点</source>
             <translation>Add output endpoint</translation>
         </message>
         <message>
-            <location filename="../node_item.py" line="688" />
+            <location filename="../node_item.py" line="689" />
             <source>运行到此节点</source>
             <translation>Run to this node</translation>
         </message>
         <message>
-            <location filename="../node_item.py" line="689" />
+            <location filename="../node_item.py" line="690" />
             <source>重跑此节点（忽略缓存）</source>
             <translation>Rerun this node (ignore cache)</translation>
         </message>
         <message>
-            <location filename="../node_item.py" line="690" />
+            <location filename="../node_item.py" line="691" />
             <source>打开输出</source>
             <translation>Open output</translation>
         </message>
         <message>
-            <location filename="../node_item.py" line="692" />
+            <location filename="../node_item.py" line="693" />
             <source>打散节点组</source>
             <translation>Ungroup node group</translation>
         </message>
         <message>
-            <location filename="../node_item.py" line="700" />
+            <location filename="../node_item.py" line="701" />
             <source>重试此分支</source>
             <translation>Retry this branch</translation>
         </message>
         <message>
-            <location filename="../node_item.py" line="701" />
+            <location filename="../node_item.py" line="702" />
             <source>清除失败状态</source>
             <translation>Clear failure state</translation>
         </message>
         <message>
-            <location filename="../node_item.py" line="703" />
+            <location filename="../node_item.py" line="704" />
             <source>删除节点</source>
             <translation>Delete node</translation>
+        </message>
+    </context>
+    <context>
+        <name>NodeText</name>
+        <message>
+            <location filename="../node_text.py" line="17" />
+            <source>RIFE 插帧</source>
+            <translation>RIFE interpolation</translation>
+        </message>
+        <message>
+            <location filename="../node_text.py" line="18" />
+            <source>AI 处理</source>
+            <translation>AI processing</translation>
+        </message>
+        <message>
+            <location filename="../node_text.py" line="19" />
+            <source>使用 rife-ncnn-vulkan 对帧序列进行插帧，输出帧率同步提高。</source>
+            <translation>Interpolate a frame sequence with rife-ncnn-vulkan and raise the output frame rate accordingly.</translation>
+        </message>
+        <message>
+            <location filename="../node_text.py" line="20" />
+            <source>帧序列</source>
+            <translation>Frame sequence</translation>
+        </message>
+        <message>
+            <location filename="../node_text.py" line="21" />
+            <source>插帧倍率</source>
+            <translation>Interpolation multiplier</translation>
+        </message>
+        <message>
+            <location filename="../node_text.py" line="22" />
+            <source>模型</source>
+            <translation>Model</translation>
+        </message>
+        <message>
+            <location filename="../node_text.py" line="23" />
+            <source>空间 TTA</source>
+            <translation>Spatial TTA</translation>
+        </message>
+        <message>
+            <location filename="../node_text.py" line="24" />
+            <source>UHD 模式</source>
+            <translation>UHD mode</translation>
+        </message>
+        <message>
+            <location filename="../node_text.py" line="25" />
+            <source>运行设备</source>
+            <translation>Device</translation>
+        </message>
+        <message>
+            <location filename="../node_text.py" line="26" />
+            <source>自动</source>
+            <translation>Automatic</translation>
+        </message>
+        <message>
+            <location filename="../node_text.py" line="27" />
+            <source>Real-CUGAN 超分</source>
+            <translation>Real-CUGAN upscaling</translation>
+        </message>
+        <message>
+            <location filename="../node_text.py" line="28" />
+            <source>使用 realcugan-ncnn-vulkan 放大帧序列。</source>
+            <translation>Upscale a frame sequence with realcugan-ncnn-vulkan.</translation>
+        </message>
+        <message>
+            <location filename="../node_text.py" line="29" />
+            <source>放大倍率</source>
+            <translation>Upscale multiplier</translation>
+        </message>
+        <message>
+            <location filename="../node_text.py" line="30" />
+            <source>降噪等级</source>
+            <translation>Denoise level</translation>
+        </message>
+        <message>
+            <location filename="../node_text.py" line="31" />
+            <source>不降噪 (-1)</source>
+            <translation>No denoise (-1)</translation>
+        </message>
+        <message>
+            <location filename="../node_text.py" line="32" />
+            <source>轻 (0)</source>
+            <translation>Light (0)</translation>
+        </message>
+        <message>
+            <location filename="../node_text.py" line="33" />
+            <source>中 (1)</source>
+            <translation>Medium (1)</translation>
+        </message>
+        <message>
+            <location filename="../node_text.py" line="34" />
+            <source>强 (2)</source>
+            <translation>Strong (2)</translation>
+        </message>
+        <message>
+            <location filename="../node_text.py" line="35" />
+            <source>最强 (3)</source>
+            <translation>Strongest (3)</translation>
+        </message>
+        <message>
+            <location filename="../node_text.py" line="36" />
+            <source>models-pro (保守)</source>
+            <translation>models-pro (conservative)</translation>
+        </message>
+        <message>
+            <location filename="../node_text.py" line="37" />
+            <source>models-se (通用)</source>
+            <translation>models-se (general)</translation>
+        </message>
+        <message>
+            <location filename="../node_text.py" line="38" />
+            <source>Tile 大小 (0=自动)</source>
+            <translation>Tile size (0=auto)</translation>
+        </message>
+        <message>
+            <location filename="../node_text.py" line="39" />
+            <source>TTA 模式</source>
+            <translation>TTA mode</translation>
+        </message>
+        <message>
+            <location filename="../node_text.py" line="40" />
+            <source>视频拆分</source>
+            <translation>Video split</translation>
+        </message>
+        <message>
+            <location filename="../node_text.py" line="41" />
+            <source>将视频拆分为帧序列与独立音轨；没有音轨时音频输出为空。</source>
+            <translation>Split a video into a frame sequence and a separate audio track; the audio output is empty when the source has no audio.</translation>
+        </message>
+        <message>
+            <location filename="../node_text.py" line="42" />
+            <source>视频</source>
+            <translation>Video</translation>
+        </message>
+        <message>
+            <location filename="../node_text.py" line="43" />
+            <source>音频</source>
+            <translation>Audio</translation>
+        </message>
+        <message>
+            <location filename="../node_text.py" line="44" />
+            <source>图像格式</source>
+            <translation>Image format</translation>
+        </message>
+        <message>
+            <location filename="../node_text.py" line="45" />
+            <source>起始时间 (秒)</source>
+            <translation>Start time (s)</translation>
+        </message>
+        <message>
+            <location filename="../node_text.py" line="46" />
+            <source>时长 (秒，0=全部)</source>
+            <translation>Duration (s, 0=all)</translation>
+        </message>
+        <message>
+            <location filename="../node_text.py" line="47" />
+            <source>使用命令模板</source>
+            <translation>Use command template</translation>
+        </message>
+        <message>
+            <location filename="../node_text.py" line="48" />
+            <source>命令模板</source>
+            <translation>Command template</translation>
+        </message>
+        <message>
+            <location filename="../node_text.py" line="49" />
+            <source>每行一条命令；变量：{video} {frames_pattern} {audio} {ffmpeg}</source>
+            <translation>One command per line; variables: {video} {frames_pattern} {audio} {ffmpeg}</translation>
+        </message>
+        <message>
+            <location filename="../node_text.py" line="50" />
+            <source>视频编码</source>
+            <translation>Video encode</translation>
+        </message>
+        <message>
+            <location filename="../node_text.py" line="51" />
+            <source>输入 / 输出</source>
+            <translation>Input / output</translation>
+        </message>
+        <message>
+            <location filename="../node_text.py" line="52" />
+            <source>把帧序列编码为视频；可选音频输入默认直接复制音轨（copy）。</source>
+            <translation>Encode a frame sequence into a video; an optional audio input is copied by default (copy).</translation>
+        </message>
+        <message>
+            <location filename="../node_text.py" line="53" />
+            <source>音频输入</source>
+            <translation>Audio input</translation>
+        </message>
+        <message>
+            <location filename="../node_text.py" line="54" />
+            <source>输出文件</source>
+            <translation>Output file</translation>
+        </message>
+        <message>
+            <location filename="../node_text.py" line="55" />
+            <source>视频文件 (*.mp4 *.mkv *.mov);;所有文件 (*)</source>
+            <translation>Video files (*.mp4 *.mkv *.mov);;All files (*)</translation>
+        </message>
+        <message>
+            <location filename="../node_text.py" line="56" />
+            <source>编码器</source>
+            <translation>Encoder</translation>
+        </message>
+        <message>
+            <location filename="../node_text.py" line="57" />
+            <source>编码预设</source>
+            <translation>Encoding preset</translation>
+        </message>
+        <message>
+            <location filename="../node_text.py" line="58" />
+            <source>CRF 质量</source>
+            <translation>CRF quality</translation>
+        </message>
+        <message>
+            <location filename="../node_text.py" line="59" />
+            <source>像素格式</source>
+            <translation>Pixel format</translation>
+        </message>
+        <message>
+            <location filename="../node_text.py" line="60" />
+            <source>音频处理</source>
+            <translation>Audio handling</translation>
+        </message>
+        <message>
+            <location filename="../node_text.py" line="61" />
+            <source>复制音轨 (copy)</source>
+            <translation>Copy audio track (copy)</translation>
+        </message>
+        <message>
+            <location filename="../node_text.py" line="62" />
+            <source>AAC 重编码</source>
+            <translation>AAC re-encode</translation>
+        </message>
+        <message>
+            <location filename="../node_text.py" line="63" />
+            <source>帧率覆盖 (0=自动)</source>
+            <translation>Frame rate override (0=auto)</translation>
+        </message>
+        <message>
+            <location filename="../node_text.py" line="64" />
+            <source>额外参数</source>
+            <translation>Extra arguments</translation>
+        </message>
+        <message>
+            <location filename="../node_text.py" line="65" />
+            <source>例如 -tune animation</source>
+            <translation>e.g. -tune animation</translation>
+        </message>
+        <message>
+            <location filename="../node_text.py" line="66" />
+            <source>每行一条命令；变量：{frames} {audio} {output} {ffmpeg}</source>
+            <translation>One command per line; variables: {frames} {audio} {output} {ffmpeg}</translation>
+        </message>
+        <message>
+            <location filename="../node_text.py" line="67" />
+            <source>视频输入</source>
+            <translation>Video input</translation>
+        </message>
+        <message>
+            <location filename="../node_text.py" line="68" />
+            <source>选择要处理的视频文件，并读取其元信息。</source>
+            <translation>Choose the video to process and read its metadata.</translation>
+        </message>
+        <message>
+            <location filename="../node_text.py" line="69" />
+            <source>视频文件</source>
+            <translation>Video file</translation>
+        </message>
+        <message>
+            <location filename="../node_text.py" line="70" />
+            <source>选择或输入视频路径</source>
+            <translation>Choose or enter a video path</translation>
+        </message>
+        <message>
+            <location filename="../node_text.py" line="71" />
+            <source>视频文件 (*.mp4 *.mkv *.mov *.webm *.avi *.m4v *.flv);;所有文件 (*)</source>
+            <translation>Video files (*.mp4 *.mkv *.mov *.webm *.avi *.m4v *.flv);;All files (*)</translation>
+        </message>
+        <message>
+            <location filename="../node_text.py" line="72" />
+            <source>组输入</source>
+            <translation>Group input</translation>
+        </message>
+        <message>
+            <location filename="../node_text.py" line="73" />
+            <source>组输出</source>
+            <translation>Group output</translation>
+        </message>
+        <message>
+            <location filename="../node_text.py" line="74" />
+            <source>节点组</source>
+            <translation>Node group</translation>
+        </message>
+        <message>
+            <location filename="../node_text.py" line="75" />
+            <source>输入</source>
+            <translation>Input</translation>
+        </message>
+        <message>
+            <location filename="../node_text.py" line="76" />
+            <source>输出</source>
+            <translation>Output</translation>
+        </message>
+        <message>
+            <location filename="../node_text.py" line="77" />
+            <source>组的外部输入；每个端点对应组外的一个输入端口。</source>
+            <translation>External group input; each endpoint maps to one input port outside the group.</translation>
+        </message>
+        <message>
+            <location filename="../node_text.py" line="78" />
+            <source>组的外部输出；每个端点对应组外的一个输出端口。</source>
+            <translation>External group output; each endpoint maps to one output port outside the group.</translation>
+        </message>
+        <message>
+            <location filename="../node_text.py" line="79" />
+            <source>拆分并编码</source>
+            <translation>Split and encode</translation>
+        </message>
+        <message>
+            <location filename="../node_text.py" line="80" />
+            <source>视频拆分后直接编码，常用最小链路。</source>
+            <translation>Split a video and encode it directly; the usual minimal chain.</translation>
+        </message>
+        <message>
+            <location filename="../node_text.py" line="81" />
+            <source>插帧 + 超分</source>
+            <translation>Interpolate + upscale</translation>
+        </message>
+        <message>
+            <location filename="../node_text.py" line="82" />
+            <source>RIFE 2x 插帧后接 Real-CUGAN 2x 超分。</source>
+            <translation>RIFE 2x interpolation followed by Real-CUGAN 2x upscaling.</translation>
+        </message>
+        <message>
+            <location filename="../node_text.py" line="83" />
+            <source>选择视频后显示格式信息</source>
+            <translation>Choose a video to show its format information</translation>
+        </message>
+        <message>
+            <location filename="../node_text.py" line="84" />
+            <source>分辨率</source>
+            <translation>Resolution</translation>
+        </message>
+        <message>
+            <location filename="../node_text.py" line="85" />
+            <source>帧率</source>
+            <translation>Frame rate</translation>
+        </message>
+        <message>
+            <location filename="../node_text.py" line="86" />
+            <source>帧数</source>
+            <translation>Frames</translation>
+        </message>
+        <message>
+            <location filename="../node_text.py" line="87" />
+            <source>时长</source>
+            <translation>Duration</translation>
+        </message>
+        <message>
+            <location filename="../node_text.py" line="88" />
+            <source>未选择视频</source>
+            <translation>No video selected</translation>
+        </message>
+        <message>
+            <location filename="../node_text.py" line="89" />
+            <source>未知</source>
+            <translation>Unknown</translation>
+        </message>
+        <message>
+            <location filename="../node_text.py" line="90" />
+            <source>有音频</source>
+            <translation>Has audio</translation>
+        </message>
+        <message>
+            <location filename="../node_text.py" line="91" />
+            <source>无音频</source>
+            <translation>No audio</translation>
+        </message>
+        <message>
+            <location filename="../node_text.py" line="92" />
+            <source>无法解析视频</source>
+            <translation>Cannot read video</translation>
+        </message>
+        <message>
+            <location filename="../node_text.py" line="93" />
+            <source>文件不存在: {}</source>
+            <translation>File does not exist: {}</translation>
+        </message>
+        <message>
+            <location filename="../node_text.py" line="94" />
+            <source>不是视频文件: {}</source>
+            <translation>Not a video file: {}</translation>
+        </message>
+        <message>
+            <location filename="../node_text.py" line="95" />
+            <source>无法读取视频信息</source>
+            <translation>Cannot read video information</translation>
         </message>
     </context>
     <context>
@@ -1476,32 +1874,32 @@ FFmpeg · RIFE (ncnn-vulkan) · Real-CUGAN (ncnn-vulkan)</translation>
     <context>
         <name>Toast</name>
         <message>
-            <location filename="../notices.py" line="50" />
+            <location filename="../notices.py" line="49" />
             <source>成功：</source>
             <translation>Success: </translation>
         </message>
         <message>
-            <location filename="../notices.py" line="51" />
+            <location filename="../notices.py" line="50" />
             <source>警告：</source>
             <translation>Warning: </translation>
         </message>
         <message>
-            <location filename="../notices.py" line="52" />
+            <location filename="../notices.py" line="51" />
             <source>错误：</source>
             <translation>Error: </translation>
         </message>
         <message>
-            <location filename="../notices.py" line="66" />
+            <location filename="../notices.py" line="65" />
             <source>查看日志</source>
             <translation>View log</translation>
         </message>
         <message>
-            <location filename="../notices.py" line="67" />
+            <location filename="../notices.py" line="66" />
             <source>在运行日志中查看完整错误</source>
             <translation>View the full error in the run log</translation>
         </message>
         <message>
-            <location filename="../notices.py" line="75" />
+            <location filename="../notices.py" line="74" />
             <source>关闭提示</source>
             <translation>Dismiss</translation>
         </message>
