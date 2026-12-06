@@ -6,6 +6,7 @@ Usage:
     python scripts/update_translations.py            # update .ts, compile, verify
     python scripts/update_translations.py --check    # verify only, never writes
     python scripts/update_translations.py --no-compile
+    python scripts/update_translations.py --prune  # also drop vanished entries
 
 The script keeps three things in sync:
 
@@ -33,6 +34,7 @@ import sys
 import xml.etree.ElementTree as ET
 from collections.abc import Iterable
 from dataclasses import dataclass
+from html import unescape
 from importlib.util import find_spec
 from pathlib import Path
 from string import Formatter
@@ -83,6 +85,8 @@ def gui_sources() -> list[Path]:
 
 
 def run_update() -> bool:
+    if sync_node_text():
+        print(f"已同步 {CATALOG_MODULE} 的 CATALOG")
     command = tool_command("lupdate")
     if command is None:
         print("未找到 pyside6-lupdate", file=sys.stderr)
@@ -242,6 +246,58 @@ def load_translations(path: Path = TS_PATH) -> tuple[dict[tuple[str, str], str],
             previous = previous_wording(message, vanished)
             problems.append(f"未翻译: {describe(message, previous)}")
     return translations, problems
+
+
+def _drop_ts_messages(text: str, wanted: set[tuple[str, str]]) -> str:
+    """Remove matching <message> blocks, plus contexts left without one."""
+    context_pattern = re.compile(r"[ \t]*<context>.*?</context>\r?\n", re.DOTALL)
+    message_pattern = re.compile(r"[ \t]*<message>.*?</message>\r?\n", re.DOTALL)
+    for context_match in reversed(list(context_pattern.finditer(text))):
+        block = context_match.group(0)
+        name_match = re.search(r"<name>(.*?)</name>", block, re.DOTALL)
+        name = unescape(name_match.group(1)).strip() if name_match else ""
+        for message_match in reversed(list(message_pattern.finditer(block))):
+            source_match = re.search(
+                r"<source>(.*?)</source>", message_match.group(0), re.DOTALL
+            )
+            source = unescape(source_match.group(1)) if source_match else ""
+            if (name, source) in wanted:
+                block = block[: message_match.start()] + block[message_match.end() :]
+        if message_pattern.search(block):
+            text = text[: context_match.start()] + block + text[context_match.end() :]
+        else:
+            text = text[: context_match.start()] + text[context_match.end() :]
+    return text
+
+
+def prune_obsolete(
+    path: Path = TS_PATH, sources: list[SourceMessage] | None = None
+) -> list[Message]:
+    """Delete messages whose source text is gone; return what was removed.
+
+    lupdate keeps a vanished entry after its source disappears, and a stale
+    entry survives hand edits. Both are dropped here when asked to.
+    """
+    messages = read_messages(path)
+    known = {
+        (item.context, item.source)
+        for item in (gui_messages() if sources is None else sources)
+    }
+    doomed = [
+        message
+        for message in messages
+        if message.context
+        and (
+            message.status == "vanished"
+            or (message.context, message.source) not in known
+        )
+    ]
+    if not doomed:
+        return []
+    wanted = {(message.context, message.source) for message in doomed}
+    text = path.read_text(encoding="utf-8")
+    path.write_text(_drop_ts_messages(text, wanted), encoding="utf-8", newline="")
+    return doomed
 
 
 def missing_gui_problems(
@@ -524,6 +580,89 @@ def node_text_catalog() -> list[str]:
     return entries
 
 
+def gui_translate_literals() -> list[str]:
+    """Literal arguments of node_text.translate() calls in the GUI modules."""
+    literals: list[str] = []
+    for path in gui_sources():
+        if path.name == CATALOG_MODULE:
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "translate"
+                and isinstance(node.func.value, ast.Name)
+                and node.func.value.id == "node_text"
+            ):
+                source = _literal(node.args[0]) if node.args else ""
+                if source:
+                    literals.append(source)
+    return literals
+
+
+def node_text_sources() -> list[str]:
+    """The CATALOG entries the current sources require, in stable order.
+
+    Existing entries keep their position and new ones are appended in sorted
+    order, so a rewrite produces a minimal diff. The extra sources() |
+    literals() union also keeps entries that only appear as literals in the
+    GUI, such as the strings node_info.py formats itself.
+    """
+    existing = node_text_catalog()
+    wanted = set(node_text_live()) | set(gui_translate_literals())
+    mentions = catalog_mentions()
+    wanted |= {source for source in existing if source in mentions}
+    ordered = [source for source in existing if source in wanted]
+    return ordered + sorted(wanted - set(ordered))
+
+
+def _quote(text: str) -> str:
+    return json.dumps(text, ensure_ascii=False)
+
+
+def render_catalog(entries: Iterable[str]) -> str:
+    """Render the CATALOG block exactly as node_text.py writes it."""
+    lines = ["CATALOG = ("]
+    lines.extend(
+        f'    QT_TRANSLATE_NOOP("NodeText", {_quote(source)}),' for source in entries
+    )
+    lines.append(")")
+    return "\n".join(lines)
+
+
+def sync_node_text(
+    path: Path | None = None, entries: Iterable[str] | None = None
+) -> bool:
+    """Rewrite the CATALOG block of node_text.py; return whether it changed."""
+    path = GUI_DIR / CATALOG_MODULE if path is None else path
+    text = path.read_text(encoding="utf-8")
+    tree = ast.parse(text)
+    target = next(
+        (
+            node
+            for node in tree.body
+            if isinstance(node, ast.Assign)
+            and any(
+                isinstance(target, ast.Name) and target.id == "CATALOG"
+                for target in node.targets
+            )
+        ),
+        None,
+    )
+    if target is None:
+        raise RuntimeError(f"{path} 中未找到 CATALOG 赋值")
+    block = render_catalog(node_text_sources() if entries is None else entries)
+    lines = text.split("\n")
+    updated = "\n".join(
+        [*lines[: target.lineno - 1], *block.split("\n"), *lines[target.end_lineno :]]
+    )
+    if updated == text:
+        return False
+    path.write_text(updated, encoding="utf-8", newline="")
+    return True
+
+
 def node_text_live() -> set[str]:
     """Strings the node registry and the built-in group presets display."""
     from frame2x import nodes  # noqa: F401  (registers the built-in nodes)
@@ -592,10 +731,23 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true", help="verify only")
     parser.add_argument("--no-compile", action="store_true", help="skip lrelease")
+    parser.add_argument(
+        "--prune",
+        action="store_true",
+        help="删除 .ts 中源码已删除或已废弃的条目",
+    )
     args = parser.parse_args(argv)
 
+    if args.check and args.prune:
+        parser.error("--prune 不能与 --check 一起使用")
     if not args.check and not run_update():
         return 1
+    if not args.check and args.prune:
+        removed = prune_obsolete()
+        for message in removed:
+            print(f"已删除废弃条目: {describe(message)}")
+        if removed:
+            print(f"共删除 {len(removed)} 条废弃条目")
     if not args.check and not args.no_compile and compile_resource() is None:
         return 1
 

@@ -6,8 +6,11 @@ the test suite cannot drift apart.
 
 from __future__ import annotations
 
+import ast
 import sys
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -86,6 +89,100 @@ def test_core_table_matches_the_sources():
 
 def test_node_text_catalog_matches_the_sources():
     assert tool.node_text_problems() == []
+
+
+def test_node_text_catalog_is_generated_consistently():
+    assert tool.node_text_sources() == tool.node_text_catalog()
+
+
+def test_sync_node_text_leaves_a_synced_catalog_untouched():
+    assert tool.sync_node_text() is False
+
+
+def test_render_catalog_roundtrips_special_characters():
+    entries = ["普通", '带 "引号"', "换行\n第二行"]
+
+    tree = ast.parse(tool.render_catalog(entries))
+    values = [
+        ast.literal_eval(node.args[1])
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+    ]
+
+    assert values == entries
+
+
+def test_sync_node_text_rewrites_only_the_catalog_block(tmp_path):
+    path = tmp_path / "node_text.py"
+    path.write_text(
+        '"""Doc."""\n\n'
+        "CATALOG = (\n"
+        '    QT_TRANSLATE_NOOP("NodeText", "旧"),\n'
+        ")\n\n\n"
+        "def translate(value):\n"
+        "    return value\n",
+        encoding="utf-8",
+    )
+
+    assert tool.sync_node_text(path, entries=["新", "条目"]) is True
+    text = path.read_text(encoding="utf-8")
+    assert '"新"' in text and '"条目"' in text
+    assert '"旧"' not in text
+    assert "def translate(value):" in text
+
+
+def test_prune_obsolete_removes_vanished_and_stale_entries(tmp_path):
+    path = tmp_path / "demo_en.ts"
+    path.write_text(OBSOLETE_SOURCE, encoding="utf-8")
+    sources = [tool.SourceMessage("Demo", "还在用", "src/frame2x/gui/demo.py", 3)]
+
+    removed = tool.prune_obsolete(path, sources)
+
+    assert [message.source for message in removed] == ["已删除", "已改名"]
+    text = path.read_text(encoding="utf-8")
+    assert "还在用" in text
+    assert "已删除" not in text
+    assert "已改名" not in text
+    assert "<name>Demo</name>" in text
+
+
+def test_prune_obsolete_drops_an_emptied_context(tmp_path):
+    path = tmp_path / "demo_en.ts"
+    path.write_text(
+        '<?xml version="1.0" encoding="utf-8"?>\n'
+        '<TS version="2.1" language="en_US">\n'
+        "<context>\n"
+        "    <name>Demo</name>\n"
+        "    <message>\n"
+        "        <source>已删除</source>\n"
+        '        <translation type="vanished">Removed</translation>\n'
+        "    </message>\n"
+        "</context>\n"
+        "</TS>\n",
+        encoding="utf-8",
+    )
+
+    removed = tool.prune_obsolete(path, [])
+
+    assert [message.source for message in removed] == ["已删除"]
+    text = path.read_text(encoding="utf-8")
+    assert "<name>Demo</name>" not in text
+    assert "<TS version=" in text
+
+
+def test_prune_obsolete_is_a_no_op_without_obsolete_entries(tmp_path):
+    path = tmp_path / "demo_en.ts"
+    path.write_text(CHANGED_SOURCE, encoding="utf-8")
+    before = path.read_bytes()
+    sources = [tool.SourceMessage("Demo", "输入视频", "src/frame2x/gui/demo.py", 12)]
+
+    assert tool.prune_obsolete(path, sources) == []
+    assert path.read_bytes() == before
+
+
+def test_prune_obsolete_rejects_check_mode():
+    with pytest.raises(SystemExit):
+        tool.main(["--check", "--prune"])
 
 
 def test_script_check_mode_passes():
