@@ -104,10 +104,6 @@ class VideoSourceInfoPanel(NodeInfoPanel):
         self.name.setFont(name_font)
         layout.addWidget(self.name)
 
-        self.hint = QLabel(node_text.translate("选择视频后显示格式信息"))
-        self.hint.setWordWrap(True)
-        self.hint.setStyleSheet(f"color:{theme.TEXT_MUTED}; font-size:10px;")
-        layout.addWidget(self.hint)
 
         self.grid_widget = QWidget()
         grid = QGridLayout(self.grid_widget)
@@ -209,7 +205,6 @@ class VideoSourceInfoPanel(NodeInfoPanel):
         self.name.setText(node_text.translate("未选择视频"))
         self.name.setToolTip("")
         self.name.setStyleSheet(f"color:{theme.TEXT_MUTED}; font-size:11px; font-weight:600;")
-        self.hint.show()
         self.grid_widget.hide()
         self.error.hide()
         self.error.setMinimumHeight(0)
@@ -238,7 +233,6 @@ class VideoSourceInfoPanel(NodeInfoPanel):
             self._set_value("audio", video.audio_codec.upper() or node_text.translate("有音频"))
         else:
             self._set_value("audio", node_text.translate("无音频"))
-        self.hint.hide()
         self.grid_widget.show()
         self.error.hide()
         self.error.setMinimumHeight(0)
@@ -252,7 +246,6 @@ class VideoSourceInfoPanel(NodeInfoPanel):
         self.name.setStyleSheet(f"color:{theme.ERROR}; font-size:11px; font-weight:600;")
         self.error.setText(self._break_long_tokens(message))
         self.error.setToolTip(message)
-        self.hint.hide()
         self.grid_widget.hide()
         self.error.show()
         required = self.error.heightForWidth(max(1, self.width() - 16))

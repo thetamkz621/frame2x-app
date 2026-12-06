@@ -1576,7 +1576,7 @@ Node-based video split / interpolation / upscaling / encoding workbench.</transl
         <translation>Video input</translation>
     </message>
     <message>
-        <location filename="../node_text.py" line="98"/>
+        <location filename="../node_text.py" line="97"/>
         <source>选择要处理的视频文件</source>
         <translation>Choose the video to process.</translation>
     </message>
@@ -1642,96 +1642,91 @@ Node-based video split / interpolation / upscaling / encoding workbench.</transl
     </message>
     <message>
         <location filename="../node_text.py" line="74"/>
-        <source>选择视频后显示格式信息</source>
-        <translation>Choose a video to show its format information</translation>
-    </message>
-    <message>
-        <location filename="../node_text.py" line="75"/>
         <source>分辨率</source>
         <translation>Resolution</translation>
     </message>
     <message>
-        <location filename="../node_text.py" line="76"/>
+        <location filename="../node_text.py" line="75"/>
         <source>帧率</source>
         <translation>Frame rate</translation>
     </message>
     <message>
-        <location filename="../node_text.py" line="77"/>
+        <location filename="../node_text.py" line="76"/>
         <source>帧数</source>
         <translation>Frames</translation>
     </message>
     <message>
-        <location filename="../node_text.py" line="78"/>
+        <location filename="../node_text.py" line="77"/>
         <source>时长</source>
         <translation>Duration</translation>
     </message>
     <message>
-        <location filename="../node_text.py" line="79"/>
+        <location filename="../node_text.py" line="78"/>
         <source>未选择视频</source>
         <translation>No video selected</translation>
     </message>
     <message>
-        <location filename="../node_text.py" line="80"/>
+        <location filename="../node_text.py" line="79"/>
         <source>未知</source>
         <translation>Unknown</translation>
     </message>
     <message>
-        <location filename="../node_text.py" line="81"/>
+        <location filename="../node_text.py" line="80"/>
         <source>有音频</source>
         <translation>Has audio</translation>
     </message>
     <message>
-        <location filename="../node_text.py" line="82"/>
+        <location filename="../node_text.py" line="81"/>
         <source>无音频</source>
         <translation>No audio</translation>
     </message>
     <message>
-        <location filename="../node_text.py" line="83"/>
+        <location filename="../node_text.py" line="82"/>
         <source>无法解析视频</source>
         <translation>Cannot read video</translation>
     </message>
     <message>
-        <location filename="../node_text.py" line="84"/>
+        <location filename="../node_text.py" line="83"/>
         <source>文件不存在: {}</source>
         <translation>File does not exist: {}</translation>
     </message>
     <message>
-        <location filename="../node_text.py" line="85"/>
+        <location filename="../node_text.py" line="84"/>
         <source>不是视频文件: {}</source>
         <translation>Not a video file: {}</translation>
     </message>
     <message>
-        <location filename="../node_text.py" line="86"/>
+        <location filename="../node_text.py" line="85"/>
         <source>无法读取视频信息</source>
         <translation>Cannot read video information</translation>
     </message>
     <message>
-        <location filename="../node_text.py" line="87"/>
+        <location filename="../node_text.py" line="86"/>
         <source>通用</source>
         <translation>General</translation>
     </message>
     <message>
-        <location filename="../node_text.py" line="88"/>
+        <location filename="../node_text.py" line="87"/>
         <source>打开后除输出路径外，结构化参数不再生效，只按模板执行。</source>
         <translation>When enabled, structured parameters other than the output path are ignored; only the template is executed.</translation>
     </message>
     <message>
-        <location filename="../node_text.py" line="92"/>
+        <location filename="../node_text.py" line="91"/>
         <source>使用 realcugan-ncnn-vulkan 对帧序列进行超分辨率。</source>
         <translation>Upscale the frame sequence with realcugan-ncnn-vulkan.</translation>
     </message>
     <message>
-        <location filename="../node_text.py" line="93"/>
+        <location filename="../node_text.py" line="92"/>
         <source>将视频拆分为帧序列与独立音轨</source>
         <translation>Split a video into a frame sequence and a separate audio track.</translation>
     </message>
     <message>
-        <location filename="../node_text.py" line="94"/>
+        <location filename="../node_text.py" line="93"/>
         <source>把输入编码为视频</source>
         <translation>Encode inputs into a video</translation>
     </message>
     <message>
-        <location filename="../node_text.py" line="95"/>
+        <location filename="../node_text.py" line="94"/>
         <source>每行一条命令
 常用变量：{frames} {audio} {output} {ffmpeg}
 </source>
@@ -1739,29 +1734,29 @@ Node-based video split / interpolation / upscaling / encoding workbench.</transl
 Common variables: {frames} {audio} {output} {ffmpeg}</translation>
     </message>
     <message>
-        <location filename="../node_text.py" line="96"/>
+        <location filename="../node_text.py" line="95"/>
         <source>每行一条命令；
 常用变量：{video} {frames_pattern} {audio} {ffmpeg}</source>
         <translation>One command per line;
 Common variables: {video} {frames_pattern} {audio} {ffmpeg}</translation>
     </message>
     <message>
-        <location filename="../node_text.py" line="97"/>
+        <location filename="../node_text.py" line="96"/>
         <source>超分：Real-CUGAN</source>
         <translation>Upscaling: Real-CUGAN</translation>
     </message>
     <message>
-        <location filename="../node_text.py" line="89"/>
+        <location filename="../node_text.py" line="88"/>
         <source>打开后结构化参数（除图像格式）不再生效，只按模板执行。</source>
         <translation>When enabled, structured parameters other than the image format are ignored; only the template is executed.</translation>
     </message>
     <message>
-        <location filename="../node_text.py" line="90"/>
+        <location filename="../node_text.py" line="89"/>
         <source>使用 rife-ncnn-vulkan 对帧序列进行插帧</source>
         <translation>Interpolate the frame sequence with rife-ncnn-vulkan.</translation>
     </message>
     <message>
-        <location filename="../node_text.py" line="91"/>
+        <location filename="../node_text.py" line="90"/>
         <source>插帧：RIFE-ncnn-vulkan</source>
         <translation>Interpolation: RIFE-ncnn-vulkan</translation>
     </message>

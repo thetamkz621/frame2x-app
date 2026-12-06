@@ -71,7 +71,6 @@ CATALOG = (
     QT_TRANSLATE_NOOP("NodeText", "视频拆分后直接编码，常用最小链路。"),
     QT_TRANSLATE_NOOP("NodeText", "插帧 + 超分"),
     QT_TRANSLATE_NOOP("NodeText", "RIFE 2x 插帧后接 Real-CUGAN 2x 超分。"),
-    QT_TRANSLATE_NOOP("NodeText", "选择视频后显示格式信息"),
     QT_TRANSLATE_NOOP("NodeText", "分辨率"),
     QT_TRANSLATE_NOOP("NodeText", "帧率"),
     QT_TRANSLATE_NOOP("NodeText", "帧数"),
