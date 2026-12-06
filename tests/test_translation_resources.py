@@ -240,7 +240,7 @@ def test_reworded_core_message_points_at_the_previous_wording():
     problems = tool.core_problems(
         literals=["拆分后编码"],
         english={"拆分并编码": "Split and encode"},
-        mentions=set(),
+        mentions=set(), dynamic=set(),
     )
 
     assert problems == [
@@ -254,6 +254,7 @@ def test_core_message_reached_through_a_variable_is_not_unused():
         literals=["缓存"],
         english={"缓存": "Cache", "视频输入": "Video input"},
         mentions={"视频输入"},
+        dynamic=set(),
     )
 
     assert problems == []
@@ -274,7 +275,7 @@ def test_core_translator_aliases_are_detected(tmp_path):
 
 def test_placeholder_mismatch_is_reported():
     problems = tool.core_problems(
-        literals=["{} 帧"], english={"{} 帧": "{} frames {}"}, mentions=set()
+        literals=["{} 帧"], english={"{} 帧": "{} frames {}"}, mentions=set(), dynamic=set()
     )
 
     assert problems == [
@@ -284,7 +285,7 @@ def test_placeholder_mismatch_is_reported():
 
 def test_unbalanced_braces_in_a_translation_are_reported():
     problems = tool.core_problems(
-        literals=["缓存"], english={"缓存": "Cache {"}, mentions=set()
+        literals=["缓存"], english={"缓存": "Cache {"}, mentions=set(), dynamic=set()
     )
 
     assert problems == ["核心译文花括号不配对: '缓存' → 'Cache {'"]
@@ -292,14 +293,40 @@ def test_unbalanced_braces_in_a_translation_are_reported():
 
 def test_untranslated_core_message_is_reported():
     problems = tool.core_problems(
-        literals=["缓存"], english={"缓存": "缓存"}, mentions=set()
+        literals=["缓存"], english={"缓存": "缓存"}, mentions=set(), dynamic=set()
     )
 
     assert problems == ["核心译文与原文相同（未翻译）: '缓存'"]
 
 
+def test_dynamic_core_key_without_translation_is_reported():
+    problems = tool.core_problems(
+        literals=["输入"],
+        english={"输入": "Input"},
+        mentions=set(),
+        dynamic={"插帧：RIFE-ncnn-vulkan"},
+    )
+
+    assert problems == ["缺少核心翻译: '插帧：RIFE-ncnn-vulkan'"]
+
+
+def test_core_dynamic_keys_cover_registered_labels():
+    from frame2x.core.registry import REGISTRY
+
+    keys = tool.core_dynamic_keys()
+
+    for definition in REGISTRY.all():
+        assert definition.label in keys
+        for port in (*definition.inputs, *definition.outputs):
+            assert port.label in keys
+
+
+def test_format_labels_are_required():
+    assert "执行历史" in tool.core_dynamic_keys()
+
+
 def test_empty_core_translation_is_reported():
-    problems = tool.core_problems(literals=["缓存"], english={"缓存": "  "}, mentions=set())
+    problems = tool.core_problems(literals=["缓存"], english={"缓存": "  "}, mentions=set(), dynamic=set())
 
     assert problems == ["核心翻译为空: '缓存'"]
 

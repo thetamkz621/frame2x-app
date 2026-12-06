@@ -495,10 +495,15 @@ def _preset_strings() -> set[str]:
 
 
 def core_sources() -> list[Path]:
+    """Modules whose literals may reach tr(), excluding the table itself."""
     return [
-        *sorted((SRC / "frame2x" / "core").rglob("*.py")),
-        *sorted((SRC / "frame2x" / "nodes").rglob("*.py")),
-        SRC / "frame2x" / "tools.py",
+        path
+        for path in (
+            *sorted((SRC / "frame2x" / "core").rglob("*.py")),
+            *sorted((SRC / "frame2x" / "nodes").rglob("*.py")),
+            SRC / "frame2x" / "tools.py",
+        )
+        if path.name != CORE_TABLE_MODULE
     ]
 
 
@@ -517,10 +522,48 @@ def catalog_mentions() -> set[str]:
     return _string_literals(paths) | _preset_strings()
 
 
+def format_labels() -> set[str]:
+    """Labels passed to register_format(); tr() receives them as variables."""
+    labels: set[str] = set()
+    for path in sorted(SRC.rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if not (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Name)
+                and node.func.id == "register_format"
+            ):
+                continue
+            for keyword in node.keywords:
+                if keyword.arg == "label":
+                    source = _literal(keyword.value)
+                    if source:
+                        labels.add(source)
+            if len(node.args) >= 4:
+                source = _literal(node.args[3])
+                if source:
+                    labels.add(source)
+    return labels
+
+
+def core_dynamic_keys() -> set[str]:
+    """Strings tr() receives as variables: node labels, ports, format names."""
+    from frame2x import nodes  # noqa: F401  (registers the built-in nodes)
+    from frame2x.core.registry import REGISTRY
+
+    keys: set[str] = {"输入", "输出"}
+    for definition in REGISTRY.all():
+        keys.add(definition.label)
+        keys.update(port.label for port in (*definition.inputs, *definition.outputs))
+    keys |= format_labels()
+    return {key for key in keys if key and CJK.search(key)}
+
+
 def core_problems(
     literals: Iterable[str] | None = None,
     english: dict[str, str] | None = None,
     mentions: set[str] | None = None,
+    dynamic: Iterable[str] | None = None,
 ) -> list[str]:
     """Check the core table and point at the previous wording of a changed string.
 
@@ -534,11 +577,12 @@ def core_problems(
         english = ENGLISH
     if mentions is None:
         mentions = core_mentions()
+    required = used | set(core_dynamic_keys() if dynamic is None else dynamic)
 
     unused = [key for key in english if key not in used and key not in mentions]
 
     problems: list[str] = []
-    for source in sorted(used):
+    for source in sorted(required):
         if source not in english:
             close = difflib.get_close_matches(source, unused, n=2, cutoff=SIMILARITY)
             hint = ""

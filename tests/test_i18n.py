@@ -1,6 +1,14 @@
-"""Translation loading and fallback behavior."""
+"""Translation loading and fallback behavior.
+
+The assertions read the messages from the translation table instead of
+hard-coding them, so rewording a string does not require editing this test.
+"""
 
 from __future__ import annotations
+
+import sys
+import xml.etree.ElementTree as ET
+from pathlib import Path
 
 import pytest
 
@@ -10,11 +18,17 @@ from PySide6.QtCore import QCoreApplication
 from PySide6.QtWidgets import QApplication
 
 from frame2x.core import i18n as core_i18n
+from frame2x.core.i18n_en import ENGLISH
 from frame2x.gui.translations import (
     install_translator,
     resolve_language,
     translation_path,
 )
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+
+import update_translations as tool
 
 
 @pytest.fixture(scope="module")
@@ -25,30 +39,70 @@ def app():
     return instance
 
 
-def test_english_resources_translate_settings_dialog(app):
+@pytest.fixture()
+def cache(tmp_path, monkeypatch):
+    """Compile into a throwaway directory so a stale cache cannot hide changes."""
+    monkeypatch.setenv("FRAME2X_I18N_DIR", str(tmp_path))
+    return tmp_path
+
+
+def translated_samples() -> list[tuple[str, str, str]]:
+    """One finished message per context, read from the .ts file itself.
+
+    Parsing here keeps the raw translation text, including meaningful leading
+    or trailing spaces, which the verification helper trims.
+    """
+    root = ET.parse(tool.TS_PATH).getroot()
+    samples: dict[str, tuple[str, str]] = {}
+    for context in root.findall("context"):
+        name = (context.findtext("name") or "").strip()
+        for message in context.findall("message"):
+            translation = message.find("translation")
+            if translation is None:
+                continue
+            if (translation.get("type") or "") in {"unfinished", "vanished"}:
+                continue
+            source = message.findtext("source") or ""
+            text = translation.text or ""
+            if not (name and source and text):
+                continue
+            if source != source.strip() or text != text.strip():
+                continue
+            if "\n" in source or "\n" in text or text == source:
+                continue
+            samples.setdefault(name, (source, text))
+    return [
+        (context, source, translation)
+        for context, (source, translation) in samples.items()
+    ]
+
+
+def core_samples() -> list[tuple[str, str]]:
+    return [
+        (source, english)
+        for source, english in ENGLISH.items()
+        if source and english and english != source
+    ]
+
+
+def test_english_resources_translate_every_context(app, cache):
     assert translation_path("en") is not None
     assert install_translator(app, "en") == "en"
 
-    assert QCoreApplication.translate("SettingsDialog", "设置") == "Settings"
-    assert (
-        QCoreApplication.translate("SettingsDialog", "设置文件：{}")
-        == "Settings file: {}"
-    )
-    assert QCoreApplication.translate("MainWindow", "新建") == "New"
-    assert QCoreApplication.translate("MainWindow", "运行") == "Run"
-    assert QCoreApplication.translate("MainWindow", "运行中 {}/{}") == "Running {}/{}"
-    assert QCoreApplication.translate("NodeCanvas", "返回上级组") == "Go to parent group"
-    assert QCoreApplication.translate("HistoryDialog", "已中断") == "Interrupted"
-    assert QCoreApplication.translate("Toast", "警告：") == "Warning: "
-    assert QCoreApplication.translate("NodeText", "视频输入") == "Video input"
-    assert QCoreApplication.translate("NodeText", "帧序列") == "Frame sequence"
-    assert QCoreApplication.translate("NodeText", "插帧倍率") == "Interpolation multiplier"
+    samples = translated_samples()
+    assert samples
+    for context, source, translation in samples:
+        assert QCoreApplication.translate(context, source) == translation
+
     assert core_i18n.current_language() == "en"
-    assert core_i18n.tr("等待执行") == "Queued"
+    for source, english in core_samples():
+        assert core_i18n.tr(source) == english
 
     install_translator(app, "zh_CN")
-    assert QCoreApplication.translate("SettingsDialog", "设置") == "设置"
-    assert QCoreApplication.translate("MainWindow", "新建") == "新建"
+    for context, source, _translation in samples:
+        assert QCoreApplication.translate(context, source) == source
+    for source, _english in core_samples():
+        assert core_i18n.tr(source) == source
     assert core_i18n.current_language() == "zh_CN"
 
 
@@ -57,5 +111,5 @@ def test_explicit_language_resolution():
     assert resolve_language("zh_CN") == "zh_CN"
 
 
-def test_unknown_language_has_no_resource():
+def test_unknown_language_has_no_resource(cache):
     assert translation_path("xx") is None
