@@ -539,9 +539,7 @@ class NodeItem(QGraphicsObject):
         painter.setPen(QColor(theme.TEXT_MUTED))
         metrics = QFontMetrics(footer_font)
         message = self._message or (
-            self.tr("右键添加/管理端点")
-            if self.node.type in (GROUP_INPUT_NODE, GROUP_OUTPUT_NODE)
-            else {
+            {
                 "idle": self.tr("就绪"),
                 "queued": self.tr("等待执行"),
                 "running": self.tr("执行中…"),
@@ -690,7 +688,7 @@ class NodeItem(QGraphicsObject):
         action_rerun = menu.addAction(self.tr("重跑此节点（忽略缓存）"))
         action_open = menu.addAction(self.tr("打开输出"))
         action_ungroup = (
-            menu.addAction(self.tr("打散节点组"))
+            menu.addAction(self.tr("解散节点组"))
             if self.node.type in self.canvas.graph.groups
             else None
         )

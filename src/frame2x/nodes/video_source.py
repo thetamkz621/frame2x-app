@@ -28,7 +28,7 @@ REGISTRY.register(
         type="video_source",
         label="视频输入",
         category="输入 / 输出",
-        description="选择要处理的视频文件，并读取其元信息。",
+        description="选择要处理的视频文件",
         outputs=(PortDef("video", "视频", VIDEO),),
         params=(
             ParamDef(

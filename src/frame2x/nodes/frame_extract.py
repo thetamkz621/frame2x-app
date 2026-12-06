@@ -288,7 +288,7 @@ REGISTRY.register(
         type="frame_extract",
         label="视频拆分",
         category="帧序列",
-        description="将视频拆分为帧序列与独立音轨；没有音轨时音频输出为空。",
+        description="将视频拆分为帧序列与独立音轨",
         inputs=(PortDef("video", "视频", VIDEO),),
         outputs=(
             PortDef("frames", "帧序列", FRAME_SEQUENCE),
@@ -316,9 +316,8 @@ REGISTRY.register(
                 section="command",
                 placeholder="每行一条命令；变量：{video} {frames_pattern} {audio} {ffmpeg}",
                 help=(
-                    "每行一条命令，# 只注释当前行。\n"
-                    "常用变量：{video} {frames_pattern} {audio} {ffmpeg}\n"
-                    "其余变量与示例见 docs/architecture.md「命令模板」。"
+                    "每行一条命令；\n"
+                    "常用变量：{video} {frames_pattern} {audio} {ffmpeg}"
                 ),
             ),
         ),

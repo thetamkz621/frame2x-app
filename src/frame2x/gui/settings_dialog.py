@@ -259,7 +259,7 @@ class SettingsDialog(QDialog):
         note = QLabel(
             self.tr(
                 "缓存上限 0 表示关闭自动淘汰；历史保留 0 表示不按次数清理。"
-                "CPU 线程立即生效；GPU 设备等待 M2.3 多 GPU 调度。"
+                "CPU 线程立即生效；GPU 设备设置暂未生效。"
             )
         )
         note.setWordWrap(True)

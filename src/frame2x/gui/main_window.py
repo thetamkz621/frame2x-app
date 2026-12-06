@@ -137,7 +137,7 @@ class MainWindow(QMainWindow):
         self._update_hint()
         if not self._environment_report.ok:
             self._show_hint(
-                self.tr("外部工具、模型或设置未就绪；可在「编辑 → 设置…」中检查"), "warning"
+                self.tr("外部工具、模型或设置未就绪；\n可在「编辑 → 设置…」中检查"), "warning"
             )
         if self._stale_session is not None:
             LOGGER.warning(
@@ -167,7 +167,7 @@ class MainWindow(QMainWindow):
             self._append_log(
                 "工作区",
                 self.tr(
-                    "有 {} 个失败缓存标记；可在「运行 → 清除失败状态」清除"
+                    "有 {} 个失败标记；可在「运行 → 清除失败状态」清除"
                 ).format(persisted),
             )
 
@@ -261,7 +261,7 @@ class MainWindow(QMainWindow):
             self.tr("创建节点组…"), self.create_group, "Ctrl+G"
         )
         self.action_group_ungroup = self._action(
-            self.tr("打散节点组"), self.ungroup_selected
+            self.tr("解散节点组"), self.ungroup_selected
         )
         self.action_group_export = self._action(
             self.tr("另存为节点组预设…"), self.export_group_preset
@@ -285,7 +285,7 @@ class MainWindow(QMainWindow):
         self.action_history = self._action(self.tr("执行历史…"), self.show_history)
 
         self.action_back = self._action(
-            self.tr("返回上级组"), self.canvas.exit_group, "Alt+Up"
+            self.tr("退出节点组"), self.canvas.exit_group, "Alt+Up"
         )
         self.action_back.setEnabled(False)
         self.action_fit = self._action(self.tr("适应视图"), self.canvas.fit_view, "Ctrl+0")
@@ -442,7 +442,6 @@ class MainWindow(QMainWindow):
         self.log_view = QPlainTextEdit()
         self.log_view.setReadOnly(True)
         self.log_view.setMaximumBlockCount(6000)
-        self.log_view.setPlaceholderText(self.tr("运行日志会显示在这里"))
         self.log_dock = QDockWidget(self.tr("运行日志"), self)
         self.log_dock.setObjectName("log_dock")
         self.log_dock.setWidget(self.log_view)
@@ -507,7 +506,7 @@ class MainWindow(QMainWindow):
         ]
         if not selected:
             self.preview_panel.show_message(
-                self.tr("选择一个帧序列节点并运行，首帧会显示在这里")
+                self.tr("选择要预览的节点")
             )
             return
         item = selected[0]
@@ -532,8 +531,8 @@ class MainWindow(QMainWindow):
                         frames = value
                         break
         if frames is None:
-            message = self.tr("该节点没有帧序列输出") if outputs else self.tr(
-                "运行后显示该节点的首帧"
+            message = self.tr("该节点暂不支持预览") if outputs else self.tr(
+                "运行该节点以显示首帧预览"
             )
             self.preview_panel.show_message(message)
             return
@@ -595,10 +594,10 @@ class MainWindow(QMainWindow):
 
     def _update_hint(self) -> None:
         if self.canvas.path:
-            text = self.tr("组编辑：双击节点编辑 · Alt+Up 返回上级组 · F5 运行")
+            text = self.tr("[左键] 选择 · [中键] 平移视图 · [右键] 选项 · [Alt+Up] 退出节点组")
         else:
             text = self.tr(
-                "右键添加节点 · 中键平移 · 滚轮缩放 · F5 运行 · Ctrl+G 创建节点组"
+                "[左键] 选择 · [中键] 平移视图 · [右键] 选项"
             )
         self.hint_label.setText(text)
         self.hint_label.setToolTip(text)
@@ -681,13 +680,13 @@ class MainWindow(QMainWindow):
                 group = self.canvas.root_graph.groups[node.type]
                 break
         if group is None:
-            self._show_hint(self.tr("先选择一个节点组节点"), "warning")
+            self._show_hint(self.tr("先选择一个节点组"), "warning")
             return
         directory = self.workspace / "groups"
         directory.mkdir(parents=True, exist_ok=True)
         filename, _ = QFileDialog.getSaveFileName(
             self,
-            self.tr("另存为节点组预设"),
+            self.tr("另存为节点组预设…"),
             str(directory / f"{group.label}.json"),
             self.tr("节点组预设 (*.json)"),
         )
@@ -725,10 +724,10 @@ class MainWindow(QMainWindow):
     def ungroup_selected(self) -> None:
         count = self.canvas.ungroup()
         if count:
-            self._append_log("编辑", self.tr("已打散 {} 个节点组").format(count))
-            self._show_hint(self.tr("节点组已打散"), "success")
+            self._append_log("编辑", self.tr("已解散 {} 个节点组").format(count))
+            self._show_hint(self.tr("节点组已解散"), "success")
         else:
-            self._show_hint(self.tr("请选择要打散的节点组"), "warning")
+            self._show_hint(self.tr("请选择要解散的节点组"), "warning")
 
     def rerun_selected(self) -> None:
         selected = [
@@ -1284,7 +1283,7 @@ class MainWindow(QMainWindow):
             self.tr("清理旧的中间产物"),
             self.tr(
                 "将删除 {} 个较旧的运行目录（约 {:.1f} MB）：\n{}\n\n"
-                "最近一次运行会保留，供预览与排查；最终输出和输出缓存不受影响。确定继续？"
+                "最近一次运行将保留，供预览与排查；最终输出和输出缓存不受影响。确定继续？"
             ).format(len(candidates), freed / (1024 * 1024), self.workspace / "runs"),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
         )
@@ -1314,8 +1313,8 @@ class MainWindow(QMainWindow):
             self,
             self.tr("清理输出缓存"),
             self.tr(
-                "将删除以下目录中的全部缓存结果：\n{}\n\n"
-                "下次运行会重新执行所有节点；已输出的最终视频不会被删除。确定继续？"
+                "以下目录中的全部缓存结果将被删除：\n{}\n\n"
+                "下次运行将重新执行所有节点；已输出的最终视频不受影响。确定继续？"
             ).format(cache_dir),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
         )
@@ -1357,7 +1356,7 @@ class MainWindow(QMainWindow):
     def _show_crash(self, path: Path | None) -> None:
         if path is None:
             QMessageBox.critical(
-                self, self.tr("错误"), self.tr("发生未处理错误，但无法写入崩溃日志。")
+                self, self.tr("发生严重错误"), self.tr("frame2x-app 遇到无法恢复的错误，即将关闭。崩溃日志无法写入。")
             )
             return
         from PySide6.QtCore import QUrl
@@ -1365,8 +1364,8 @@ class MainWindow(QMainWindow):
 
         box = QMessageBox(self)
         box.setIcon(QMessageBox.Icon.Critical)
-        box.setWindowTitle(self.tr("frame2x-app 发生错误"))
-        box.setText(self.tr("程序遇到未处理的错误，已写入崩溃日志。"))
+        box.setWindowTitle(self.tr("发生严重错误"))
+        box.setText(self.tr("frame2x-app 遇到无法恢复的错误，即将关闭。崩溃日志已写入。"))
         box.setInformativeText(str(path))
         open_button = box.addButton(
             self.tr("打开日志目录"), QMessageBox.ButtonRole.ActionRole
@@ -1390,8 +1389,7 @@ class MainWindow(QMainWindow):
             self,
             self.tr("关于 frame2x-app"),
             self.tr(
-                "frame2x-app {}\n\n节点式视频拆分 / 插帧 / 超分 / 编码工作台。\n"
-                "FFmpeg · RIFE (ncnn-vulkan) · Real-CUGAN (ncnn-vulkan)"
+                "frame2x-app {}\n\n节点式视频拆分 / 插帧 / 超分 / 编码工作台"
             ).format(__version__),
         )
 

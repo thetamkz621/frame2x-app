@@ -288,14 +288,14 @@ class NodeCanvas(QGraphicsView):
                 self._next_endpoint_label(self.tr("输入"), group.inputs),
             )
             updated = replace(group, inputs=(*group.inputs, endpoint))
-            text = self.tr("添加组输入端点")
+            text = self.tr("添加输入端点")
         elif node_type == GROUP_OUTPUT_NODE:
             endpoint = GroupEndpoint(
                 self._next_endpoint_id("out", group.outputs),
                 self._next_endpoint_label(self.tr("输出"), group.outputs),
             )
             updated = replace(group, outputs=(*group.outputs, endpoint))
-            text = self.tr("添加组输出端点")
+            text = self.tr("添加输出端点")
         else:
             return None
         self._root.groups[group.id] = updated
@@ -483,7 +483,7 @@ class NodeCanvas(QGraphicsView):
                 type=GROUP_INPUT_NODE,
                 label=self.tr("组输入"),
                 category=self.tr("节点组"),
-                description=self.tr("组的外部输入；每个端点对应组外的一个输入端口。"),
+                description=self.tr("组的外部输入；端点对应组外输入端口"),
                 outputs=input_ports,
                 color="#6b7f9e",
                 lifetime="temporary",
@@ -492,7 +492,7 @@ class NodeCanvas(QGraphicsView):
             type=GROUP_OUTPUT_NODE,
             label=self.tr("组输出"),
             category=self.tr("节点组"),
-            description=self.tr("组的外部输出；每个端点对应组外的一个输出端口。"),
+            description=self.tr("组的外部输出；端点对应组外输出端口"),
             inputs=output_ports,
             color="#7f6b9e",
             lifetime="temporary",
@@ -656,7 +656,7 @@ class NodeCanvas(QGraphicsView):
         graph.groups[group_id] = GroupDefinition(
             id=group_id,
             label=label or self.tr("节点组"),
-            description=self.tr("由 {} 个节点组成").format(len(chosen)),
+            description=self.tr("包含 {} 个节点").format(len(chosen)),
             inputs=tuple(inputs),
             outputs=tuple(outputs),
             nodes=inner_nodes,
@@ -778,7 +778,7 @@ class NodeCanvas(QGraphicsView):
             self._graph.remove_node(group_node_id)
             ungrouped += 1
         self.rebuild()
-        self._push_edit(before, self.tr("打散节点组"))
+        self._push_edit(before, self.tr("解散节点组"))
         return ungrouped
 
     def connect_ports(
@@ -1008,7 +1008,7 @@ class NodeCanvas(QGraphicsView):
         if is_input == link["is_input"]:
             self.cancel_link()
             self.status_message.emit(
-                self.tr("请连接一个输出端口到一个输入端口"), "warning"
+                self.tr("请将输出端口与输入端口相连"), "warning"
             )
             return
         if link["is_input"]:
@@ -1244,7 +1244,7 @@ class NodeCanvas(QGraphicsView):
     def _build_blank_menu(self) -> QMenu:
         menu = QMenu(self)
         if self._path:
-            back = menu.addAction(self.tr("返回上级组"))
+            back = menu.addAction(self.tr("退出节点组"))
             back.setToolTip("Alt+Up")
             back.triggered.connect(self.exit_group)
             menu.addSeparator()

@@ -798,10 +798,10 @@ def test_blank_context_menu_offers_back_inside_group(app):
         canvas = window.canvas
         canvas.set_graph(make_group_graph())
         assert canvas.enter_group("group")
-        assert "返回上级组" in [a.text() for a in canvas._build_blank_menu().actions()]
+        assert "退出节点组" in [a.text() for a in canvas._build_blank_menu().actions()]
 
         assert canvas.exit_group()
-        assert "返回上级组" not in [a.text() for a in canvas._build_blank_menu().actions()]
+        assert "退出节点组" not in [a.text() for a in canvas._build_blank_menu().actions()]
     finally:
         close_window(window)
 

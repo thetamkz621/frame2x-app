@@ -310,7 +310,7 @@ REGISTRY.register(
         type="encode_video",
         label="视频编码",
         category="输入 / 输出",
-        description="把帧序列编码为视频；可选音频输入默认直接复制音轨（copy）。",
+        description="把输入编码为视频",
         inputs=(
             PortDef("frames", "帧序列", FRAME_SEQUENCE),
             PortDef("audio", "音频输入", AUDIO, optional=True, section="audio"),
@@ -377,9 +377,8 @@ REGISTRY.register(
                 section="command",
                 placeholder="每行一条命令；变量：{frames} {audio} {output} {ffmpeg}",
                 help=(
-                    "每行一条命令，# 只注释当前行。\n"
+                    "每行一条命令\n"
                     "常用变量：{frames} {audio} {output} {ffmpeg}\n"
-                    "其余变量与示例见 docs/architecture.md「命令模板」。"
                 ),
             ),
         ),

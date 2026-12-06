@@ -122,13 +122,13 @@ class HistoryDialog(QDialog):
         self.run_list.blockSignals(False)
         if not self._runs:
             self.summary.setText(
-                self.tr("暂无执行历史。运行一次工作流后，这里会显示每个节点的结果与产物状态。")
+                self.tr("暂无执行历史")
             )
             self.tree.clear()
             self._sync_buttons()
             return
         self.summary.setText(
-            self.tr("共 {} 次运行 · {}").format(len(self._runs), self.store.root)
+            self.tr("共 {} 条记录 · {}").format(len(self._runs), self.store.root)
         )
         row = next(
             (index for index, run in enumerate(self._runs) if run.run_id == current),

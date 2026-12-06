@@ -101,9 +101,9 @@ class RealCuganExecutor(NodeExecutor):
 REGISTRY.register(
     NodeDefinition(
         type="realcugan",
-        label="Real-CUGAN 超分",
+        label="超分：Real-CUGAN",
         category="AI 处理",
-        description="使用 realcugan-ncnn-vulkan 放大帧序列。",
+        description="使用 realcugan-ncnn-vulkan 对帧序列进行超分辨率。",
         inputs=(PortDef("frames", "帧序列", FRAME_SEQUENCE),),
         outputs=(PortDef("frames", "帧序列", FRAME_SEQUENCE),),
         params=(
