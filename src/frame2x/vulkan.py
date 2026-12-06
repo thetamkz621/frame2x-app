@@ -14,6 +14,7 @@ from __future__ import annotations
 import ctypes
 import ctypes.util
 import json
+import logging
 import os
 import struct
 import subprocess
@@ -23,6 +24,8 @@ from functools import lru_cache
 from pathlib import Path
 
 from .core.i18n import tr
+
+LOGGER = logging.getLogger("frame2x")
 
 _VK_STRUCTURE_TYPE_APPLICATION_INFO = 0
 _VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO = 1
@@ -296,15 +299,33 @@ def _probe_timeout() -> float:
     return min(10.0, max(0.2, value))
 
 
+def _probe_environment() -> dict[str, str]:
+    """Environment for the child, with the source tree importable.
+
+    The module uses relative imports, so it must run as "-m frame2x.vulkan".
+    When running from a source checkout the package is not installed yet, so
+    make its parent directory discoverable.
+    """
+    env = dict(os.environ)
+    package_root = Path(__file__).resolve().parents[1]
+    if (package_root / "frame2x" / "__init__.py").is_file():
+        existing = env.get("PYTHONPATH")
+        env["PYTHONPATH"] = (
+            str(package_root) if not existing else f"{package_root}{os.pathsep}{existing}"
+        )
+    return env
+
+
 def _probe_subprocess(timeout: float) -> tuple[VulkanDevice, ...]:
     if not sys.executable:
+        LOGGER.warning(tr("无法定位 Python 解释器，Vulkan 设备探测已跳过"))
         return ()
     creationflags = (
         getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
     )
     try:
         completed = subprocess.run(
-            [sys.executable, str(Path(__file__).resolve())],
+            [sys.executable, "-m", "frame2x.vulkan"],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
@@ -313,12 +334,24 @@ def _probe_subprocess(timeout: float) -> tuple[VulkanDevice, ...]:
             errors="replace",
             timeout=timeout,
             check=False,
-            env=dict(os.environ),
+            env=_probe_environment(),
             creationflags=creationflags,
         )
-    except (OSError, subprocess.SubprocessError):
+    except subprocess.TimeoutExpired:
+        LOGGER.warning(
+            tr("Vulkan 设备探测超时（{} 秒），GPU 选项只提供“自动”和“CPU”", timeout)
+        )
+        return ()
+    except (OSError, subprocess.SubprocessError) as exc:
+        LOGGER.warning(tr("无法启动 Vulkan 探测进程: {}", exc))
         return ()
     if completed.returncode != 0:
+        LOGGER.warning(
+            tr(
+                "Vulkan 探测进程退出码 {}，GPU 选项只提供“自动”和“CPU”",
+                completed.returncode,
+            )
+        )
         return ()
     for line in reversed(completed.stdout.splitlines()):
         if not line.startswith(_DUMP_PREFIX):
@@ -326,8 +359,13 @@ def _probe_subprocess(timeout: float) -> tuple[VulkanDevice, ...]:
         try:
             payload = json.loads(line[len(_DUMP_PREFIX) :])
         except json.JSONDecodeError:
+            LOGGER.warning(tr("Vulkan 探测结果无法解析"))
             return ()
-        return _payload_to_devices(payload)
+        devices = _payload_to_devices(payload)
+        if not devices and payload:
+            LOGGER.warning(tr("Vulkan 探测结果格式无效"))
+        return devices
+    LOGGER.warning(tr("Vulkan 探测进程没有返回结果，GPU 选项只提供“自动”和“CPU”"))
     return ()
 
 
@@ -337,12 +375,17 @@ def list_vulkan_devices() -> tuple[VulkanDevice, ...]:
 
     The order matches ncnn's -g index.  Probing happens in a child process;
     loader/driver failures, timeouts and disabled probing all degrade to an
-    empty tuple so node registration never breaks.
+    empty tuple so node registration never breaks.  Each failure is logged
+    once through the frame2x logger.
     """
 
     if _probe_disabled():
+        LOGGER.info(tr("Vulkan 探测已被禁用，GPU 选项只提供“自动”和“CPU”"))
         return ()
-    return _probe_subprocess(_probe_timeout())
+    devices = _probe_subprocess(_probe_timeout())
+    if not devices:
+        LOGGER.warning(tr("未检测到 Vulkan 设备，GPU 选项只提供“自动”和“CPU”"))
+    return devices
 
 
 def gpu_choices() -> tuple[tuple[str, str], ...]:
@@ -353,12 +396,7 @@ def gpu_choices() -> tuple[tuple[str, str], ...]:
         ("CPU", "cpu"),
     ]
     devices = list_vulkan_devices()
-    if devices:
-        pairs.extend((device.describe(), str(device.index)) for device in devices)
-    else:
-        # Keep old workflows usable when the loader is unavailable: ncnn will
-        # still report a clear error if the selected device does not exist.
-        pairs.extend((f"GPU {index}", str(index)) for index in range(2))
+    pairs.extend((device.describe(), str(device.index)) for device in devices)
     return tuple(pairs)
 
 
