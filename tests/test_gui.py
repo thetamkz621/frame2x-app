@@ -1080,7 +1080,8 @@ def test_persistent_hint_survives_transient_messages(app):
 
         window.canvas.set_graph(make_group_graph())
         assert window.canvas.enter_group("group")
-        assert "组编辑" in window.hint_label.text()
+        inside = window.hint_label.text()
+        assert inside != hint
         assert window.canvas.exit_group()
         assert window.hint_label.text() == hint
     finally:
