@@ -11,7 +11,6 @@ from PySide6.QtGui import (
     QColor,
     QDesktopServices,
     QPainter,
-    QPainterPath,
     QPen,
     QTransform,
     QUndoStack,
@@ -51,7 +50,7 @@ from ..core.registry import ANY, REGISTRY, NodeDefinition, NodeRegistry, PortDef
 from . import node_text, theme
 from .breadcrumb import BreadcrumbLabel
 from .commands import GraphSnapshotCommand
-from .edge_item import EdgeItem
+from .edge_item import EdgeItem, edge_path
 from .node_item import NodeItem
 
 
@@ -963,14 +962,8 @@ class NodeCanvas(QGraphicsView):
     def _update_link_path(self, end: QPointF) -> None:
         if self._link_item is None:
             return
-        path = QPainterPath(self._link_start)
-        dx = abs(end.x() - self._link_start.x())
-        offset = max(50.0, dx * 0.5)
-        path.cubicTo(
-            self._link_start + QPointF(offset, 0.0),
-            end - QPointF(offset, 0.0),
-            end,
-        )
+        start_dir = -1 if self._link and self._link["is_input"] else 1
+        path = edge_path(self._link_start, end, start_dir, -start_dir)
         self._link_item.setPath(path)
 
     def update_link(self, scene_pos: QPointF) -> None:
