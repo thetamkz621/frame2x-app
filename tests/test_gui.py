@@ -792,6 +792,27 @@ def test_group_endpoints_can_be_reordered(app):
         close_window(window)
 
 
+def test_group_node_context_menu_enters_the_group(app):
+    window = MainWindow()
+    try:
+        canvas = window.canvas
+        canvas.set_graph(make_group_graph())
+        item = next(
+            item
+            for item in canvas.scene().items()
+            if getattr(getattr(item, "node", None), "id", None) == "group"
+        )
+
+        menu = item._build_node_menu()
+        actions = {action.text(): action for action in menu.actions()}
+        assert "进入节点组" in actions
+
+        actions["进入节点组"].trigger()
+        assert "g1" in canvas.path
+    finally:
+        close_window(window)
+
+
 def test_blank_context_menu_offers_back_inside_group(app):
     window = MainWindow()
     try:

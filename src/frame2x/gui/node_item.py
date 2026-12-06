@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
     QInputDialog,
     QLabel,
     QLineEdit,
+    QMenu,
     QPlainTextEdit,
     QPushButton,
     QSpinBox,
@@ -640,9 +641,39 @@ class NodeItem(QGraphicsObject):
             return
         super().mouseDoubleClickEvent(event)
 
-    def contextMenuEvent(self, event) -> None:
-        from PySide6.QtWidgets import QMenu
+    def _build_node_menu(self) -> QMenu:
+        menu = QMenu()
+        action_run = menu.addAction(self.tr("运行到此节点"))
+        action_run.triggered.connect(lambda: self.canvas.request_run_node(self.node.id))
+        action_rerun = menu.addAction(self.tr("重跑此节点（忽略缓存）"))
+        action_rerun.triggered.connect(
+            lambda: self.canvas.request_rerun_node(self.node.id)
+        )
+        action_open = menu.addAction(self.tr("打开输出"))
+        action_open.triggered.connect(lambda: self.canvas.open_output(self.node.id))
+        if self.node.type in self.canvas.root_graph.groups:
+            action_enter = menu.addAction(self.tr("进入节点组"))
+            action_enter.triggered.connect(lambda: self.canvas.enter_group(self.node.id))
+        if self.node.type in self.canvas.graph.groups:
+            action_ungroup = menu.addAction(self.tr("解散节点组"))
+            action_ungroup.triggered.connect(lambda: self.canvas.ungroup([self.node.id]))
+        state = self.canvas.node_states.get(self.node.id, ("idle", ""))[0]
+        if state in {"failed", "blocked"}:
+            menu.addSeparator()
+            action_retry = menu.addAction(self.tr("重试此分支"))
+            action_retry.triggered.connect(
+                lambda: self.canvas.request_retry_branch(self.node.id)
+            )
+            action_reset = menu.addAction(self.tr("清除失败状态"))
+            action_reset.triggered.connect(
+                lambda: self.canvas.request_reset_failure(self.node.id)
+            )
+        menu.addSeparator()
+        action_delete = menu.addAction(self.tr("删除节点"))
+        action_delete.triggered.connect(lambda: self.canvas.delete_nodes([self.node.id]))
+        return menu
 
+    def contextMenuEvent(self, event) -> None:
         menu = QMenu()
         if self.node.type in (GROUP_INPUT_NODE, GROUP_OUTPUT_NODE):
             hit = self.port_at(event.pos())
@@ -684,35 +715,6 @@ class NodeItem(QGraphicsObject):
                     self.canvas.add_endpoint(self.node.type)
             event.accept()
             return
-        action_run = menu.addAction(self.tr("运行到此节点"))
-        action_rerun = menu.addAction(self.tr("重跑此节点（忽略缓存）"))
-        action_open = menu.addAction(self.tr("打开输出"))
-        action_ungroup = (
-            menu.addAction(self.tr("解散节点组"))
-            if self.node.type in self.canvas.graph.groups
-            else None
-        )
-        state = self.canvas.node_states.get(self.node.id, ("idle", ""))[0]
-        action_retry = action_reset = None
-        if state in {"failed", "blocked"}:
-            menu.addSeparator()
-            action_retry = menu.addAction(self.tr("重试此分支"))
-            action_reset = menu.addAction(self.tr("清除失败状态"))
-        menu.addSeparator()
-        action_delete = menu.addAction(self.tr("删除节点"))
-        chosen = menu.exec(event.screenPos())
-        if chosen is action_run:
-            self.canvas.request_run_node(self.node.id)
-        elif chosen is action_rerun:
-            self.canvas.request_rerun_node(self.node.id)
-        elif chosen is action_open:
-            self.canvas.open_output(self.node.id)
-        elif action_ungroup is not None and chosen is action_ungroup:
-            self.canvas.ungroup([self.node.id])
-        elif action_retry is not None and chosen is action_retry:
-            self.canvas.request_retry_branch(self.node.id)
-        elif action_reset is not None and chosen is action_reset:
-            self.canvas.request_reset_failure(self.node.id)
-        elif chosen is action_delete:
-            self.canvas.delete_nodes([self.node.id])
+        menu = self._build_node_menu()
+        menu.exec(event.screenPos())
         event.accept()

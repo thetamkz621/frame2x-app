@@ -1329,21 +1329,26 @@ Node-based video split / interpolation / upscaling / encoding workbench.</transl
     </message>
     <message>
         <location filename="../node_item.py" line="691"/>
+        <source>进入节点组</source>
+        <translation>Enter node group</translation>
+    </message>
+    <message>
+        <location filename="../node_item.py" line="696"/>
         <source>解散节点组</source>
         <translation>Ungroup nodes</translation>
     </message>
     <message>
-        <location filename="../node_item.py" line="699"/>
+        <location filename="../node_item.py" line="704"/>
         <source>重试此分支</source>
         <translation>Retry this branch</translation>
     </message>
     <message>
-        <location filename="../node_item.py" line="700"/>
+        <location filename="../node_item.py" line="705"/>
         <source>清除失败状态</source>
         <translation>Clear failure state</translation>
     </message>
     <message>
-        <location filename="../node_item.py" line="702"/>
+        <location filename="../node_item.py" line="707"/>
         <source>删除节点</source>
         <translation>Delete node</translation>
     </message>
