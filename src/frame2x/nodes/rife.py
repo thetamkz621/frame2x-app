@@ -7,7 +7,13 @@ import shutil
 
 from .. import tools
 from ..core.data import FrameSequence, scan_frames
-from ..core.executor import ExecutionContext, ExecutionError, NodeExecutor, run_process
+from ..core.executor import (
+    ExecutionContext,
+    ExecutionError,
+    NcnnProgress,
+    NodeExecutor,
+    run_process,
+)
 from ..core.i18n import tr
 from ..core.registry import (
     FRAME_SEQUENCE,
@@ -83,9 +89,29 @@ class RifeExecutor(NodeExecutor):
             ) from None
 
         current = frames
+        # Each 2x pass saves frames: 2N, then 4N for 4x. Weight progress by
+        # that work, not by the final frame count, so pass two gets its share.
+        total_output = frames.frame_count * 2 * (multiplier - 1)
+        completed_output = 0
         for index in range(1, passes + 1):
             ctx.check_cancel()
             output_dir = ctx.fresh_dir(f"pass{index}")
+            pass_total = current.frame_count * 2
+            def describe(done, total, i=index):
+                frames = f"[{done}/{total}]"
+                if passes == 1:
+                    return frames
+                return f"{tr('第 {}/{} 遍', i, passes)} · {frames}"
+
+            progress = NcnnProgress(
+                ctx,
+                pass_total,
+                base=completed_output / total_output,
+                span=pass_total / total_output,
+                describe=describe,
+            )
+            completed_output += pass_total
+            ctx.progress(min(0.99, progress.base), describe(0, pass_total))
             cmd = [
                 str(rife),
                 "-i",
@@ -97,6 +123,7 @@ class RifeExecutor(NodeExecutor):
                 "-j",
                 jobs,
                 *gpu,
+                "-v",
             ]
             if tta:
                 cmd.append("-x")
@@ -119,8 +146,12 @@ class RifeExecutor(NodeExecutor):
                     model,
                 )
             )
-            ctx.progress(None)
-            result = run_process(cmd, ctx)
+            result = run_process(
+                cmd,
+                ctx,
+                on_line=progress,
+                log_filter=NcnnProgress.is_frame_line,
+            )
             if result.returncode != 0:
                 if "vk" in result.tail.lower() or "vulkan" in result.tail.lower():
                     raise ExecutionError(

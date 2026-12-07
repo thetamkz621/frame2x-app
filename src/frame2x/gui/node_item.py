@@ -56,6 +56,7 @@ class NodeItem(QGraphicsObject):
         self._status = "idle"
         self._message = ""
         self._progress: float | None = None
+        self._progress_detail = ""
         self._hover_port: tuple[str, bool] | None = None
         self._press_pos: QPointF | None = None
         self._defaults = NodeRegistry.default_parameters(definition)
@@ -692,6 +693,9 @@ class NodeItem(QGraphicsObject):
                 "blocked": self.tr("已阻断"),
             }.get(self._status, "")
         )
+        if self._status == "running" and self._progress_detail:
+            label = self.tr("执行中…").rstrip("…")
+            message = f"{label} · {self._progress_detail}"
         message = metrics.elidedText(message, Qt.TextElideMode.ElideRight, int(self.WIDTH) - 22)
         painter.drawText(
             QRectF(11.0, self._height - self.FOOTER_H + 2.0, self.WIDTH - 22.0, 14.0),
@@ -718,10 +722,15 @@ class NodeItem(QGraphicsObject):
         self._message = message
         if state != "running":
             self._progress = None
+            self._progress_detail = ""
         self.update()
 
     def set_progress(self, value: float | None) -> None:
         self._progress = value
+        self.update()
+
+    def set_progress_detail(self, text: str) -> None:
+        self._progress_detail = text
         self.update()
 
     # ------------------------------------------------------------------ events

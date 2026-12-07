@@ -54,6 +54,7 @@ ENGLISH: dict[str, str] = {
     "RIFE 没有生成足够的帧（{} → {}）": "RIFE did not produce enough frames ({} → {})",
     "RIFE 第 {} 遍完成: {} 帧，输出帧率 {:.4g} fps": "RIFE pass {} complete: {} frames, output frame rate {:.4g} fps",
     "RIFE 第 {}/{} 遍: {} 帧 ({}x{})，模型 {}": "RIFE pass {}/{}: {} frames ({}x{}), model {}",
+    "第 {}/{} 遍": "Pass {}/{}",
     "RIFE 至少需要 2 帧输入": "RIFE requires at least 2 input frames",
     "Real-CUGAN 完成: {} → {}": "Real-CUGAN complete: {} → {}",
     "Real-CUGAN 执行失败（退出码 {}）\n{}": "Real-CUGAN failed (exit code {})\n{}",

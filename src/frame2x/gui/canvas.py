@@ -1053,6 +1053,11 @@ class NodeCanvas(QGraphicsView):
         if item is not None:
             item.set_progress(value)
 
+    def set_node_progress_text(self, node_id: str, text: str) -> None:
+        item = self.node_items.get(node_id)
+        if item is not None:
+            item.set_progress_detail(text)
+
     def set_outputs(self, outputs: dict[str, dict]) -> None:
         self.node_outputs = dict(outputs)
 

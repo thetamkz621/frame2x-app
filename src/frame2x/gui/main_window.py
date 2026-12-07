@@ -61,6 +61,7 @@ MIN_WINDOW_SIZE = (1024, 700)
 class RunBridge(QObject):
     node_state = Signal(str, str, str)
     node_progress = Signal(str, object)
+    node_progress_text = Signal(str, str)
     log = Signal(str, str, str)
     finished = Signal(object)
 
@@ -122,6 +123,7 @@ class MainWindow(QMainWindow):
         self._bridge = RunBridge()
         self._bridge.node_state.connect(self._on_node_state)
         self._bridge.node_progress.connect(self._on_node_progress)
+        self._bridge.node_progress_text.connect(self._on_node_progress_text)
         self._bridge.log.connect(self._on_log)
         self._bridge.finished.connect(self._on_run_finished)
 
@@ -814,6 +816,9 @@ class MainWindow(QMainWindow):
         hooks = SchedulerHooks(
             node_state=lambda node_id, state, message: self._bridge.node_state.emit(node_id, state, message),
             node_progress=lambda node_id, value: self._bridge.node_progress.emit(node_id, value),
+            node_progress_text=lambda node_id, text: self._bridge.node_progress_text.emit(
+                node_id, text
+            ),
             log=lambda node_id, label, message: self._bridge.log.emit(node_id, label, message),
         )
         self._scheduler = Scheduler(
@@ -873,6 +878,9 @@ class MainWindow(QMainWindow):
 
     def _on_node_progress(self, node_id: str, value) -> None:
         self.canvas.set_node_progress(node_id, value)
+
+    def _on_node_progress_text(self, node_id: str, text: str) -> None:
+        self.canvas.set_node_progress_text(node_id, text)
 
     def show_history(self) -> None:
         HistoryDialog(self.workspace, self).exec()

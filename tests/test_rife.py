@@ -40,7 +40,7 @@ def test_tta_switches_map_to_command_flags(
     monkeypatch.setattr(rife, "require_directory", lambda *args: tmp_path)
     monkeypatch.setattr(rife, "scan_frames", fake_scan)
     monkeypatch.setattr(
-        rife, "run_process", lambda command, ctx: commands.append(command) or Result()
+        rife, "run_process", lambda command, ctx, **kwargs: commands.append(command) or Result()
     )
 
     frames = FrameSequence(
@@ -72,6 +72,7 @@ def test_tta_switches_map_to_command_flags(
 
     flags = [argument for argument in commands[0] if argument in {"-x", "-z", "-u"}]
     assert flags == expected
+    assert "-v" in commands[0]
     assert commands[0][commands[0].index("-j") + 1] == rife_auto_jobs(
         False, pixels=64 * 64, vram_mb=8192
     )
@@ -125,7 +126,7 @@ def test_multi_gpu_command_uses_one_process_group_per_device(tmp_path, monkeypat
     monkeypatch.setattr(rife, "gpu_args", lambda _value: ["-g", "0,1"])
     monkeypatch.setattr(rife, "gpu_memories", lambda _value: [12288, 4096])
     monkeypatch.setattr(
-        rife, "run_process", lambda command, ctx: commands.append(command) or Result()
+        rife, "run_process", lambda command, ctx, **kwargs: commands.append(command) or Result()
     )
 
     frames = FrameSequence(
@@ -241,7 +242,7 @@ def test_output_format_only_applies_to_the_final_pass(
     monkeypatch.setattr(rife, "scan_frames", fake_scan)
     monkeypatch.setattr(rife, "gpu_memories", lambda _value: [8192])
     monkeypatch.setattr(
-        rife, "run_process", lambda command, ctx: commands.append(command) or Result()
+        rife, "run_process", lambda command, ctx, **kwargs: commands.append(command) or Result()
     )
 
     frames = FrameSequence(
@@ -304,3 +305,65 @@ def test_unknown_image_format_is_rejected(tmp_path, monkeypatch):
             {"frames": frames},
             ctx,
         )
+
+def test_rife_progress_weights_the_two_passes(tmp_path, monkeypatch):
+    values: list[float] = []
+    calls = 0
+
+    class Result:
+        returncode = 0
+        tail = ""
+
+    counts = iter([4, 8])
+
+    def fake_scan(directory, fps):
+        return FrameSequence(
+            directory=directory,
+            fps=fps,
+            width=64,
+            height=64,
+            frame_count=next(counts),
+        )
+
+    def fake_run(command, ctx, **kwargs):
+        nonlocal calls
+        calls += 1
+        total = 4 if calls == 1 else 8
+        for _ in range(total):
+            kwargs["on_line"]("in.jpg out.jpg done")
+        return Result()
+
+    monkeypatch.setattr(rife.tools, "require_binary", lambda *args: tmp_path / "rife")
+    monkeypatch.setattr(rife, "require_directory", lambda *args: tmp_path)
+    monkeypatch.setattr(rife, "scan_frames", fake_scan)
+    monkeypatch.setattr(rife, "gpu_memories", lambda _value: [8192])
+    monkeypatch.setattr(rife, "run_process", fake_run)
+
+    frames = FrameSequence(
+        directory=tmp_path / "frames", fps=24.0, width=64, height=64, frame_count=2
+    )
+    ctx = ExecutionContext(
+        node_id="rife",
+        label="RIFE",
+        work_dir=tmp_path / "work",
+        workspace=tmp_path,
+        cancel_event=threading.Event(),
+        log=lambda _message: None,
+        progress=values.append,
+    )
+
+    rife.RifeExecutor().run(
+        None,
+        {
+            "model": str(tmp_path / "model"),
+            "multiplier": 4,
+            "gpu": "auto",
+        },
+        {"frames": frames},
+        ctx,
+    )
+
+    assert values[0] == 0.0
+    assert pytest.approx(1 / 3) in [round(value, 6) for value in values]
+    assert max(values[:-1]) <= 0.99
+    assert values[-1] == 1.0

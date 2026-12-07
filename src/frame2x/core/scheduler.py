@@ -40,6 +40,7 @@ from .registry import REGISTRY, NodeRegistry
 
 NodeStateCallback = Callable[[str, str, str], None]
 NodeProgressCallback = Callable[[str, float | None], None]
+NodeProgressTextCallback = Callable[[str, str], None]
 LogCallback = Callable[[str, str, str], None]
 
 
@@ -94,6 +95,7 @@ class RunReport:
 class SchedulerHooks:
     node_state: NodeStateCallback | None = None
     node_progress: NodeProgressCallback | None = None
+    node_progress_text: NodeProgressTextCallback | None = None
     log: LogCallback | None = None
 
     def state(self, node_id: str, state: NodeState, message: str = "") -> None:
@@ -103,6 +105,10 @@ class SchedulerHooks:
     def progress(self, node_id: str, value: float | None) -> None:
         if self.node_progress:
             self.node_progress(node_id, value)
+
+    def progress_text(self, node_id: str, text: str) -> None:
+        if self.node_progress_text:
+            self.node_progress_text(node_id, text)
 
     def emit_log(self, node_id: str, label: str, message: str) -> None:
         if self.log:
@@ -698,6 +704,7 @@ class Scheduler:
             cancel_event=self._cancel,
             log=lambda message: self.hooks.emit_log(node.id, tr(definition.label), message),
             progress=lambda value: self.hooks.progress(node.id, value),
+            progress_detail=lambda text: self.hooks.progress_text(node.id, text),
         )
 
         def execute() -> dict:

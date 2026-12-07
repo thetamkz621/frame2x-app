@@ -7,7 +7,13 @@ from pathlib import Path
 
 from .. import tools
 from ..core.data import FrameSequence, scan_frames
-from ..core.executor import ExecutionContext, ExecutionError, NodeExecutor, run_process
+from ..core.executor import (
+    ExecutionContext,
+    ExecutionError,
+    NcnnProgress,
+    NodeExecutor,
+    run_process,
+)
 from ..core.i18n import tr
 from ..core.registry import (
     FRAME_SEQUENCE,
@@ -203,6 +209,7 @@ class RealCuganExecutor(NodeExecutor):
             "-f",
             image_format,
             *gpu,
+            "-v",
         ]
         if tta:
             cmd.append("-x")
@@ -217,8 +224,17 @@ class RealCuganExecutor(NodeExecutor):
                 model_path.name,
             )
         )
-        ctx.progress(None)
-        result = run_process(cmd, ctx)
+        describe = lambda done, total: f"[{done}/{total}]"
+        progress = NcnnProgress(
+            ctx, frames.frame_count, describe=describe
+        )
+        ctx.progress(0.0, describe(0, frames.frame_count))
+        result = run_process(
+            cmd,
+            ctx,
+            on_line=progress,
+            log_filter=NcnnProgress.is_frame_line,
+        )
         if result.returncode != 0:
             raise ExecutionError(
                 tr(

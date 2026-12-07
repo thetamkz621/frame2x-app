@@ -75,6 +75,7 @@ class ExecutionContext:
         cancel_event: threading.Event,
         log: LogCallback,
         progress: ProgressCallback,
+        progress_detail: Callable[[str], None] | None = None,
     ) -> None:
         self.node_id = node_id
         self.label = label
@@ -83,17 +84,20 @@ class ExecutionContext:
         self.cancel_event = cancel_event
         self._log = log
         self._progress = progress
+        self._progress_detail = progress_detail
         self.work_dir.mkdir(parents=True, exist_ok=True)
 
     # ------------------------------------------------------------- reporting
     def log(self, message: str) -> None:
         self._log(str(message))
 
-    def progress(self, value: float | None) -> None:
+    def progress(self, value: float | None, detail: str | None = None) -> None:
         if value is None:
             self._progress(None)
-            return
-        self._progress(max(0.0, min(1.0, float(value))))
+        else:
+            self._progress(max(0.0, min(1.0, float(value))))
+        if detail is not None and self._progress_detail is not None:
+            self._progress_detail(str(detail))
 
     # ------------------------------------------------------------ cancellation
     @property
@@ -237,6 +241,38 @@ def run_process(
     if cancelled or ctx.cancelled:
         raise NodeCancelled()
     return ProcessResult(returncode=returncode, lines=lines)
+
+
+class NcnnProgress:
+    """Parse ncnn -v per-frame "done" lines into 0..1 progress."""
+
+    @classmethod
+    def is_frame_line(cls, line: str) -> bool:
+        return line.rstrip().endswith(" done")
+
+    def __init__(
+        self,
+        ctx: ExecutionContext,
+        total_frames: int | None,
+        *,
+        base: float = 0.0,
+        span: float = 1.0,
+        describe: Callable[[int, int], str] | None = None,
+    ) -> None:
+        self.ctx = ctx
+        self.total = int(total_frames) if total_frames else 0
+        self.base = float(base)
+        self.span = float(span)
+        self.describe = describe
+        self.done = 0
+
+    def __call__(self, line: str) -> None:
+        if not self.total or not self.is_frame_line(line):
+            return
+        self.done += 1
+        value = self.base + self.span * min(1.0, self.done / self.total)
+        detail = self.describe(self.done, self.total) if self.describe else None
+        self.ctx.progress(min(0.99, value), detail)
 
 
 class FFmpegProgress:

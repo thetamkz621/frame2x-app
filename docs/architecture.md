@@ -157,7 +157,7 @@ Nodes（不依赖 Qt）            内置节点的定义与执行器
 - POSIX 使用独立进程组，先 SIGTERM，5 秒后 SIGKILL。
 - Windows 使用 `CREATE_NO_WINDOW`，取消时使用 `taskkill /T /F`。
 - FFmpeg 的 `-progress pipe:1` 输出被解析为进度并从日志中过滤。
-- RIFE / Real-CUGAN 不提供可靠进度，显示为运行中。
+- RIFE / Real-CUGAN 的 `-v` 逐帧 `done` 输出被解析为帧进度并从日志过滤；4x 的两遍按保存帧数加权，节点底部显示「执行中 · [x/y]」（4x 为「执行中 · 第 n/N 遍 · [x/y]」）。
 
 ## 5. 工作区
 
