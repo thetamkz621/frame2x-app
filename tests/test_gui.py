@@ -90,6 +90,7 @@ def test_window_builds_demo(app):
     try:
         assert len(window.canvas.node_items) == 5
         assert len(window.canvas.edge_items) == 5
+        assert window.preview_panel.image.text() == "选择要预览的节点"
         assert window.canvas.graph.validate(window.registry) == []
         split_def = window.registry.require("frame_extract")
         assert [port.type for port in split_def.outputs] == ["frame_sequence", "audio"]
@@ -102,6 +103,16 @@ def test_window_builds_demo(app):
         audio_port_y = encode_item.port_center("audio", True).y()
         assert video_layout["param_y"] + video_layout["param_height"] < audio_port_y
         assert audio_layout["param_y"] > audio_port_y
+    finally:
+        close_window(window)
+
+
+def test_preview_prompt_survives_the_initial_layout(app):
+    window = MainWindow()
+    try:
+        window.show()
+        QCoreApplication.processEvents()
+        assert window.preview_panel.image.text() == "选择要预览的节点"
     finally:
         close_window(window)
 

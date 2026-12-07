@@ -505,9 +505,7 @@ class MainWindow(QMainWindow):
             item for item in self.canvas.scene().selectedItems() if isinstance(item, NodeItem)
         ]
         if not selected:
-            self.preview_panel.show_message(
-                self.tr("选择要预览的节点")
-            )
+            self.preview_panel.show_prompt()
             return
         item = selected[0]
         output_id = self.canvas.expanded_node_id(item.node.id)

@@ -44,7 +44,8 @@ class PreviewImage(QLabel):
 
     def _rescale(self) -> None:
         if self._source is None:
-            self.setPixmap(QPixmap())
+            # Setting an empty pixmap would wipe a text prompt; show_message()
+            # clears the image through setText() instead.
             return
         if self.width() <= 2 or self.height() <= 2:
             return
@@ -79,9 +80,12 @@ class PreviewPanel(QWidget):
 
         self.setMinimumWidth(220)
         self.refresh_theme()
-        self.show_message(self.tr("选择一个帧序列节点并运行，首帧会显示在这里"))
+        self.show_prompt()
 
     # ------------------------------------------------------------------ content
+    def show_prompt(self) -> None:
+        self.show_message(self.tr("选择要预览的节点"))
+
     def show_message(self, message: str) -> None:
         self.image.set_source(None)
         self.image.setText(message)
