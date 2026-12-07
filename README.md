@@ -204,7 +204,8 @@ frame2x-run workflow.json --force       # 只重跑目标节点，上游仍用�
 
 ```bash
 .venv/bin/python -m pip install -e ".[dev]"
-.venv/bin/python -m pytest
+.venv/bin/python -m pytest -n auto   # 并行
+.venv/bin/python -m pytest           # 单进程
 ```
 
 默认测试包含图模型、调度器和 GUI offscreen 测试。真实工具端到端测试默认跳过：

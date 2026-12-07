@@ -7,7 +7,7 @@ pytest.importorskip("PySide6")
 from dataclasses import replace
 from pathlib import Path
 
-from PySide6.QtCore import QPoint, QPointF, Qt
+from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QPointF, Qt
 from PySide6.QtGui import QColor, QPalette, QPixmap, QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
@@ -63,6 +63,11 @@ def close_window(window) -> None:
     # avoid the "unsaved changes" modal dialog in a headless test run
     window._dirty = False
     window.close()
+    # Hidden top-level windows stay alive through Qt signal connections and
+    # pile up across the suite; delete the C++ side right away.
+    window.deleteLater()
+    QCoreApplication.sendPostedEvents(None, int(QEvent.Type.DeferredDelete))
+    QCoreApplication.processEvents()
 
 
 @pytest.fixture(scope="module")

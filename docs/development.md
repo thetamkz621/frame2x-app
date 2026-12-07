@@ -29,9 +29,13 @@ GUI 的发行命令是 `frame2x-app`；`frame2x` 是兼容别名。
 ## 3. 测试
 
 ```bash
-.venv/bin/python -m pytest
+.venv/bin/python -m pytest -n auto   # 按 CPU 数并行
+.venv/bin/python -m pytest           # 单进程，便于调试
 FRAME2X_E2E=1 .venv/bin/python -m pytest tests/test_e2e.py
 ```
+
+`pytest-xdist` 把用例分发到多个进程，适合日常全量回归；调试单个用例时改用
+`-n 0` 或直接指定测试文件。真实工具的端到端测试建议串行运行，避免多个实例争用 GPU。
 
 - `test_graph.py`：图模型、JSON、校验、拓扑排序。
 - `test_scheduler.py`：执行顺序、失败传播、取消、无效图。
@@ -40,7 +44,8 @@ FRAME2X_E2E=1 .venv/bin/python -m pytest tests/test_e2e.py
 - `test_e2e.py`：真实 FFmpeg / RIFE / Real-CUGAN 链路，默认跳过。
 
 `tests/conftest.py` 设置 `QT_QPA_PLATFORM=offscreen`，GUI 测试不需要显示器。
-GUI 测试关闭窗口前会清除 dirty 状态，避免未保存对话框阻塞。
+GUI 测试关闭窗口前会清除 dirty 状态，避免未保存对话框阻塞；关闭后立即
+`deleteLater()`，防止隐藏窗口在整轮测试中累积拖慢后续用例。
 
 ## 4. 目录
 

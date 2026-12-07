@@ -6,6 +6,7 @@ import pytest
 
 pytest.importorskip("PySide6")
 
+from PySide6.QtCore import QCoreApplication, QEvent
 from PySide6.QtWidgets import QApplication
 
 from frame2x import tools
@@ -108,4 +109,7 @@ def test_main_window_uses_settings_workspace(app, tmp_path, monkeypatch):
     finally:
         window._dirty = False
         window.close()
+        window.deleteLater()
+        QCoreApplication.sendPostedEvents(None, int(QEvent.Type.DeferredDelete))
+        QCoreApplication.processEvents()
         tools.clear_tool_cache()
