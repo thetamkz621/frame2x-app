@@ -63,6 +63,7 @@ ENGLISH: dict[str, str] = {
     "Real-CUGAN 模型 {} 不支持降噪等级 {}，支持的等级: {}": "Real-CUGAN model {} does not support denoise level {}; supported levels: {}",
     "线程分配格式无效: {}（应为 加载:处理:保存，例如 1:2:2）": "Invalid thread allocation: {} (expected load:process:save, e.g. 1:2:2)",
     "线程分配有 {} 个处理线程组，但选择了 {} 张显卡": "Thread allocation has {} process group(s) but {} GPU(s) are selected",
+    "不支持的输出图片格式: {}": "Unsupported output image format: {}",
     "多显卡": "Multi-GPU",
     "{} → {}: 端口类型不匹配 ({} → {})": "{} → {}: port type mismatch ({} → {})",
     "{} 帧 · {}x{} · {:g} fps": "{} frames · {}x{} · {:g} fps",

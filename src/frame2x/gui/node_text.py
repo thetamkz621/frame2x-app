@@ -103,6 +103,7 @@ CATALOG = (
     QT_TRANSLATE_NOOP("NodeText", "格式：加载:处理:保存，例如 1:2:2；留空自动。"),
     QT_TRANSLATE_NOOP("NodeText", "线程分配"),
     QT_TRANSLATE_NOOP("NodeText", "多显卡"),
+    QT_TRANSLATE_NOOP("NodeText", "输出图片格式"),
 )
 
 

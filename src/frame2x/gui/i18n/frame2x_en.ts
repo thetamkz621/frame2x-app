@@ -1013,203 +1013,203 @@ Node-based video split / interpolation / upscaling / encoding workbench.</transl
 <context>
     <name>NodeCanvas</name>
     <message>
-        <location filename="../canvas.py" line="170"/>
+        <location filename="../canvas.py" line="171"/>
         <source>根</source>
         <translation>Root</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="238"/>
+        <location filename="../canvas.py" line="239"/>
         <source>不能进入正在编辑的节点组</source>
         <translation>Cannot enter the node group currently being edited</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="287"/>
+        <location filename="../canvas.py" line="288"/>
         <source>输入</source>
         <translation>Input</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="290"/>
+        <location filename="../canvas.py" line="291"/>
         <source>添加输入端点</source>
         <translation>Add input endpoint</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="294"/>
+        <location filename="../canvas.py" line="295"/>
         <source>输出</source>
         <translation>Output</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="297"/>
+        <location filename="../canvas.py" line="298"/>
         <source>添加输出端点</source>
         <translation>Add output endpoint</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="326"/>
+        <location filename="../canvas.py" line="327"/>
         <source>端点已经在边界</source>
         <translation>Endpoint is already on the boundary</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="334"/>
+        <location filename="../canvas.py" line="335"/>
         <source>调整端点顺序</source>
         <translation>Reorder endpoints</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="361"/>
+        <location filename="../canvas.py" line="362"/>
         <source>重命名端点</source>
         <translation>Rename endpoint</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="392"/>
+        <location filename="../canvas.py" line="393"/>
         <source>删除端点</source>
         <translation>Delete endpoint</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="483"/>
+        <location filename="../canvas.py" line="484"/>
         <source>组输入</source>
         <translation>Group input</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="484"/>
-        <location filename="../canvas.py" line="493"/>
-        <location filename="../canvas.py" line="657"/>
+        <location filename="../canvas.py" line="485"/>
+        <location filename="../canvas.py" line="494"/>
+        <location filename="../canvas.py" line="658"/>
         <source>节点组</source>
         <translation>Node groups</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="485"/>
+        <location filename="../canvas.py" line="486"/>
         <source>组的外部输入；端点对应组外输入端口</source>
         <translation>External group input; endpoints map to input ports outside the group.</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="492"/>
+        <location filename="../canvas.py" line="493"/>
         <source>组输出</source>
         <translation>Group output</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="494"/>
+        <location filename="../canvas.py" line="495"/>
         <source>组的外部输出；端点对应组外输出端口</source>
         <translation>External group output; endpoints map to output ports outside the group.</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="504"/>
+        <location filename="../canvas.py" line="505"/>
         <source>未知的节点类型: {}</source>
         <translation>Unknown node type: {}</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="524"/>
+        <location filename="../canvas.py" line="525"/>
         <source>添加节点</source>
         <translation>Add node</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="546"/>
-        <location filename="../canvas.py" line="573"/>
+        <location filename="../canvas.py" line="547"/>
+        <location filename="../canvas.py" line="574"/>
         <source>删除节点</source>
         <translation>Delete node</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="573"/>
+        <location filename="../canvas.py" line="574"/>
         <source>删除</source>
         <translation>Delete</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="658"/>
+        <location filename="../canvas.py" line="659"/>
         <source>包含 {} 个节点</source>
         <translation>Contains {} nodes</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="686"/>
+        <location filename="../canvas.py" line="687"/>
         <source>创建节点组</source>
         <translation>Group nodes</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="708"/>
+        <location filename="../canvas.py" line="709"/>
         <source>添加节点组预设</source>
         <translation>Add node group preset</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="780"/>
+        <location filename="../canvas.py" line="781"/>
         <source>解散节点组</source>
         <translation>Ungroup nodes</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="804"/>
-        <location filename="../canvas.py" line="1034"/>
+        <location filename="../canvas.py" line="805"/>
+        <location filename="../canvas.py" line="1035"/>
         <source>断开连接</source>
         <translation>Disconnect</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="809"/>
-        <location filename="../canvas.py" line="1022"/>
+        <location filename="../canvas.py" line="810"/>
+        <location filename="../canvas.py" line="1023"/>
         <source>连接</source>
         <translation>Connect</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="815"/>
+        <location filename="../canvas.py" line="816"/>
         <source>参数已修改，需重新运行</source>
         <translation>Parameters changed; reruning required</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="823"/>
+        <location filename="../canvas.py" line="824"/>
         <source>修改参数</source>
         <translation>Change parameters</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="847"/>
+        <location filename="../canvas.py" line="848"/>
         <source>已断开 {} 条与组端口不兼容的连线</source>
         <translation>Disconnected {} link(s) incompatible with group ports</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="871"/>
+        <location filename="../canvas.py" line="872"/>
         <source>移动节点</source>
         <translation>Move node</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="982"/>
+        <location filename="../canvas.py" line="983"/>
         <source>松开以连接</source>
         <translation>Release to connect</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="1004"/>
+        <location filename="../canvas.py" line="1005"/>
         <source>请将输出端口与输入端口相连</source>
         <translation>Links must connect an output to an input.</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="1022"/>
+        <location filename="../canvas.py" line="1023"/>
         <source>改线</source>
         <translation>Reroute</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="1069"/>
+        <location filename="../canvas.py" line="1070"/>
         <source>该节点还没有可打开的输出</source>
         <translation>This node has no output to open yet</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="1074"/>
+        <location filename="../canvas.py" line="1075"/>
         <source>该节点的输出无法直接打开</source>
         <translation>Output of this node cannot be opened directly</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="1240"/>
+        <location filename="../canvas.py" line="1246"/>
         <source>退出节点组</source>
         <translation>Exit group</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="1246"/>
+        <location filename="../canvas.py" line="1252"/>
         <source>适应视图</source>
         <translation>Fit view</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="1260"/>
+        <location filename="../canvas.py" line="1266"/>
         <source>节点组预设</source>
         <translation>Node group presets</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="1262"/>
+        <location filename="../canvas.py" line="1268"/>
         <source>暂无节点组预设</source>
         <translation>No node group presets</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="1280"/>
-        <location filename="../canvas.py" line="1290"/>
+        <location filename="../canvas.py" line="1286"/>
+        <location filename="../canvas.py" line="1296"/>
         <source>删除连线</source>
         <translation>Delete link</translation>
     </message>
@@ -1629,6 +1629,11 @@ Node-based video split / interpolation / upscaling / encoding workbench.</transl
         <location filename="../node_text.py" line="105"/>
         <source>多显卡</source>
         <translation>Multi-GPU</translation>
+    </message>
+    <message>
+        <location filename="../node_text.py" line="106"/>
+        <source>输出图片格式</source>
+        <translation>Output image format</translation>
     </message>
     <message>
         <location filename="../node_text.py" line="61"/>

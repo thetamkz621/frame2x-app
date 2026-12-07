@@ -19,7 +19,15 @@ from ..core.registry import (
 )
 from ..core.threads import JOBS_INPUT_PATTERN, JobCountError, resolve_jobs
 from ..vulkan import gpu_choices, gpu_memories
-from .common import as_bool, as_int, as_str, gpu_args, gpu_is_cpu, require_directory
+from .common import (
+    as_bool,
+    as_int,
+    as_str,
+    gpu_args,
+    gpu_is_cpu,
+    output_image_format,
+    require_directory,
+)
 
 
 class RifeExecutor(NodeExecutor):
@@ -41,6 +49,7 @@ class RifeExecutor(NodeExecutor):
         tta = as_bool(parameters.get("tta"))
         temporal_tta = as_bool(parameters.get("temporal_tta"))
         uhd = as_bool(parameters.get("uhd"))
+        image_format = output_image_format(parameters)
         gpu_value = parameters.get("gpu")
         cpu_mode = gpu_is_cpu(gpu_value)
         gpu = gpu_args(gpu_value)
@@ -95,6 +104,10 @@ class RifeExecutor(NodeExecutor):
                 cmd.append("-z")
             if uhd:
                 cmd.append("-u")
+            if index == passes:
+                # Keep intermediate 4x passes lossless; only the final frames
+                # use the format chosen by the user.
+                cmd.extend(["-f", f"%08d.{image_format}"])
             ctx.log(
                 tr(
                     "RIFE 第 {}/{} 遍: {} 帧 ({}x{})，模型 {}",
@@ -172,6 +185,15 @@ REGISTRY.register(
                 default=tools.default_rife_model(),
                 choices=lambda _parameters=None: tuple(
                     tools.model_choice_pairs("rife")
+                ),
+            ),
+            ParamDef(
+                id="image_format",
+                label="输出图片格式",
+                kind="choice",
+                default="png",
+                choices=choice_pairs(
+                    [("PNG", "png"), ("JPEG", "jpg"), ("WebP", "webp")]
                 ),
             ),
             ParamDef(

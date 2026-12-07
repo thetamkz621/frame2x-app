@@ -214,3 +214,93 @@ def test_manual_jobs_must_match_selected_gpus(tmp_path, monkeypatch):
             {"frames": frames},
             ctx,
         )
+
+@pytest.mark.parametrize(("multiplier", "passes"), [(2, 1), (4, 2)])
+def test_output_format_only_applies_to_the_final_pass(
+    tmp_path, monkeypatch, multiplier, passes
+):
+    commands = []
+
+    class Result:
+        returncode = 0
+        tail = ""
+
+    counts = iter([4, 8])
+
+    def fake_scan(directory, fps):
+        return FrameSequence(
+            directory=directory,
+            fps=fps,
+            width=64,
+            height=64,
+            frame_count=next(counts),
+        )
+
+    monkeypatch.setattr(rife.tools, "require_binary", lambda *args: tmp_path / "rife")
+    monkeypatch.setattr(rife, "require_directory", lambda *args: tmp_path)
+    monkeypatch.setattr(rife, "scan_frames", fake_scan)
+    monkeypatch.setattr(rife, "gpu_memories", lambda _value: [8192])
+    monkeypatch.setattr(
+        rife, "run_process", lambda command, ctx: commands.append(command) or Result()
+    )
+
+    frames = FrameSequence(
+        directory=tmp_path / "frames", fps=24.0, width=64, height=64, frame_count=2
+    )
+    ctx = ExecutionContext(
+        node_id="rife",
+        label="RIFE",
+        work_dir=tmp_path / "work",
+        workspace=tmp_path,
+        cancel_event=threading.Event(),
+        log=lambda _message: None,
+        progress=lambda _value: None,
+    )
+
+    rife.RifeExecutor().run(
+        None,
+        {
+            "model": str(tmp_path / "model"),
+            "multiplier": multiplier,
+            "image_format": "jpg",
+            "gpu": "auto",
+        },
+        {"frames": frames},
+        ctx,
+    )
+
+    assert len(commands) == passes
+    for command in commands[:-1]:
+        assert "-f" not in command
+    final = commands[-1]
+    assert final[final.index("-f") + 1] == "%08d.jpg"
+
+
+def test_unknown_image_format_is_rejected(tmp_path, monkeypatch):
+    monkeypatch.setattr(rife.tools, "require_binary", lambda *args: tmp_path / "rife")
+    monkeypatch.setattr(rife, "require_directory", lambda *args: tmp_path)
+    frames = FrameSequence(
+        directory=tmp_path / "frames", fps=24.0, width=64, height=64, frame_count=2
+    )
+    ctx = ExecutionContext(
+        node_id="rife",
+        label="RIFE",
+        work_dir=tmp_path / "work",
+        workspace=tmp_path,
+        cancel_event=threading.Event(),
+        log=lambda _message: None,
+        progress=lambda _value: None,
+    )
+
+    with pytest.raises(ExecutionError, match="不支持的输出图片格式"):
+        rife.RifeExecutor().run(
+            None,
+            {
+                "model": str(tmp_path / "model"),
+                "multiplier": 2,
+                "image_format": "bmp",
+                "gpu": "auto",
+            },
+            {"frames": frames},
+            ctx,
+        )

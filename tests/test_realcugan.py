@@ -156,6 +156,7 @@ def test_syncgap_mode_is_passed_to_the_command(
         "denoise": -1,
         "tile": 0,
         "jobs": "2:4:2",
+        "image_format": "jpg",
         "tta": False,
         "gpu": "auto",
     }
@@ -169,6 +170,7 @@ def test_syncgap_mode_is_passed_to_the_command(
     command = commands[0]
     assert command[command.index("-c") + 1] == expected
     assert command[command.index("-j") + 1] == "2:4:2"
+    assert command[command.index("-f") + 1] == "jpg"
 
 
 def test_unsupported_scale_is_rejected_before_running(tmp_path, monkeypatch):

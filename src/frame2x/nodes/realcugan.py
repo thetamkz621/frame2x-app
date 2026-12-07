@@ -24,7 +24,15 @@ from ..core.threads import (
     resolve_jobs,
 )
 from ..vulkan import gpu_choices, gpu_memories
-from .common import as_bool, as_int, as_str, gpu_args, gpu_is_cpu, require_directory
+from .common import (
+    as_bool,
+    as_int,
+    as_str,
+    gpu_args,
+    gpu_is_cpu,
+    output_image_format,
+    require_directory,
+)
 
 SCALE_LABELS = {2: "2x", 3: "3x", 4: "4x"}
 DENOISE_LABELS = {
@@ -118,6 +126,7 @@ class RealCuganExecutor(NodeExecutor):
         tile = max(0, as_int(parameters.get("tile"), 0))
         syncgap = min(3, max(0, as_int(parameters.get("syncgap"), 3)))
         tta = as_bool(parameters.get("tta"))
+        image_format = output_image_format(parameters)
         gpu_value = parameters.get("gpu")
         cpu_mode = gpu_is_cpu(gpu_value)
         gpu = gpu_args(gpu_value)
@@ -192,7 +201,7 @@ class RealCuganExecutor(NodeExecutor):
             "-m",
             str(model_path),
             "-f",
-            "png",
+            image_format,
             *gpu,
         ]
         if tta:
@@ -265,6 +274,15 @@ REGISTRY.register(
                 default=tools.default_realcugan_model(),
                 choices=lambda _parameters=None: tuple(
                     tools.model_choice_pairs("realcugan")
+                ),
+            ),
+            ParamDef(
+                id="image_format",
+                label="输出图片格式",
+                kind="choice",
+                default="png",
+                choices=choice_pairs(
+                    [("PNG", "png"), ("JPEG", "jpg"), ("WebP", "webp")]
                 ),
             ),
             ParamDef(id="tile", label="Tile 大小 (0=自动)", kind="int", default=0, minimum=0, maximum=1024, step=32),

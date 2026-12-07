@@ -39,6 +39,17 @@ def as_bool(value) -> bool:
     return str(value).strip().lower() in {"1", "true", "yes", "on"}
 
 
+IMAGE_FORMATS = {"png", "jpg", "webp"}
+
+
+def output_image_format(parameters: dict) -> str:
+    """Validate the image format selected for the ncnn output frames."""
+    text = as_str(parameters.get("image_format"), "png").lower()
+    if text not in IMAGE_FORMATS:
+        raise ExecutionError(tr("不支持的输出图片格式: {}", text))
+    return text
+
+
 def gpu_is_cpu(value) -> bool:
     """Whether a node's GPU choice selects the CPU (-g -1)."""
     text = as_str(value, "auto").lower()

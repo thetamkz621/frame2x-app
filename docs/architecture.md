@@ -198,8 +198,8 @@ persistent / manual 输出与 `cache/` 不受影响；「文件 → 清理旧的
 |---|---|---|---|
 | 视频输入 | 无 | Video | ffprobe 读取元信息，不复制文件 |
 | 视频拆分 | Video | FrameSequence + Audio | FFmpeg 解码帧序列并复制音轨 |
-| RIFE 插帧 | FrameSequence | FrameSequence | 2x/4x；4x 为两遍 2x；线程分配默认自动 |
-| Real-CUGAN 超分 | FrameSequence | FrameSequence | 倍率和降噪选项按模型目录实际文件动态列出；tile、同步模式、TTA、线程分配 |
+| RIFE 插帧 | FrameSequence | FrameSequence | 2x/4x；4x 为两遍 2x（中间遍固定 PNG）；输出图片格式、线程分配默认自动 |
+| Real-CUGAN 超分 | FrameSequence | FrameSequence | 倍率和降噪选项按模型目录实际文件动态列出；输出图片格式、tile、同步模式、TTA、线程分配 |
 | 视频编码 | FrameSequence + 可选 Audio | Video | image2 或 concat；音频默认 copy |
 
 「线程分配」留空时按工具分别推导。RIFE 的瓶颈在保存（图片编码）阶段：加载线程按核数取
