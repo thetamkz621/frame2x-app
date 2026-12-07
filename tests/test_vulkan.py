@@ -35,6 +35,10 @@ def test_gpu_choices_are_unique_and_match_devices():
         assert device.name
         assert device.kind in {0, 1, 2, 3, 4}
         assert device.memory_mb >= 0
+        if device.kind == 4:
+            # Software renderers stay out of the GPU picker.
+            assert str(device.index) not in values
+            continue
         assert str(device.index) in values
         assert device.describe() in labels
 
@@ -180,3 +184,12 @@ def test_gpu_selection_parses_single_and_multiple_devices(monkeypatch):
 
     with pytest.raises(ValueError):
         vulkan.gpu_indices("7")
+
+def test_gpu_choices_hide_software_devices(monkeypatch):
+    devices = (
+        vulkan.VulkanDevice(index=0, name="GPU A", kind=2, memory_mb=8192),
+        vulkan.VulkanDevice(index=1, name="llvmpipe", kind=4),
+    )
+    monkeypatch.setattr(vulkan, "list_vulkan_devices", lambda: devices)
+
+    assert [value for _label, value in gpu_choices()] == ["auto", "cpu", "0"]

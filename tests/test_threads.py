@@ -9,6 +9,7 @@ from frame2x.core.registry import NodeDefinition, ParamDef
 from frame2x.core.threads import (
     JobCountError,
     auto_jobs,
+    load_threads,
     parse_jobs,
     realcugan_tile_sizes,
     resolve_jobs,
@@ -38,7 +39,16 @@ def test_rife_save_threads_scale_with_cores_and_leave_headroom():
     assert save_threads(4) == 3
     assert save_threads(8) == 6
     assert save_threads(16) == 10
-    assert save_threads(32) == 10
+    assert save_threads(32) == 16
+    assert save_threads(64) == 24
+
+
+def test_rife_load_threads_handle_slow_single_cores():
+    assert load_threads(4) == 1
+    assert load_threads(8) == 2
+    assert load_threads(16) == 2
+    assert load_threads(32) == 2
+    assert load_threads(64) == 4
 
 
 def test_rife_process_threads_fit_the_frame_in_vram():
@@ -52,25 +62,25 @@ def test_rife_process_threads_fit_the_frame_in_vram():
 
 
 def test_rife_auto_jobs_combines_resolution_memory_and_cores():
-    assert rife_auto_jobs(False, 16, pixels=1920 * 1080, vram_mb=12288) == "1:2:10"
-    assert rife_auto_jobs(False, 8, pixels=1920 * 1080, vram_mb=12288) == "1:2:6"
-    assert rife_auto_jobs(False, 16, pixels=7680 * 4320, vram_mb=12288) == "1:1:10"
-    assert rife_auto_jobs(False, 16, pixels=1920 * 1080, vram_mb=None) == "1:1:10"
+    assert rife_auto_jobs(False, 16, pixels=1920 * 1080, vram_mb=12288) == "2:2:10"
+    assert rife_auto_jobs(False, 8, pixels=1920 * 1080, vram_mb=12288) == "2:2:6"
+    assert rife_auto_jobs(False, 16, pixels=7680 * 4320, vram_mb=12288) == "2:1:10"
+    assert rife_auto_jobs(False, 16, pixels=1920 * 1080, vram_mb=None) == "2:1:10"
     assert rife_auto_jobs(True, 16, pixels=1920 * 1080, vram_mb=None) == "1:4:10"
 
 
 def test_rife_auto_jobs_uses_one_process_group_per_gpu():
     assert (
         rife_auto_jobs(False, 16, pixels=3840 * 2160, vram_mb=[12288, 12288])
-        == "1:2,2:10"
+        == "2:2,2:10"
     )
     assert (
         rife_auto_jobs(False, 16, pixels=3840 * 2160, vram_mb=[12288, 4096])
-        == "1:2,1:10"
+        == "2:2,1:10"
     )
     assert (
         rife_auto_jobs(False, 16, pixels=1920 * 1080, vram_mb=[12288, None])
-        == "1:2,1:10"
+        == "2:2,1:10"
     )
 
 
@@ -103,7 +113,7 @@ def test_resolve_jobs_accepts_auto_and_explicit_values():
         resolve_jobs(
             "", False, tool="rife", pixels=3840 * 2160, vram_mb=[12288, 4096]
         )
-        == "1:2,1:10"
+        == "2:2,1:10"
     )
     assert parse_jobs("2:4:2") == (2, (4,), 2)
     assert parse_jobs("2:4,4:2") == (2, (4, 4), 2)

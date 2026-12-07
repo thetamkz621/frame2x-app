@@ -39,8 +39,8 @@ REALCUGAN_TILE_KB_PER_PIXEL = 6.3
 REALCUGAN_VRAM_RATIO = 0.85
 REALCUGAN_VRAM_RESERVE_MB = 512.0
 RIFE_PROC_LIMIT = 2
-RIFE_SAVE_LIMIT = 10
-SAVE_CORE_RATIO = 0.7
+RIFE_SAVE_LIMIT = 24
+RIFE_LOAD_LIMIT = 4
 RIFE_FRAME_OVERHEAD_MB = 60.0
 RIFE_BYTES_PER_PIXEL = 190.0
 VRAM_BUDGET_RATIO = 0.9
@@ -80,22 +80,37 @@ def _vram_list(vram_mb: float | Sequence[int] | None) -> list[int | None]:
     return values or [None]
 
 
-def _format_jobs(process: Sequence[int], save: int) -> str:
-    return f"1:{','.join(str(value) for value in process)}:{save}"
+def _format_jobs(process: Sequence[int], save: int, load: int = 1) -> str:
+    return f"{load}:{','.join(str(value) for value in process)}:{save}"
+
+
+def load_threads(cores: int | None = None) -> int:
+    """Threads for decoding input images.
+
+    One decoder thread is enough on a fast core (16-thread Ryzen), but the
+    slower EPYC needs two at 16-32 threads and four at 64.  Two is therefore
+    the safe floor whenever the machine has enough cores.
+    """
+    total = _core_count(cores)
+    if total < 8:
+        return 1
+    return max(2, min(RIFE_LOAD_LIMIT, (total + 8) // 16))
 
 
 def save_threads(cores: int | None = None) -> int:
     """Threads for encoding output images.
 
-    About 70% of the logical cores keeps one or two cores free for the GUI and
-    FFmpeg without losing throughput: on four cores three save threads are 12%
-    slower than four, while two are 63% slower.  Ten is the measured plateau.
-    Multi-GPU save scaling is still unmeasured, so this stays global for now.
+    The old ten-thread ceiling was measured on a 16-thread Ryzen; the 64-thread
+    EPYC keeps improving up to 24.  Keep the 16-thread result at ten and scale
+    by half the core count above that.  Below 16 cores the earlier 0.75 ratio
+    (six on eight cores) still holds.
     """
     total = _core_count(cores)
-    if total < 4:
-        return max(1, total - 1)
-    return min(RIFE_SAVE_LIMIT, max(2, round(total * SAVE_CORE_RATIO)))
+    if total <= 2:
+        return 1
+    if total < 16:
+        return min(10, max(2, round(total * 0.75)))
+    return min(RIFE_SAVE_LIMIT, max(10, round(total * 0.5)))
 
 
 def rife_frame_mb(pixels: int | None) -> float:
@@ -187,11 +202,13 @@ def rife_auto_jobs(
     save = save_threads(total)
     if cpu_mode:
         process = [max(1, min(4, total // 2))]
+        load = 1
     else:
         process = [
             rife_process_threads(pixels, vram) for vram in _vram_list(vram_mb)
         ]
-    return _format_jobs(process, save)
+        load = load_threads(total)
+    return _format_jobs(process, save, load)
 
 
 def resolve_jobs(

@@ -435,7 +435,14 @@ def gpu_choices() -> tuple[tuple[str, str], ...]:
         ("CPU", "cpu"),
     ]
     devices = list_vulkan_devices()
-    pairs.extend((device.describe(), str(device.index)) for device in devices)
+    # Software renderers (llvmpipe) are useful for CPU fallback through ncnn's
+    # -g -1, but they must never show up as a selectable GPU: putting one into
+    # a multi-GPU list can slow the node down by an order of magnitude.
+    pairs.extend(
+        (device.describe(), str(device.index))
+        for device in devices
+        if device.kind != 4
+    )
     return tuple(pairs)
 
 
