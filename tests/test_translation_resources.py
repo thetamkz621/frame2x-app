@@ -304,10 +304,10 @@ def test_dynamic_core_key_without_translation_is_reported():
         literals=["输入"],
         english={"输入": "Input"},
         mentions=set(),
-        dynamic={"插帧：RIFE-ncnn-vulkan"},
+        dynamic={"临时节点标签"},
     )
 
-    assert problems == ["缺少核心翻译: '插帧：RIFE-ncnn-vulkan'"]
+    assert problems == ["缺少核心翻译: '临时节点标签'"]
 
 
 def test_core_dynamic_keys_cover_registered_labels():
@@ -316,7 +316,10 @@ def test_core_dynamic_keys_cover_registered_labels():
     keys = tool.core_dynamic_keys()
 
     for definition in REGISTRY.all():
-        assert definition.label in keys
+        # Brand labels such as "RIFE" read the same in every language, so only
+        # CJK labels need a core table entry.
+        if tool.CJK.search(definition.label):
+            assert definition.label in keys
         for port in (*definition.inputs, *definition.outputs):
             assert port.label in keys
 

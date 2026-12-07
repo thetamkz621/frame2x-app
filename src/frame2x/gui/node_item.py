@@ -58,7 +58,14 @@ class NodeItem(QGraphicsObject):
         )
         self.setAcceptHoverEvents(True)
         self.setZValue(1.0)
-        tooltip = node_text.translate(definition.description)
+        tooltip = " · ".join(
+            part
+            for part in (
+                node_text.translate(definition.category),
+                node_text.translate(definition.description),
+            )
+            if part
+        )
         if tooltip:
             self.setToolTip(tooltip)
 

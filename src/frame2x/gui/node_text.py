@@ -14,7 +14,6 @@ CONTEXT = "NodeText"
 
 # lupdate only sees literal arguments, so list every built-in string here.
 CATALOG = (
-    QT_TRANSLATE_NOOP("NodeText", "AI 处理"),
     QT_TRANSLATE_NOOP("NodeText", "帧序列"),
     QT_TRANSLATE_NOOP("NodeText", "插帧倍率"),
     QT_TRANSLATE_NOOP("NodeText", "模型"),
@@ -87,14 +86,14 @@ CATALOG = (
     QT_TRANSLATE_NOOP("NodeText", "打开后除输出路径外，结构化参数不再生效，只按模板执行。"),
     QT_TRANSLATE_NOOP("NodeText", "打开后结构化参数（除图像格式）不再生效，只按模板执行。"),
     QT_TRANSLATE_NOOP("NodeText", "使用 rife-ncnn-vulkan 对帧序列进行插帧"),
-    QT_TRANSLATE_NOOP("NodeText", "插帧：RIFE-ncnn-vulkan"),
     QT_TRANSLATE_NOOP("NodeText", "使用 realcugan-ncnn-vulkan 对帧序列进行超分辨率。"),
     QT_TRANSLATE_NOOP("NodeText", "将视频拆分为帧序列与独立音轨"),
     QT_TRANSLATE_NOOP("NodeText", "把输入编码为视频"),
     QT_TRANSLATE_NOOP("NodeText", "每行一条命令\n常用变量：{frames} {audio} {output} {ffmpeg}\n"),
     QT_TRANSLATE_NOOP("NodeText", "每行一条命令；\n常用变量：{video} {frames_pattern} {audio} {ffmpeg}"),
-    QT_TRANSLATE_NOOP("NodeText", "超分：Real-CUGAN"),
     QT_TRANSLATE_NOOP("NodeText", "选择要处理的视频文件"),
+    QT_TRANSLATE_NOOP("NodeText", "插帧"),
+    QT_TRANSLATE_NOOP("NodeText", "超分"),
 )
 
 

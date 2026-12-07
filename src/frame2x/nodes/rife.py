@@ -116,8 +116,8 @@ class RifeExecutor(NodeExecutor):
 REGISTRY.register(
     NodeDefinition(
         type="rife",
-        label="插帧：RIFE-ncnn-vulkan",
-        category="AI 处理",
+        label="RIFE",
+        category="插帧",
         description="使用 rife-ncnn-vulkan 对帧序列进行插帧",
         inputs=(PortDef("frames", "帧序列", FRAME_SEQUENCE),),
         outputs=(PortDef("frames", "帧序列", FRAME_SEQUENCE),),
