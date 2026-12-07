@@ -1217,133 +1217,133 @@ Node-based video split / interpolation / upscaling / encoding workbench.</transl
 <context>
     <name>NodeItem</name>
     <message>
-        <location filename="../node_item.py" line="290"/>
+        <location filename="../node_item.py" line="302"/>
         <source>浏览文件</source>
         <translation>Browse file</translation>
     </message>
     <message>
-        <location filename="../node_item.py" line="305"/>
-        <location filename="../node_item.py" line="313"/>
+        <location filename="../node_item.py" line="317"/>
+        <location filename="../node_item.py" line="325"/>
         <source>所有文件 (*)</source>
         <translation>All files (*)</translation>
     </message>
     <message>
-        <location filename="../node_item.py" line="551"/>
+        <location filename="../node_item.py" line="611"/>
         <source>就绪</source>
         <translation>Ready</translation>
     </message>
     <message>
-        <location filename="../node_item.py" line="552"/>
+        <location filename="../node_item.py" line="612"/>
         <source>等待执行</source>
         <translation>Queued</translation>
     </message>
     <message>
-        <location filename="../node_item.py" line="553"/>
+        <location filename="../node_item.py" line="613"/>
         <source>执行中…</source>
         <translation>Running…</translation>
     </message>
     <message>
-        <location filename="../node_item.py" line="554"/>
+        <location filename="../node_item.py" line="614"/>
         <source>完成</source>
         <translation>Done</translation>
     </message>
     <message>
-        <location filename="../node_item.py" line="555"/>
+        <location filename="../node_item.py" line="615"/>
         <source>缓存命中</source>
         <translation>Cache hit</translation>
     </message>
     <message>
-        <location filename="../node_item.py" line="556"/>
+        <location filename="../node_item.py" line="616"/>
         <source>失败</source>
         <translation>Failed</translation>
     </message>
     <message>
-        <location filename="../node_item.py" line="557"/>
+        <location filename="../node_item.py" line="617"/>
         <source>已取消</source>
         <translation>Cancelled</translation>
     </message>
     <message>
-        <location filename="../node_item.py" line="558"/>
+        <location filename="../node_item.py" line="618"/>
         <source>已阻断</source>
         <translation>Blocked</translation>
     </message>
     <message>
-        <location filename="../node_item.py" line="694"/>
+        <location filename="../node_item.py" line="754"/>
         <source>上移端点</source>
         <translation>Move endpoint up</translation>
     </message>
     <message>
-        <location filename="../node_item.py" line="695"/>
+        <location filename="../node_item.py" line="755"/>
         <source>下移端点</source>
         <translation>Move endpoint down</translation>
     </message>
     <message>
-        <location filename="../node_item.py" line="697"/>
+        <location filename="../node_item.py" line="757"/>
         <source>重命名端点…</source>
         <translation>Rename endpoint…</translation>
     </message>
     <message>
-        <location filename="../node_item.py" line="698"/>
+        <location filename="../node_item.py" line="758"/>
         <source>删除端点</source>
         <translation>Delete endpoint</translation>
     </message>
     <message>
-        <location filename="../node_item.py" line="707"/>
+        <location filename="../node_item.py" line="767"/>
         <source>重命名端点</source>
         <translation>Rename endpoint</translation>
     </message>
     <message>
-        <location filename="../node_item.py" line="708"/>
+        <location filename="../node_item.py" line="768"/>
         <source>名称：</source>
         <translation>Name:</translation>
     </message>
     <message>
-        <location filename="../node_item.py" line="717"/>
+        <location filename="../node_item.py" line="777"/>
         <source>添加输入端点</source>
         <translation>Add input endpoint</translation>
     </message>
     <message>
-        <location filename="../node_item.py" line="719"/>
+        <location filename="../node_item.py" line="779"/>
         <source>添加输出端点</source>
         <translation>Add output endpoint</translation>
     </message>
     <message>
-        <location filename="../node_item.py" line="653"/>
+        <location filename="../node_item.py" line="713"/>
         <source>运行到此节点</source>
         <translation>Run to this node</translation>
     </message>
     <message>
-        <location filename="../node_item.py" line="655"/>
+        <location filename="../node_item.py" line="715"/>
         <source>重跑此节点（忽略缓存）</source>
         <translation>Rerun this node (ignore cache)</translation>
     </message>
     <message>
-        <location filename="../node_item.py" line="659"/>
+        <location filename="../node_item.py" line="719"/>
         <source>打开输出</source>
         <translation>Open output</translation>
     </message>
     <message>
-        <location filename="../node_item.py" line="662"/>
+        <location filename="../node_item.py" line="722"/>
         <source>进入节点组</source>
         <translation>Enter node group</translation>
     </message>
     <message>
-        <location filename="../node_item.py" line="665"/>
+        <location filename="../node_item.py" line="725"/>
         <source>解散节点组</source>
         <translation>Ungroup nodes</translation>
     </message>
     <message>
-        <location filename="../node_item.py" line="670"/>
+        <location filename="../node_item.py" line="730"/>
         <source>重试此分支</source>
         <translation>Retry this branch</translation>
     </message>
     <message>
-        <location filename="../node_item.py" line="674"/>
+        <location filename="../node_item.py" line="734"/>
         <source>清除失败状态</source>
         <translation>Clear failure state</translation>
     </message>
     <message>
-        <location filename="../node_item.py" line="679"/>
+        <location filename="../node_item.py" line="739"/>
         <source>删除节点</source>
         <translation>Delete node</translation>
     </message>
@@ -1589,6 +1589,31 @@ Node-based video split / interpolation / upscaling / encoding workbench.</transl
         <location filename="../node_text.py" line="97"/>
         <source>时间 TTA</source>
         <translation>Temporal TTA</translation>
+    </message>
+    <message>
+        <location filename="../node_text.py" line="98"/>
+        <source>不同步 (0)</source>
+        <translation>No sync (0)</translation>
+    </message>
+    <message>
+        <location filename="../node_text.py" line="99"/>
+        <source>同步模式</source>
+        <translation>Sync mode</translation>
+    </message>
+    <message>
+        <location filename="../node_text.py" line="100"/>
+        <source>最粗略同步 (3)</source>
+        <translation>Very rough sync (3)</translation>
+    </message>
+    <message>
+        <location filename="../node_text.py" line="101"/>
+        <source>粗略同步 (2)</source>
+        <translation>Rough sync (2)</translation>
+    </message>
+    <message>
+        <location filename="../node_text.py" line="102"/>
+        <source>精确同步 (1)</source>
+        <translation>Accurate sync (1)</translation>
     </message>
     <message>
         <location filename="../node_text.py" line="61"/>

@@ -79,6 +79,7 @@ class NodeItem(QGraphicsObject):
         self._info_y = 0.0
         self._template_shown: bool | None = None
         self._build_section_layout()
+        self._normalize_dependent_choices()
         self._param_widget = self._section_layout[self._sections[0]].get("widget")
         self._apply_command_mode()
         self.setPos(QPointF(*node.position))
@@ -101,6 +102,12 @@ class NodeItem(QGraphicsObject):
                 return value
             return str(value).strip().lower() in {"1", "true", "yes", "on"}
         return "" if value is None else str(value)
+
+    def _param_values(self, overrides: dict | None = None) -> dict:
+        values = {param.id: self._value(param) for param in self.definition.params}
+        if overrides:
+            values.update(overrides)
+        return values
 
     def _section_for(self, section: str) -> str:
         return section if section in self._sections else self._sections[0]
@@ -243,13 +250,18 @@ class NodeItem(QGraphicsObject):
     def _make_editor(self, param: ParamDef, value) -> QWidget | None:
         if param.kind == "choice":
             combo = QComboBox()
-            for index, (label, stored) in enumerate(param.resolved_choices()):
+            choices = param.resolved_choices(self._param_values())
+            for index, (label, stored) in enumerate(choices):
                 display = node_text.translate(label)
                 combo.addItem(display, stored)
                 combo.setItemData(index, display, Qt.ItemDataRole.ToolTipRole)
             index = combo.findData(value)
-            index = max(index, 0)
-            combo.setCurrentIndex(index)
+            if index < 0 and choices:
+                # The saved value is not supported by the selected model;
+                # align the parameter with what the combo will show.
+                index = 0
+                self.node.parameters[param.id] = combo.itemData(0)
+            combo.setCurrentIndex(max(index, 0))
             combo.currentIndexChanged.connect(
                 lambda _index, cb=combo, pid=param.id: self._set_param(pid, cb.currentData())
             )
@@ -339,15 +351,63 @@ class NodeItem(QGraphicsObject):
         edit.textChanged.connect(lambda text, pid=param.id: self._set_param(pid, text))
         return edit
 
+    def _dependent_updates(self, param_id: str, value) -> dict:
+        dependent = [p for p in self.definition.params if param_id in p.depends_on]
+        if not dependent:
+            return {}
+        prospective = self._param_values({param_id: value})
+        updates: dict[str, str] = {}
+        for param in dependent:
+            choices = param.resolved_choices(prospective)
+            allowed = [stored for _, stored in choices]
+            current = prospective.get(param.id)
+            if allowed and current not in allowed:
+                default = str(param.default)
+                chosen = default if default in allowed else allowed[0]
+                updates[param.id] = chosen
+                prospective[param.id] = chosen
+        return updates
+
+    def _normalize_dependent_choices(self) -> None:
+        for source in self.definition.params:
+            if not any(source.id in param.depends_on for param in self.definition.params):
+                continue
+            updates = self._dependent_updates(source.id, self._value(source))
+            for param_id, value in updates.items():
+                self.node.parameters[param_id] = value
+            self._refresh_dependents(source.id)
+
+    def _refresh_dependents(self, param_id: str) -> None:
+        for param in self.definition.params:
+            if param_id not in param.depends_on:
+                continue
+            combo = self._param_editors.get(param.id)
+            if not isinstance(combo, QComboBox):
+                continue
+            current = self.node.parameters.get(param.id, self._value(param))
+            choices = param.resolved_choices(self._param_values())
+            combo.blockSignals(True)
+            combo.clear()
+            for index, (label, stored) in enumerate(choices):
+                display = node_text.translate(label)
+                combo.addItem(display, stored)
+                combo.setItemData(index, display, Qt.ItemDataRole.ToolTipRole)
+            combo.setCurrentIndex(max(combo.findData(current), 0))
+            combo.blockSignals(False)
+
     def _set_param(self, param_id: str, value) -> None:
         if self.node.parameters.get(param_id) == value:
             return
+        updates = self._dependent_updates(param_id, value)
         self.canvas.begin_parameter_edit(self.node.id, param_id)
         self.node.parameters[param_id] = value
+        for dependent_id, dependent_value in updates.items():
+            self.node.parameters[dependent_id] = dependent_value
         if param_id == "template_mode" and value:
             self._prefill_template()
         self.canvas.on_node_parameters_changed(self.node.id)
         self._apply_command_mode()
+        self._refresh_dependents(param_id)
         if self._info_panel is not None:
             self._info_panel.on_parameters_changed(param_id)
 

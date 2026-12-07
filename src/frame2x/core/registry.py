@@ -32,7 +32,9 @@ class PortDef:
 
 
 ChoicePairs = tuple[tuple[str, str], ...]
-ChoiceSource = ChoicePairs | Callable[[], ChoicePairs]
+# Dynamic sources receive the node's current parameters so a choice can
+# depend on another one, such as scale and denoise on the selected model.
+ChoiceSource = ChoicePairs | Callable[[dict[str, Any] | None], ChoicePairs]
 
 
 @dataclass(frozen=True)
@@ -54,10 +56,15 @@ class ParamDef:
     section: str = ""
     # Render text parameters with a multi-line editor (command templates).
     multiline: bool = False
+    # Ids of parameters this choice depends on; the GUI refreshes the options
+    # and drops values that the new dependency no longer allows.
+    depends_on: tuple[str, ...] = ()
 
-    def resolved_choices(self) -> ChoicePairs:
+    def resolved_choices(
+        self, parameters: dict[str, Any] | None = None
+    ) -> ChoicePairs:
         if callable(self.choices):
-            return self.choices()
+            return self.choices(parameters)
         return self.choices
 
 

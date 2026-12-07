@@ -199,7 +199,7 @@ persistent / manual 输出与 `cache/` 不受影响；「文件 → 清理旧的
 | 视频输入 | 无 | Video | ffprobe 读取元信息，不复制文件 |
 | 视频拆分 | Video | FrameSequence + Audio | FFmpeg 解码帧序列并复制音轨 |
 | RIFE 插帧 | FrameSequence | FrameSequence | 2x/4x；4x 为两遍 2x |
-| Real-CUGAN 超分 | FrameSequence | FrameSequence | 2x/3x/4x，降噪、tile、TTA |
+| Real-CUGAN 超分 | FrameSequence | FrameSequence | 倍率和降噪选项按模型目录实际文件动态列出；tile、同步模式、TTA |
 | 视频编码 | FrameSequence + 可选 Audio | Video | image2 或 concat；音频默认 copy |
 
 编码节点支持 libx265/libx264、preset、CRF、8/10-bit 像素格式、帧率覆盖和额外参数。

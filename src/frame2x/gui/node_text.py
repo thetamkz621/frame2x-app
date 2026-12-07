@@ -95,6 +95,11 @@ CATALOG = (
     QT_TRANSLATE_NOOP("NodeText", "插帧"),
     QT_TRANSLATE_NOOP("NodeText", "超分"),
     QT_TRANSLATE_NOOP("NodeText", "时间 TTA"),
+    QT_TRANSLATE_NOOP("NodeText", "不同步 (0)"),
+    QT_TRANSLATE_NOOP("NodeText", "同步模式"),
+    QT_TRANSLATE_NOOP("NodeText", "最粗略同步 (3)"),
+    QT_TRANSLATE_NOOP("NodeText", "粗略同步 (2)"),
+    QT_TRANSLATE_NOOP("NodeText", "精确同步 (1)"),
 )
 
 

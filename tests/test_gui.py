@@ -107,6 +107,97 @@ def test_window_builds_demo(app):
         close_window(window)
 
 
+def test_realcugan_choices_follow_the_model(app, tmp_path, monkeypatch):
+    from frame2x import tools as tools_module
+
+    pro = tmp_path / "models-pro"
+    pro.mkdir()
+    for name in (
+        "up2x-no-denoise.param",
+        "up2x-conservative.param",
+        "up2x-denoise3x.param",
+        "up3x-no-denoise.param",
+        "up3x-conservative.param",
+        "up3x-denoise3x.param",
+    ):
+        (pro / name).write_bytes(b"")
+    se = tmp_path / "models-se"
+    se.mkdir()
+    for name in (
+        "up2x-no-denoise.param",
+        "up2x-conservative.param",
+        "up2x-denoise1x.param",
+        "up2x-denoise2x.param",
+        "up2x-denoise3x.param",
+        "up3x-no-denoise.param",
+        "up3x-conservative.param",
+        "up3x-denoise3x.param",
+        "up4x-no-denoise.param",
+        "up4x-conservative.param",
+        "up4x-denoise3x.param",
+    ):
+        (se / name).write_bytes(b"")
+    monkeypatch.setattr(
+        tools_module,
+        "model_choice_pairs",
+        lambda _kind: [("models-pro", str(pro)), ("models-se", str(se))],
+    )
+
+    window = MainWindow()
+    try:
+        item = next(
+            item
+            for item in window.canvas.node_items.values()
+            if item.node.type == "realcugan"
+        )
+        model = item._param_editors["model"]
+        scale = item._param_editors["scale"]
+        denoise = item._param_editors["denoise"]
+
+        assert [scale.itemData(index) for index in range(scale.count())] == ["2", "3"]
+        assert [denoise.itemData(index) for index in range(denoise.count())] == [
+            "-1",
+            "0",
+            "3",
+        ]
+        syncgap = item._param_editors["syncgap"]
+        assert [syncgap.itemData(index) for index in range(syncgap.count())] == [
+            "0",
+            "1",
+            "2",
+            "3",
+        ]
+        assert syncgap.currentData() == "3"
+
+        model.setCurrentIndex(model.findData(str(se)))
+        assert [scale.itemData(index) for index in range(scale.count())] == [
+            "2",
+            "3",
+            "4",
+        ]
+        assert [denoise.itemData(index) for index in range(denoise.count())] == [
+            "-1",
+            "0",
+            "1",
+            "2",
+            "3",
+        ]
+
+        scale.setCurrentIndex(scale.findData("4"))
+        assert [denoise.itemData(index) for index in range(denoise.count())] == [
+            "-1",
+            "0",
+            "3",
+        ]
+
+        denoise.setCurrentIndex(denoise.findData("1"))
+        model.setCurrentIndex(model.findData(str(pro)))
+        assert item.node.parameters["scale"] == "2"
+        assert item.node.parameters["denoise"] == "-1"
+    finally:
+        close_window(window)
+
+
 def test_preview_prompt_survives_the_initial_layout(app):
     window = MainWindow()
     try:

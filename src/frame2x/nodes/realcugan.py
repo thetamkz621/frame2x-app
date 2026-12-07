@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import re
+from pathlib import Path
+
 from .. import tools
 from ..core.data import FrameSequence, scan_frames
 from ..core.executor import ExecutionContext, ExecutionError, NodeExecutor, run_process
@@ -17,6 +20,82 @@ from ..core.registry import (
 from ..vulkan import gpu_choices
 from .common import as_bool, as_int, as_str, gpu_args, require_directory
 
+SCALE_LABELS = {2: "2x", 3: "3x", 4: "4x"}
+DENOISE_LABELS = {
+    -1: "不降噪 (-1)",
+    0: "轻 (0)",
+    1: "中 (1)",
+    2: "强 (2)",
+    3: "最强 (3)",
+}
+_MODEL_FILE = re.compile(r"^up(\d+)x-(no-denoise|conservative|denoise(\d+)x)\.param$")
+
+
+Capabilities = dict[int, tuple[int, ...]]
+_FALLBACK_CAPABILITIES: Capabilities = {
+    scale: tuple(DENOISE_LABELS) for scale in SCALE_LABELS
+}
+
+
+def realcugan_capabilities(model: str | None) -> Capabilities | None:
+    """Denoise levels available for each scale in a model directory.
+
+    ncnn ships one pair of files per combination, for example
+    up2x-conservative.param or up4x-denoise3x.param, so the file names are the
+    authoritative list. Levels differ per scale: models-se has 1x/2x denoise
+    only at 2x, while every scale offers no-denoise, conservative and 3x.
+    Returns None when the directory is missing or has no recognizable files.
+    """
+    if not model:
+        return None
+    directory = Path(model).expanduser()
+    if not directory.is_dir():
+        return None
+    levels: dict[int, set[int]] = {}
+    for entry in directory.glob("*.param"):
+        match = _MODEL_FILE.match(entry.name)
+        if match is None:
+            continue
+        scale = int(match.group(1))
+        kind = match.group(2)
+        if kind == "no-denoise":
+            value = -1
+        elif kind == "conservative":
+            value = 0
+        else:
+            value = int(match.group(3))
+        levels.setdefault(scale, set()).add(value)
+    if not levels:
+        return None
+    return {scale: tuple(sorted(values)) for scale, values in sorted(levels.items())}
+
+
+def _capabilities(parameters: dict | None) -> Capabilities:
+    model = as_str((parameters or {}).get("model"))
+    return realcugan_capabilities(model) or _FALLBACK_CAPABILITIES
+
+
+def _selected_scale(parameters: dict | None) -> int:
+    return as_int((parameters or {}).get("scale"), 2)
+
+
+def _scale_choices(parameters=None):
+    return choice_pairs(
+        [
+            (SCALE_LABELS.get(scale, f"{scale}x"), str(scale))
+            for scale in _capabilities(parameters)
+        ]
+    )
+
+
+def _denoise_choices(parameters=None):
+    capabilities = _capabilities(parameters)
+    scale = _selected_scale(parameters)
+    levels = capabilities.get(scale) or capabilities[min(capabilities)]
+    return choice_pairs(
+        [(DENOISE_LABELS.get(level, str(level)), str(level)) for level in levels]
+    )
+
 
 class RealCuganExecutor(NodeExecutor):
     gpu = True
@@ -31,15 +110,31 @@ class RealCuganExecutor(NodeExecutor):
         scale = as_int(parameters.get("scale"), 2)
         denoise = as_int(parameters.get("denoise"), -1)
         tile = max(0, as_int(parameters.get("tile"), 0))
+        syncgap = min(3, max(0, as_int(parameters.get("syncgap"), 3)))
         tta = as_bool(parameters.get("tta"))
         gpu = gpu_args(parameters.get("gpu"))
 
-        if model_path.name == "models-pro" and denoise not in (-1, 3):
-            raise ExecutionError(
-                tr(
-                    "models-pro 只提供 -1（不降噪）和 3（强降噪）两种模型，请切换降噪等级或改用 models-se"
+        capabilities = realcugan_capabilities(str(model_path))
+        if capabilities is not None:
+            if scale not in capabilities:
+                raise ExecutionError(
+                    tr(
+                        "Real-CUGAN 模型 {} 不支持 {}x 放大，支持的倍率: {}",
+                        model_path.name,
+                        scale,
+                        "、".join(f"{value}x" for value in capabilities),
+                    )
                 )
-            )
+            denoise_levels = capabilities[scale]
+            if denoise not in denoise_levels:
+                raise ExecutionError(
+                    tr(
+                        "Real-CUGAN 模型 {} 不支持降噪等级 {}，支持的等级: {}",
+                        model_path.name,
+                        denoise,
+                        "、".join(str(value) for value in denoise_levels),
+                    )
+                )
 
         output_dir = ctx.fresh_dir("out")
         cmd = [
@@ -54,6 +149,8 @@ class RealCuganExecutor(NodeExecutor):
             str(denoise),
             "-t",
             str(tile),
+            "-c",
+            str(syncgap),
             "-m",
             str(model_path),
             "-f",
@@ -112,32 +209,48 @@ REGISTRY.register(
                 label="放大倍率",
                 kind="choice",
                 default="2",
-                choices=choice_pairs([("2x", "2"), ("3x", "3"), ("4x", "4")]),
+                choices=_scale_choices,
+                depends_on=("model",),
             ),
             ParamDef(
                 id="denoise",
                 label="降噪等级",
                 kind="choice",
                 default="-1",
-                choices=choice_pairs(
-                    [("不降噪 (-1)", "-1"), ("轻 (0)", "0"), ("中 (1)", "1"), ("强 (2)", "2"), ("最强 (3)", "3")]
-                ),
+                choices=_denoise_choices,
+                depends_on=("model", "scale"),
             ),
             ParamDef(
                 id="model",
                 label="模型",
                 kind="choice",
                 default=tools.default_realcugan_model(),
-                choices=lambda: tuple(tools.model_choice_pairs("realcugan")),
+                choices=lambda _parameters=None: tuple(
+                    tools.model_choice_pairs("realcugan")
+                ),
             ),
             ParamDef(id="tile", label="Tile 大小 (0=自动)", kind="int", default=0, minimum=0, maximum=1024, step=32),
+            ParamDef(
+                id="syncgap",
+                label="同步模式",
+                kind="choice",
+                default="3",
+                choices=choice_pairs(
+                    [
+                        ("不同步 (0)", "0"),
+                        ("精确同步 (1)", "1"),
+                        ("粗略同步 (2)", "2"),
+                        ("最粗略同步 (3)", "3"),
+                    ]
+                ),
+            ),
             ParamDef(id="tta", label="TTA 模式", kind="bool", default=False),
             ParamDef(
                 id="gpu",
                 label="运行设备",
                 kind="choice",
                 default="auto",
-                choices=gpu_choices,
+                choices=lambda _parameters=None: gpu_choices(),
             ),
         ),
         executor=RealCuganExecutor,

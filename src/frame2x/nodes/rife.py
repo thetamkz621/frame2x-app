@@ -137,7 +137,9 @@ REGISTRY.register(
                 label="模型",
                 kind="choice",
                 default=tools.default_rife_model(),
-                choices=lambda: tuple(tools.model_choice_pairs("rife")),
+                choices=lambda _parameters=None: tuple(
+                    tools.model_choice_pairs("rife")
+                ),
             ),
             ParamDef(id="tta", label="空间 TTA", kind="bool", default=False),
             ParamDef(id="temporal_tta", label="时间 TTA", kind="bool", default=False),
@@ -147,7 +149,7 @@ REGISTRY.register(
                 label="运行设备",
                 kind="choice",
                 default="auto",
-                choices=gpu_choices,
+                choices=lambda _parameters=None: gpu_choices(),
             ),
         ),
         executor=RifeExecutor,

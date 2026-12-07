@@ -39,7 +39,7 @@ def test_gpu_choices_are_unique_and_match_devices():
 def test_dynamic_choices_resolve_only_on_demand():
     calls: list[bool] = []
 
-    def choices():
+    def choices(_parameters=None):
         calls.append(True)
         return (("A", "a"),)
 
