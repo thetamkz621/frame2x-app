@@ -17,8 +17,13 @@ from ..core.registry import (
     PortDef,
     choice_pairs,
 )
-from ..core.threads import JOBS_INPUT_PATTERN, realcugan_tile_size, resolve_jobs
-from ..vulkan import gpu_choices, gpu_memory_mb
+from ..core.threads import (
+    JOBS_INPUT_PATTERN,
+    JobCountError,
+    realcugan_tile_sizes,
+    resolve_jobs,
+)
+from ..vulkan import gpu_choices, gpu_memories
 from .common import as_bool, as_int, as_str, gpu_args, gpu_is_cpu, require_directory
 
 SCALE_LABELS = {2: "2x", 3: "3x", 4: "4x"}
@@ -113,10 +118,25 @@ class RealCuganExecutor(NodeExecutor):
         tile = max(0, as_int(parameters.get("tile"), 0))
         syncgap = min(3, max(0, as_int(parameters.get("syncgap"), 3)))
         tta = as_bool(parameters.get("tta"))
-        gpu = gpu_args(parameters.get("gpu"))
-        cpu_mode = gpu_is_cpu(parameters.get("gpu"))
+        gpu_value = parameters.get("gpu")
+        cpu_mode = gpu_is_cpu(gpu_value)
+        gpu = gpu_args(gpu_value)
         try:
-            jobs = resolve_jobs(as_str(parameters.get("jobs")), cpu_mode)
+            memories = gpu_memories(gpu_value)
+        except ValueError:
+            raise ExecutionError(tr("无效的 GPU 参数: {}", gpu_value)) from None
+        try:
+            jobs = resolve_jobs(
+                as_str(parameters.get("jobs")), cpu_mode, vram_mb=memories
+            )
+        except JobCountError as exc:
+            raise ExecutionError(
+                tr(
+                    "线程分配有 {} 个处理线程组，但选择了 {} 张显卡",
+                    exc.groups,
+                    exc.gpus,
+                )
+            ) from None
         except ValueError:
             raise ExecutionError(
                 tr(
@@ -125,7 +145,10 @@ class RealCuganExecutor(NodeExecutor):
                 )
             ) from None
         if tile == 0 and not cpu_mode:
-            tile = realcugan_tile_size(jobs, gpu_memory_mb(parameters.get("gpu")))
+            tiles = realcugan_tile_sizes(jobs, memories)
+        else:
+            tiles = [tile] * max(1, len(memories))
+        tile_arg = ",".join(str(value) for value in tiles)
 
         capabilities = realcugan_capabilities(str(model_path))
         if capabilities is not None:
@@ -161,7 +184,7 @@ class RealCuganExecutor(NodeExecutor):
             "-n",
             str(denoise),
             "-t",
-            str(tile),
+            tile_arg,
             "-c",
             str(syncgap),
             "-j",
@@ -270,11 +293,20 @@ REGISTRY.register(
             ),
             ParamDef(id="tta", label="TTA 模式", kind="bool", default=False),
             ParamDef(
+                id="multi_gpu",
+                label="多显卡",
+                kind="bool",
+                default=False,
+                affects_cache=False,
+            ),
+            ParamDef(
                 id="gpu",
                 label="运行设备",
-                kind="choice",
+                kind="multi_choice",
                 default="auto",
                 choices=lambda _parameters=None: gpu_choices(),
+                exclusive_values=("auto", "cpu"),
+                toggle_param="multi_gpu",
             ),
         ),
         executor=RealCuganExecutor,

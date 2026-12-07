@@ -142,7 +142,7 @@ def test_syncgap_mode_is_passed_to_the_command(
     monkeypatch.setattr(
         realcugan.tools, "require_binary", lambda *args: tmp_path / "realcugan"
     )
-    monkeypatch.setattr(realcugan, "gpu_memory_mb", lambda _value: 12288)
+    monkeypatch.setattr(realcugan, "gpu_memories", lambda _value: [12288])
     monkeypatch.setattr(
         realcugan, "run_process", lambda command, ctx: commands.append(command) or Result()
     )
@@ -176,7 +176,7 @@ def test_unsupported_scale_is_rejected_before_running(tmp_path, monkeypatch):
     monkeypatch.setattr(
         realcugan.tools, "require_binary", lambda *args: tmp_path / "realcugan"
     )
-    monkeypatch.setattr(realcugan, "gpu_memory_mb", lambda _value: 12288)
+    monkeypatch.setattr(realcugan, "gpu_memories", lambda _value: [12288])
     monkeypatch.setattr(
         realcugan, "run_process", lambda *args: pytest.fail("must not execute")
     )
@@ -205,7 +205,7 @@ def test_unsupported_denoise_level_is_rejected_before_running(tmp_path, monkeypa
     monkeypatch.setattr(
         realcugan.tools, "require_binary", lambda *args: tmp_path / "realcugan"
     )
-    monkeypatch.setattr(realcugan, "gpu_memory_mb", lambda _value: 12288)
+    monkeypatch.setattr(realcugan, "gpu_memories", lambda _value: [12288])
     monkeypatch.setattr(
         realcugan, "run_process", lambda *args: pytest.fail("must not execute")
     )
@@ -250,7 +250,7 @@ def test_tile_is_derived_from_vram_and_process(
     monkeypatch.setattr(
         realcugan.tools, "require_binary", lambda *args: tmp_path / "realcugan"
     )
-    monkeypatch.setattr(realcugan, "gpu_memory_mb", lambda _value: 4096)
+    monkeypatch.setattr(realcugan, "gpu_memories", lambda _value: [4096])
     monkeypatch.setattr(
         realcugan, "run_process", lambda command, ctx: commands.append(command) or Result()
     )
@@ -275,3 +275,52 @@ def test_tile_is_derived_from_vram_and_process(
     )
 
     assert commands[0][commands[0].index("-t") + 1] == expected
+
+@pytest.mark.parametrize(("tile", "expected"), [(0, "400,320"), (256, "256,256")])
+def test_multi_gpu_tiles_are_repeated_per_device(
+    tmp_path, monkeypatch, tile, expected
+):
+    se = make_model(tmp_path, "models-se", SE_FILES)
+    commands = []
+
+    class Result:
+        returncode = 0
+        tail = ""
+
+    def fake_scan(directory, fps):
+        return FrameSequence(
+            directory=directory, fps=fps, width=128, height=128, frame_count=2
+        )
+
+    monkeypatch.setattr(
+        realcugan.tools, "require_binary", lambda *args: tmp_path / "realcugan"
+    )
+    monkeypatch.setattr(realcugan, "gpu_args", lambda _value: ["-g", "0,1"])
+    monkeypatch.setattr(realcugan, "gpu_memories", lambda _value: [12288, 4096])
+    monkeypatch.setattr(
+        realcugan, "run_process", lambda command, ctx: commands.append(command) or Result()
+    )
+    monkeypatch.setattr(realcugan, "scan_frames", fake_scan)
+    frames = FrameSequence(
+        directory=tmp_path / "frames", fps=24.0, width=64, height=64, frame_count=2
+    )
+
+    realcugan.RealCuganExecutor().run(
+        None,
+        {
+            "model": str(se),
+            "scale": 2,
+            "denoise": -1,
+            "tile": tile,
+            "jobs": "1:4,4:2",
+            "tta": False,
+            "gpu": "0,1",
+        },
+        {"frames": frames},
+        make_context(tmp_path),
+    )
+
+    command = commands[0]
+    assert command[command.index("-g") + 1] == "0,1"
+    assert command[command.index("-j") + 1] == "1:4,4:2"
+    assert command[command.index("-t") + 1] == expected

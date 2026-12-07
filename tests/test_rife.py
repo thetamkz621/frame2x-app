@@ -36,7 +36,7 @@ def test_tta_switches_map_to_command_flags(
         )
 
     monkeypatch.setattr(rife.tools, "require_binary", lambda *args: tmp_path / "rife")
-    monkeypatch.setattr(rife, "gpu_memory_mb", lambda _value: 8192)
+    monkeypatch.setattr(rife, "gpu_memories", lambda _value: [8192])
     monkeypatch.setattr(rife, "require_directory", lambda *args: tmp_path)
     monkeypatch.setattr(rife, "scan_frames", fake_scan)
     monkeypatch.setattr(
@@ -79,7 +79,7 @@ def test_tta_switches_map_to_command_flags(
 
 def test_invalid_jobs_is_rejected_before_running(tmp_path, monkeypatch):
     monkeypatch.setattr(rife.tools, "require_binary", lambda *args: tmp_path / "rife")
-    monkeypatch.setattr(rife, "gpu_memory_mb", lambda _value: 8192)
+    monkeypatch.setattr(rife, "gpu_memories", lambda _value: [8192])
     monkeypatch.setattr(rife, "require_directory", lambda *args: tmp_path)
     frames = FrameSequence(
         directory=tmp_path / "frames", fps=24.0, width=64, height=64, frame_count=2
@@ -102,6 +102,114 @@ def test_invalid_jobs_is_rejected_before_running(tmp_path, monkeypatch):
                 "multiplier": 2,
                 "jobs": "1:2",
                 "gpu": "auto",
+            },
+            {"frames": frames},
+            ctx,
+        )
+
+def test_multi_gpu_command_uses_one_process_group_per_device(tmp_path, monkeypatch):
+    commands = []
+
+    class Result:
+        returncode = 0
+        tail = ""
+
+    def fake_scan(directory, fps):
+        return FrameSequence(
+            directory=directory, fps=fps, width=1920, height=1080, frame_count=4
+        )
+
+    monkeypatch.setattr(rife.tools, "require_binary", lambda *args: tmp_path / "rife")
+    monkeypatch.setattr(rife, "require_directory", lambda *args: tmp_path)
+    monkeypatch.setattr(rife, "scan_frames", fake_scan)
+    monkeypatch.setattr(rife, "gpu_args", lambda _value: ["-g", "0,1"])
+    monkeypatch.setattr(rife, "gpu_memories", lambda _value: [12288, 4096])
+    monkeypatch.setattr(
+        rife, "run_process", lambda command, ctx: commands.append(command) or Result()
+    )
+
+    frames = FrameSequence(
+        directory=tmp_path / "frames", fps=24.0, width=1920, height=1080, frame_count=2
+    )
+    ctx = ExecutionContext(
+        node_id="rife",
+        label="RIFE",
+        work_dir=tmp_path / "work",
+        workspace=tmp_path,
+        cancel_event=threading.Event(),
+        log=lambda _message: None,
+        progress=lambda _value: None,
+    )
+
+    rife.RifeExecutor().run(
+        None,
+        {"model": str(tmp_path / "model"), "multiplier": 2, "gpu": "0,1"},
+        {"frames": frames},
+        ctx,
+    )
+
+    command = commands[0]
+    assert command[command.index("-g") + 1] == "0,1"
+    assert command[command.index("-j") + 1] == rife_auto_jobs(
+        False, pixels=1920 * 1080, vram_mb=[12288, 4096]
+    )
+
+def test_invalid_gpu_index_is_rejected_before_running(tmp_path, monkeypatch):
+    monkeypatch.setattr(rife.tools, "require_binary", lambda *args: tmp_path / "rife")
+    monkeypatch.setattr(rife, "require_directory", lambda *args: tmp_path)
+
+    def fail(_value):
+        raise ValueError("7")
+
+    monkeypatch.setattr(rife, "gpu_memories", fail)
+    frames = FrameSequence(
+        directory=tmp_path / "frames", fps=24.0, width=64, height=64, frame_count=2
+    )
+    ctx = ExecutionContext(
+        node_id="rife",
+        label="RIFE",
+        work_dir=tmp_path / "work",
+        workspace=tmp_path,
+        cancel_event=threading.Event(),
+        log=lambda _message: None,
+        progress=lambda _value: None,
+    )
+
+    with pytest.raises(ExecutionError, match="无效的 GPU 参数"):
+        rife.RifeExecutor().run(
+            None,
+            {"model": str(tmp_path / "model"), "multiplier": 2, "gpu": "7"},
+            {"frames": frames},
+            ctx,
+        )
+
+
+def test_manual_jobs_must_match_selected_gpus(tmp_path, monkeypatch):
+    monkeypatch.setattr(rife.tools, "require_binary", lambda *args: tmp_path / "rife")
+    monkeypatch.setattr(rife, "require_directory", lambda *args: tmp_path)
+    monkeypatch.setattr(rife, "gpu_args", lambda _value: ["-g", "0,1"])
+    monkeypatch.setattr(rife, "gpu_memories", lambda _value: [8192, 8192])
+    frames = FrameSequence(
+        directory=tmp_path / "frames", fps=24.0, width=64, height=64, frame_count=2
+    )
+    ctx = ExecutionContext(
+        node_id="rife",
+        label="RIFE",
+        work_dir=tmp_path / "work",
+        workspace=tmp_path,
+        cancel_event=threading.Event(),
+        log=lambda _message: None,
+        progress=lambda _value: None,
+    )
+
+    with pytest.raises(ExecutionError, match="处理线程组"):
+        rife.RifeExecutor().run(
+            None,
+            {
+                "model": str(tmp_path / "model"),
+                "multiplier": 2,
+                "jobs": "1:2:10",
+                "gpu": "0,1",
             },
             {"frames": frames},
             ctx,

@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
     QGraphicsView,
     QMenu,
     QPlainTextEdit,
+    QScrollArea,
 )
 
 from ..core.data import AudioData, FrameSequence, VideoData
@@ -1115,9 +1116,9 @@ class NodeCanvas(QGraphicsView):
         self.scale(1 / 1.2, 1 / 1.2)
 
     def wheelEvent(self, event) -> None:
-        editor = self._focused_text_editor(event)
-        if editor is not None:
-            QApplication.sendEvent(editor.viewport(), event)
+        target = self._wheel_target(event)
+        if target is not None:
+            QApplication.sendEvent(target, event)
             event.accept()
             return
         factor = 1.0015 ** event.angleDelta().y()
@@ -1126,12 +1127,12 @@ class NodeCanvas(QGraphicsView):
             return
         self.scale(factor, factor)
 
-    def _focused_text_editor(self, event):
-        """The focused multi-line editor under the cursor, if any.
+    def _wheel_target(self, event):
+        """The scrollable widget under the cursor, if any.
 
         Qt sends wheel events to the view before the embedded widget, so the
         canvas would otherwise zoom while the user is trying to scroll a
-        command template.
+        command template or the multi-GPU device list.
         """
         proxy = self.itemAt(event.position().toPoint())
         if not isinstance(proxy, QGraphicsProxyWidget):
@@ -1144,7 +1145,12 @@ class NodeCanvas(QGraphicsView):
         while widget is not None and widget is not container:
             if isinstance(widget, QPlainTextEdit):
                 if widget.hasFocus() or self.scene().focusItem() is proxy:
-                    return widget
+                    return widget.viewport()
+                return None
+            if isinstance(widget, QScrollArea):
+                bar = widget.verticalScrollBar()
+                if bar is not None and bar.maximum() > bar.minimum():
+                    return widget.viewport()
                 return None
             widget = widget.parentWidget()
         return None

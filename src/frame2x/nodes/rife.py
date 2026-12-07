@@ -17,8 +17,8 @@ from ..core.registry import (
     PortDef,
     choice_pairs,
 )
-from ..core.threads import JOBS_INPUT_PATTERN, resolve_jobs
-from ..vulkan import gpu_choices, gpu_memory_mb
+from ..core.threads import JOBS_INPUT_PATTERN, JobCountError, resolve_jobs
+from ..vulkan import gpu_choices, gpu_memories
 from .common import as_bool, as_int, as_str, gpu_args, gpu_is_cpu, require_directory
 
 
@@ -41,16 +41,30 @@ class RifeExecutor(NodeExecutor):
         tta = as_bool(parameters.get("tta"))
         temporal_tta = as_bool(parameters.get("temporal_tta"))
         uhd = as_bool(parameters.get("uhd"))
-        gpu = gpu_args(parameters.get("gpu"))
+        gpu_value = parameters.get("gpu")
+        cpu_mode = gpu_is_cpu(gpu_value)
+        gpu = gpu_args(gpu_value)
         pixels = frames.width * frames.height
+        try:
+            memories = gpu_memories(gpu_value)
+        except ValueError:
+            raise ExecutionError(tr("无效的 GPU 参数: {}", gpu_value)) from None
         try:
             jobs = resolve_jobs(
                 as_str(parameters.get("jobs")),
-                gpu_is_cpu(parameters.get("gpu")),
+                cpu_mode,
                 tool="rife",
                 pixels=pixels,
-                vram_mb=gpu_memory_mb(parameters.get("gpu")),
+                vram_mb=memories,
             )
+        except JobCountError as exc:
+            raise ExecutionError(
+                tr(
+                    "线程分配有 {} 个处理线程组，但选择了 {} 张显卡",
+                    exc.groups,
+                    exc.gpus,
+                )
+            ) from None
         except ValueError:
             raise ExecutionError(
                 tr(
@@ -173,11 +187,20 @@ REGISTRY.register(
             ParamDef(id="temporal_tta", label="时间 TTA", kind="bool", default=False),
             ParamDef(id="uhd", label="UHD 模式", kind="bool", default=False),
             ParamDef(
+                id="multi_gpu",
+                label="多显卡",
+                kind="bool",
+                default=False,
+                affects_cache=False,
+            ),
+            ParamDef(
                 id="gpu",
                 label="运行设备",
-                kind="choice",
+                kind="multi_choice",
                 default="auto",
                 choices=lambda _parameters=None: gpu_choices(),
+                exclusive_values=("auto", "cpu"),
+                toggle_param="multi_gpu",
             ),
         ),
         executor=RifeExecutor,

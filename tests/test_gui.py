@@ -1368,6 +1368,64 @@ def test_wheel_over_a_focused_template_scrolls_it(app):
         close_window(window)
 
 
+def test_wheel_over_the_multi_gpu_list_scrolls_instead_of_zooming(app, monkeypatch):
+    devices = tuple(
+        vulkan.VulkanDevice(
+            index=index, name=f"GPU {index} Long Device Name", kind=2, memory_mb=8192
+        )
+        for index in range(8)
+    )
+    monkeypatch.setattr(vulkan, "list_vulkan_devices", lambda: devices)
+
+    window = MainWindow()
+    try:
+        window.resize(1400, 900)
+        window.show()
+        window.canvas.fit_view()
+        app.processEvents()
+
+        item = next(
+            item
+            for item in window.canvas.node_items.values()
+            if item.node.type == "rife"
+        )
+        item._param_editors["multi_gpu"].setChecked(True)
+        app.processEvents()
+
+        selector = item._param_editors["gpu"]
+        scroll = selector._scroll
+        bar = scroll.verticalScrollBar()
+        assert bar.maximum() > 0
+        bar.setValue(0)
+
+        proxy = item._section_layout[item._sections[0]]["proxy"]
+        point = scroll.viewport().mapTo(
+            proxy.widget(), scroll.viewport().rect().center()
+        )
+        center = window.canvas.viewport().mapToGlobal(
+            window.canvas.mapFromScene(proxy.mapToScene(QPointF(point)))
+        )
+        view_pos = window.canvas.viewport().mapFromGlobal(center)
+        event = QWheelEvent(
+            QPointF(view_pos),
+            QPointF(center),
+            QPoint(),
+            QPoint(0, -120),
+            Qt.MouseButton.NoButton,
+            Qt.KeyboardModifier.NoModifier,
+            Qt.ScrollPhase.ScrollUpdate,
+            False,
+        )
+        scale = window.canvas.transform().m11()
+        QApplication.sendEvent(window.canvas.viewport(), event)
+        app.processEvents()
+
+        assert window.canvas.transform().m11() == pytest.approx(scale)
+        assert bar.value() > 0
+    finally:
+        close_window(window)
+
+
 def test_history_dialog_lists_runs_and_artifacts(app, tmp_path):
     from frame2x.core.history import (
         ArtifactRecord,
@@ -1556,3 +1614,93 @@ def test_reset_failure_state_clears_persisted_markers(app, tmp_path):
         assert not window.action_reset_failed.isEnabled()
     finally:
         close_window(window)
+
+def test_gpu_selector_switches_between_combo_and_multi_list(app, monkeypatch):
+    devices = (
+        vulkan.VulkanDevice(index=0, name="GPU A", kind=2, memory_mb=8192),
+        vulkan.VulkanDevice(index=1, name="GPU B", kind=2, memory_mb=8192),
+    )
+    monkeypatch.setattr(vulkan, "list_vulkan_devices", lambda: devices)
+
+    window = MainWindow()
+    try:
+        item = next(
+            item
+            for item in window.canvas.node_items.values()
+            if item.node.type == "rife"
+        )
+        multi = item._param_editors["multi_gpu"]
+        selector = item._param_editors["gpu"]
+        assert not multi.isChecked()
+        assert selector.device_count() == 2
+        assert not selector.is_multi()
+        assert selector._scroll.isHidden()
+
+        combo = selector._combo
+        combo.setCurrentIndex(combo.findData("1"))
+        assert item.node.parameters["gpu"] == "1"
+
+        multi.setChecked(True)
+        assert item.node.parameters["multi_gpu"] is True
+        assert item.node.parameters["gpu"] == "0,1"
+        assert selector.is_multi()
+        assert not selector._scroll.isHidden()
+        assert [box.isChecked() for _stored, box in selector._rows] == [True, True]
+
+        selector._rows[1][1].setChecked(False)
+        assert item.node.parameters["gpu"] == "0"
+
+        multi.setChecked(False)
+        assert item.node.parameters["gpu"] == "0"
+        assert not selector.is_multi()
+        assert selector._scroll.isHidden()
+        assert combo.currentData() == "0"
+
+        combo.setCurrentIndex(combo.findData("cpu"))
+        assert item.node.parameters["gpu"] == "cpu"
+        assert not multi.isEnabled()
+    finally:
+        close_window(window)
+
+
+def test_gpu_selector_hides_multi_option_with_one_device(app, monkeypatch):
+    monkeypatch.setattr(
+        vulkan,
+        "list_vulkan_devices",
+        lambda: (
+            vulkan.VulkanDevice(index=0, name="Only GPU", kind=2, memory_mb=8192),
+        ),
+    )
+
+    window = MainWindow()
+    try:
+        item = next(
+            item
+            for item in window.canvas.node_items.values()
+            if item.node.type == "rife"
+        )
+        multi = item._param_editors["multi_gpu"]
+        selector = item._param_editors["gpu"]
+        assert selector.device_count() == 1
+        assert multi.isHidden()
+        assert not selector.is_multi()
+    finally:
+        close_window(window)
+
+def test_gpu_selector_keeps_an_existing_multi_value(app):
+    from frame2x.gui.gpu_selector import GpuSelector
+
+    selector = GpuSelector(
+        (
+            ("自动", "auto"),
+            ("CPU", "cpu"),
+            ("0: GPU A", "0"),
+            ("1: GPU B", "1"),
+        ),
+        ("auto", "cpu"),
+        "0,1",
+        True,
+    )
+    assert selector.is_multi()
+    assert [box.isChecked() for _stored, box in selector._rows] == [True, True]
+    assert selector._combo.isHidden()

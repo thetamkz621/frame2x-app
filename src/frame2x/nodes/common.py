@@ -7,6 +7,7 @@ from pathlib import Path
 
 from ..core.executor import ExecutionContext, ExecutionError
 from ..core.i18n import tr
+from ..vulkan import gpu_indices
 
 
 def as_str(value, default: str = "") -> str:
@@ -52,10 +53,10 @@ def gpu_args(value) -> list[str]:
     if text in {"cpu", "-1"}:
         return ["-g", "-1"]
     try:
-        index = int(text)
+        indices = gpu_indices(text)
     except ValueError as exc:
         raise ExecutionError(tr("无效的 GPU 参数: {}", value)) from exc
-    return ["-g", str(index)]
+    return ["-g", ",".join(str(index) for index in indices)]
 
 
 def require_directory(value, label: str) -> Path:

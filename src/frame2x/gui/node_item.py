@@ -38,6 +38,7 @@ from PySide6.QtWidgets import (
 from ..core.graph import GROUP_INPUT_NODE, GROUP_OUTPUT_NODE, NodeInstance
 from ..core.registry import NodeDefinition, NodeRegistry, ParamDef
 from . import node_text, theme
+from .gpu_selector import GpuSelector
 from .node_info import NodeInfoPanel, create_node_info
 
 
@@ -88,6 +89,7 @@ class NodeItem(QGraphicsObject):
         self._template_shown: bool | None = None
         self._build_section_layout()
         self._normalize_dependent_choices()
+        self._wire_multi_choices()
         self._param_widget = self._section_layout[self._sections[0]].get("widget")
         self._apply_command_mode()
         self.setPos(QPointF(*node.position))
@@ -275,6 +277,21 @@ class NodeItem(QGraphicsObject):
             )
             return combo
 
+        if param.kind == "multi_choice":
+            choices = param.resolved_choices(self._param_values())
+            multi = "," in str(value)
+            if param.toggle_param:
+                toggle = self.definition.param(param.toggle_param)
+                if toggle is not None:
+                    multi = multi or bool(self._value(toggle))
+            selector = GpuSelector(
+                choices, param.exclusive_values, str(value), multi
+            )
+            selector.value_changed.connect(
+                lambda new_value, pid=param.id: self._set_param(pid, new_value)
+            )
+            return selector
+
         if param.kind == "int":
             spin = QSpinBox()
             spin.setRange(int(param.minimum) if param.minimum is not None else -1_000_000, int(param.maximum) if param.maximum is not None else 1_000_000)
@@ -364,6 +381,49 @@ class NodeItem(QGraphicsObject):
             edit.setToolTip(node_text.translate(param.help))
         edit.textChanged.connect(lambda text, pid=param.id: self._set_param(pid, text))
         return edit
+
+    def _wire_multi_choices(self) -> None:
+        for param in self.definition.params:
+            if param.kind != "multi_choice" or not param.toggle_param:
+                continue
+            selector = self._param_editors.get(param.id)
+            editor = self._param_editors.get(param.toggle_param)
+            if not isinstance(selector, GpuSelector) or not isinstance(
+                editor, QCheckBox
+            ):
+                continue
+            if (
+                "," in self._value(param)
+                and not editor.isChecked()
+                and selector.device_count() > 1
+            ):
+                editor.blockSignals(True)
+                editor.setChecked(True)
+                editor.blockSignals(False)
+                self.node.parameters[param.toggle_param] = True
+            editor.toggled.connect(
+                lambda checked, target=selector: self._on_multi_toggled(
+                    checked, target
+                )
+            )
+            selector.cpu_changed.connect(
+                lambda cpu, box=editor: box.setEnabled(not cpu)
+            )
+            editor.setEnabled(not selector.is_cpu())
+            selector.set_multi(editor.isChecked(), seed_all=False)
+            if selector.device_count() < 2:
+                if editor.isChecked():
+                    editor.blockSignals(True)
+                    editor.setChecked(False)
+                    editor.blockSignals(False)
+                    self.node.parameters[param.toggle_param] = False
+                    selector.set_multi(False, seed_all=False)
+                editor.setVisible(False)
+        self._relayout()
+
+    def _on_multi_toggled(self, checked: bool, selector: GpuSelector) -> None:
+        selector.set_multi(checked, seed_all=checked)
+        self._relayout()
 
     def _dependent_updates(self, param_id: str, value) -> dict:
         dependent = [p for p in self.definition.params if param_id in p.depends_on]

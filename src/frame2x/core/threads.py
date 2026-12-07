@@ -1,8 +1,10 @@
 """Thread allocation for the ncnn Vulkan tools.
 
-Both tools take a single -j argument in the form load:process:save. Nodes keep
-the value as text so a user can pin it, while an empty value asks this module
-to derive a split from the CPU count and the input size.
+Both tools take a single -j argument in the form load:process:save.  With
+several GPUs ncnn keeps load and save global and takes one process count per
+device: 1:2,2:10.  Nodes keep the value as text so a user can pin it, while an
+empty value asks this module to derive a split from the CPU count, the input
+size and the memory of every selected GPU.
 
 The two tools scale very differently (measured on a 16-thread Arc B580):
 
@@ -21,10 +23,13 @@ from __future__ import annotations
 import math
 import os
 import re
+from collections.abc import Sequence
 
-JOBS_PATTERN = re.compile(r"^[1-9]\d*:[1-9]\d*:[1-9]\d*$")
+JOBS_PATTERN = re.compile(
+    r"^[1-9]\d*:[1-9]\d*(,[1-9]\d*)*:[1-9]\d*$"
+)
 # Also accepts an empty string so a QLineEdit can be cleared while editing.
-JOBS_INPUT_PATTERN = r"^([1-9]\d*:[1-9]\d*:[1-9]\d*)?$"
+JOBS_INPUT_PATTERN = r"^([1-9]\d*:[1-9]\d*(,[1-9]\d*)*:[1-9]\d*)?$"
 
 REALCUGAN_PROC_LIMIT = 4
 REALCUGAN_TILE_STEPS = (400, 384, 320, 256, 192, 128, 96, 64)
@@ -42,19 +47,41 @@ VRAM_BUDGET_RATIO = 0.9
 VRAM_RESERVE_MB = 1024.0
 
 
-def parse_jobs(value: str | None) -> tuple[int, int, int] | None:
-    """Parse load:process:save, or return None for an automatic value."""
+class JobCountError(ValueError):
+    """The manual split does not have one process count per selected GPU."""
+
+    def __init__(self, groups: int, gpus: int) -> None:
+        super().__init__(f"{groups} process groups for {gpus} GPU(s)")
+        self.groups = groups
+        self.gpus = gpus
+
+
+def parse_jobs(value: str | None) -> tuple[int, tuple[int, ...], int] | None:
+    """Parse load:process...:save, or return None for an automatic value."""
     text = (value or "").strip()
     if not text or text.lower() == "auto":
         return None
     if JOBS_PATTERN.fullmatch(text) is None:
         raise ValueError(text)
-    load, process, save = (int(part) for part in text.split(":"))
-    return load, process, save
+    load, process, save = text.split(":")
+    return int(load), tuple(int(part) for part in process.split(",")), int(save)
 
 
 def _core_count(cores: int | None) -> int:
     return max(1, int(cores if cores is not None else (os.cpu_count() or 4)))
+
+
+def _vram_list(vram_mb: float | Sequence[int] | None) -> list[int | None]:
+    if vram_mb is None:
+        return [None]
+    if isinstance(vram_mb, (int, float)):
+        return [int(vram_mb)]
+    values = list(vram_mb)
+    return values or [None]
+
+
+def _format_jobs(process: Sequence[int], save: int) -> str:
+    return f"1:{','.join(str(value) for value in process)}:{save}"
 
 
 def save_threads(cores: int | None = None) -> int:
@@ -63,6 +90,7 @@ def save_threads(cores: int | None = None) -> int:
     About 70% of the logical cores keeps one or two cores free for the GUI and
     FFmpeg without losing throughput: on four cores three save threads are 12%
     slower than four, while two are 63% slower.  Ten is the measured plateau.
+    Multi-GPU save scaling is still unmeasured, so this stays global for now.
     """
     total = _core_count(cores)
     if total < 4:
@@ -95,17 +123,9 @@ def realcugan_tile_mb(tile: int, process: int) -> float:
     return REALCUGAN_TILE_KB_PER_PIXEL * tile * tile * process / 1024
 
 
-def realcugan_tile_size(jobs: str, vram_mb: int | None) -> int:
-    """Largest tile that keeps every in-flight frame inside the VRAM budget.
-
-    Returns 0 (let ncnn pick its own tile) when the memory size is unknown.
-    Tiles larger than 400 px only cost memory without getting faster, so the
-    ladder starts there and steps down instead of growing.
-    """
-    parsed = parse_jobs(jobs)
-    if parsed is None or not vram_mb:
+def _realcugan_tile(process: int, vram_mb: int | None) -> int:
+    if not vram_mb:
         return 0
-    process = parsed[1]
     budget = vram_mb * REALCUGAN_VRAM_RATIO - REALCUGAN_VRAM_RESERVE_MB - 60
     for tile in REALCUGAN_TILE_STEPS:
         if realcugan_tile_mb(tile, process) <= budget:
@@ -113,17 +133,40 @@ def realcugan_tile_size(jobs: str, vram_mb: int | None) -> int:
     return REALCUGAN_TILE_STEPS[-1]
 
 
-def auto_jobs(cpu_mode: bool = False, cores: int | None = None) -> str:
+def realcugan_tile_sizes(jobs: str, vram_mb) -> list[int]:
+    """One tile per selected GPU, fitting that GPU's VRAM and process count.
+
+    Returns 0 for a GPU whose memory is unknown, which lets ncnn pick its own
+    tile for that device.  Tiles larger than 400 px only cost memory without
+    getting faster, so the ladder starts there and steps down instead of
+    growing.
+    """
+    parsed = parse_jobs(jobs)
+    if parsed is None:
+        return []
+    _load, process, _save = parsed
+    vrams = _vram_list(vram_mb)
+    if len(process) != len(vrams):
+        raise JobCountError(len(process), len(vrams))
+    return [
+        _realcugan_tile(count, vram) for count, vram in zip(process, vrams)
+    ]
+
+
+def auto_jobs(
+    cpu_mode: bool = False, cores: int | None = None, gpus: int = 1
+) -> str:
     """Automatic split for Real-CUGAN.
 
     Four process threads saturate the network pipeline; more mostly multiply
     VRAM because every in-flight frame gets its own tile buffers.  The save
-    stage never became the bottleneck in the measurements, so it stays at two.
+    stage never became the bottleneck in the single-GPU measurements, so it
+    stays at two; load and save are global when several GPUs are selected.
     """
     total = _core_count(cores)
     process = min(REALCUGAN_PROC_LIMIT, max(1, total - 1))
     save = 2 if total >= 2 else 1
-    return f"1:{process}:{save}"
+    return _format_jobs([process] * max(1, gpus), save)
 
 
 def rife_auto_jobs(
@@ -131,21 +174,24 @@ def rife_auto_jobs(
     cores: int | None = None,
     *,
     pixels: int | None = None,
-    vram_mb: int | None = None,
+    vram_mb=None,
 ) -> str:
     """Automatic split for RIFE.
 
-    pixels is the frame size and vram_mb the device-local memory of the
-    selected GPU; pass None when either is unknown and the split stays at one
-    process thread, which is safe on small cards.
+    pixels is the frame size and vram_mb the device-local memory of every
+    selected GPU; pass a list for multi-GPU, a single value for one card, or
+    None when it is unknown (one process thread per card, which is safe on
+    small cards).
     """
     total = _core_count(cores)
     save = save_threads(total)
     if cpu_mode:
-        process = max(1, min(4, total // 2))
+        process = [max(1, min(4, total // 2))]
     else:
-        process = rife_process_threads(pixels, vram_mb)
-    return f"1:{process}:{save}"
+        process = [
+            rife_process_threads(pixels, vram) for vram in _vram_list(vram_mb)
+        ]
+    return _format_jobs(process, save)
 
 
 def resolve_jobs(
@@ -154,13 +200,18 @@ def resolve_jobs(
     *,
     tool: str = "realcugan",
     pixels: int | None = None,
-    vram_mb: int | None = None,
+    vram_mb=None,
 ) -> str:
     """Return the value to pass to -j, raising ValueError for bad input."""
     text = (value or "").strip()
+    vrams = _vram_list(vram_mb)
     if not text or text.lower() == "auto":
         if tool == "rife":
-            return rife_auto_jobs(cpu_mode, pixels=pixels, vram_mb=vram_mb)
-        return auto_jobs(cpu_mode)
-    parse_jobs(text)
+            return rife_auto_jobs(cpu_mode, pixels=pixels, vram_mb=vrams)
+        return auto_jobs(cpu_mode, gpus=len(vrams))
+    parsed = parse_jobs(text)
+    assert parsed is not None
+    _load, process, _save = parsed
+    if len(process) != len(vrams):
+        raise JobCountError(len(process), len(vrams))
     return text

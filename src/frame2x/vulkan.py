@@ -439,22 +439,58 @@ def gpu_choices() -> tuple[tuple[str, str], ...]:
     return tuple(pairs)
 
 
-def gpu_memory_mb(choice: str | None) -> int | None:
-    """Device-local memory of the selected GPU in MiB, or None when unknown."""
-    text = (choice or "auto").strip().lower()
+def gpu_indices(value: str | None) -> list[int]:
+    """Device indices selected by the gpu parameter.
+
+    "auto"/empty selects the default device (index 0); "cpu" selects nothing;
+    "0,1" keeps the explicit indices sorted and deduplicated.  Indices that
+    are not in the current enumeration raise ValueError when the probe found
+    devices; with a failed probe they are passed through to ncnn.
+    """
+    text = (value or "auto").strip().lower()
     if text in {"cpu", "-1"}:
-        return None
+        return []
     if text in {"", "auto"}:
-        index = 0
+        indices = [0]
     else:
-        try:
-            index = int(text)
-        except ValueError:
-            return None
-    for device in list_vulkan_devices():
-        if device.index == index:
-            return device.memory_mb or None
-    return None
+        indices = []
+        for part in text.split(","):
+            part = part.strip()
+            if not part:
+                continue
+            try:
+                index = int(part)
+            except ValueError as exc:
+                raise ValueError(part) from exc
+            if index < 0:
+                raise ValueError(part)
+            if index not in indices:
+                indices.append(index)
+        if not indices:
+            indices = [0]
+    devices = list_vulkan_devices()
+    available = {device.index for device in devices}
+    if available:
+        missing = [index for index in indices if index not in available]
+        if missing:
+            raise ValueError(",".join(str(index) for index in missing))
+    return sorted(indices)
+
+
+def gpu_memories(value: str | None) -> list[int | None]:
+    """Device-local memory for every selected GPU, in MiB."""
+    indices = gpu_indices(value)
+    devices = {device.index: device for device in list_vulkan_devices()}
+    return [
+        (devices[index].memory_mb or None) if index in devices else None
+        for index in indices
+    ]
+
+
+def gpu_memory_mb(choice: str | None) -> int | None:
+    """Device-local memory of the first selected GPU in MiB."""
+    memories = gpu_memories(choice)
+    return memories[0] if memories else None
 
 
 def _main() -> int:

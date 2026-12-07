@@ -41,7 +41,7 @@ ChoiceSource = ChoicePairs | Callable[[dict[str, Any] | None], ChoicePairs]
 class ParamDef:
     id: str
     label: str
-    kind: str = "text"  # text | path | int | float | choice | bool
+    kind: str = "text"  # text | path | int | float | choice | multi_choice | bool
     default: Any = ""
     # A callable defers expensive probing (for example Vulkan device
     # enumeration) until a GUI actually builds the combo box.
@@ -65,6 +65,12 @@ class ParamDef:
     # Ids of parameters this choice depends on; the GUI refreshes the options
     # and drops values that the new dependency no longer allows.
     depends_on: tuple[str, ...] = ()
+    # Values that exclude every other value in a multi_choice editor, such as
+    # "auto" and "cpu" for the GPU selector.
+    exclusive_values: tuple[str, ...] = ()
+    # Id of a bool parameter that switches this editor between single
+    # selection and the multi-select list (the GPU selector uses this).
+    toggle_param: str = ""
 
     def resolved_choices(
         self, parameters: dict[str, Any] | None = None

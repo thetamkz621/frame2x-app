@@ -62,6 +62,8 @@ ENGLISH: dict[str, str] = {
     "Real-CUGAN 模型 {} 不支持 {}x 放大，支持的倍率: {}": "Real-CUGAN model {} does not support {}x upscaling; supported scales: {}",
     "Real-CUGAN 模型 {} 不支持降噪等级 {}，支持的等级: {}": "Real-CUGAN model {} does not support denoise level {}; supported levels: {}",
     "线程分配格式无效: {}（应为 加载:处理:保存，例如 1:2:2）": "Invalid thread allocation: {} (expected load:process:save, e.g. 1:2:2)",
+    "线程分配有 {} 个处理线程组，但选择了 {} 张显卡": "Thread allocation has {} process group(s) but {} GPU(s) are selected",
+    "多显卡": "Multi-GPU",
     "{} → {}: 端口类型不匹配 ({} → {})": "{} → {}: port type mismatch ({} → {})",
     "{} 帧 · {}x{} · {:g} fps": "{} frames · {}x{} · {:g} fps",
     "{} 音轨不能直接复制到 {}，请把“音频处理”改为 AAC 重编码，或输出 .mkv": "The {} audio track cannot be copied directly into {}; set Audio handling to AAC re-encode or output .mkv",

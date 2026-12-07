@@ -162,14 +162,21 @@ def test_device_payload_carries_memory_size():
     assert vulkan._payload_to_devices(payload) == devices
 
 
-def test_gpu_memory_mb_follows_the_selected_device(monkeypatch):
+def test_gpu_selection_parses_single_and_multiple_devices(monkeypatch):
     devices = (
         vulkan.VulkanDevice(index=0, name="A", kind=2, memory_mb=8192),
         vulkan.VulkanDevice(index=1, name="B", kind=2, memory_mb=12288),
     )
     monkeypatch.setattr(vulkan, "list_vulkan_devices", lambda: devices)
 
+    assert vulkan.gpu_indices("auto") == [0]
+    assert vulkan.gpu_indices("1,0,1") == [0, 1]
+    assert vulkan.gpu_indices("cpu") == []
+    assert vulkan.gpu_memories("0,1") == [8192, 12288]
+    assert vulkan.gpu_memories("cpu") == []
     assert vulkan.gpu_memory_mb("auto") == 8192
     assert vulkan.gpu_memory_mb("1") == 12288
     assert vulkan.gpu_memory_mb("cpu") is None
-    assert vulkan.gpu_memory_mb("7") is None
+
+    with pytest.raises(ValueError):
+        vulkan.gpu_indices("7")
