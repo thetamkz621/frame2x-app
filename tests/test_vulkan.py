@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+import struct
 import subprocess
 from pathlib import Path
 
@@ -32,6 +34,7 @@ def test_gpu_choices_are_unique_and_match_devices():
         assert device.index == index
         assert device.name
         assert device.kind in {0, 1, 2, 3, 4}
+        assert device.memory_mb >= 0
         assert str(device.index) in values
         assert device.describe() in labels
 
@@ -136,3 +139,37 @@ def test_ncnn_nodes_use_detected_devices():
         assert param.label == "运行设备"
         assert callable(param.choices)
         assert list(param.resolved_choices()) == expected
+
+def test_memory_properties_sum_device_local_heaps():
+    raw = bytearray(vulkan._MEMORY_PROPERTIES_BYTES)
+    struct.pack_into("=I", raw, vulkan._MEMORY_HEAP_COUNT_OFFSET, 2)
+    struct.pack_into("=QQ", raw, vulkan._MEMORY_HEAP_OFFSET, 8 * 1024**3, 1)
+    struct.pack_into(
+        "=QQ",
+        raw,
+        vulkan._MEMORY_HEAP_OFFSET + vulkan._MEMORY_HEAP_SIZE,
+        2 * 1024**3,
+        0,
+    )
+
+    assert vulkan._memory_mb_from_raw(bytes(raw)) == 8192
+
+
+def test_device_payload_carries_memory_size():
+    devices = (vulkan.VulkanDevice(index=0, name="GPU", kind=2, memory_mb=12288),)
+    payload = json.loads(vulkan._devices_to_payload(devices)[len(vulkan._DUMP_PREFIX) :])
+
+    assert vulkan._payload_to_devices(payload) == devices
+
+
+def test_gpu_memory_mb_follows_the_selected_device(monkeypatch):
+    devices = (
+        vulkan.VulkanDevice(index=0, name="A", kind=2, memory_mb=8192),
+        vulkan.VulkanDevice(index=1, name="B", kind=2, memory_mb=12288),
+    )
+    monkeypatch.setattr(vulkan, "list_vulkan_devices", lambda: devices)
+
+    assert vulkan.gpu_memory_mb("auto") == 8192
+    assert vulkan.gpu_memory_mb("1") == 12288
+    assert vulkan.gpu_memory_mb("cpu") is None
+    assert vulkan.gpu_memory_mb("7") is None

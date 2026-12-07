@@ -38,6 +38,12 @@ def as_bool(value) -> bool:
     return str(value).strip().lower() in {"1", "true", "yes", "on"}
 
 
+def gpu_is_cpu(value) -> bool:
+    """Whether a node's GPU choice selects the CPU (-g -1)."""
+    text = as_str(value, "auto").lower()
+    return text in {"cpu", "-1"}
+
+
 def gpu_args(value) -> list[str]:
     """Translate the GPU parameter into ncnn-vulkan command line flags."""
     text = as_str(value, "auto").lower()

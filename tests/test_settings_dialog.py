@@ -77,9 +77,7 @@ def test_dialog_saves_language(app, tmp_path, monkeypatch):
 def test_dialog_preserves_ui_and_performance(app, tmp_path):
     original = Settings(
         ui=UiSettings(language="en", theme="light"),
-        performance=PerformanceSettings(
-            rife_jobs="2:4:4", realcugan_jobs="1:2", realcugan_tile=128
-        ),
+        performance=PerformanceSettings(realcugan_tile=128),
     )
     dialog = SettingsDialog(
         SettingsStore(tmp_path / "settings.json"), original, tmp_path

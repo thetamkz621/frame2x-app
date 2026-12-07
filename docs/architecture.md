@@ -198,9 +198,16 @@ persistent / manual 输出与 `cache/` 不受影响；「文件 → 清理旧的
 |---|---|---|---|
 | 视频输入 | 无 | Video | ffprobe 读取元信息，不复制文件 |
 | 视频拆分 | Video | FrameSequence + Audio | FFmpeg 解码帧序列并复制音轨 |
-| RIFE 插帧 | FrameSequence | FrameSequence | 2x/4x；4x 为两遍 2x |
-| Real-CUGAN 超分 | FrameSequence | FrameSequence | 倍率和降噪选项按模型目录实际文件动态列出；tile、同步模式、TTA |
+| RIFE 插帧 | FrameSequence | FrameSequence | 2x/4x；4x 为两遍 2x；线程分配默认自动 |
+| Real-CUGAN 超分 | FrameSequence | FrameSequence | 倍率和降噪选项按模型目录实际文件动态列出；tile、同步模式、TTA、线程分配 |
 | 视频编码 | FrameSequence + 可选 Audio | Video | image2 或 concat；音频默认 copy |
+
+「线程分配」留空时按工具分别推导。RIFE 的瓶颈在保存（图片编码）阶段：加载恒为 1，
+保存线程约为逻辑核数的 70%（上限 10，少数核时降为 1–2），处理线程按显存能容纳的帧数取
+1 或 2（每帧约 190 B/像素 + 60 MB，预算为显存的 90% 再留 1 GB）。Real-CUGAN 的瓶颈
+在处理阶段：加载/处理/保存固定 1:4:2；tile 留 0 时按显存和 process 线程从 400→64 逐级缩小
+（按每瓦片像素约 6.3 kB、全部在途帧合计不超过显存的 85% 估算），显存未知时交给 ncnn 自动。也可手动填写 加载:处理:保存，
+格式非法会在执行前拒绝。
 
 编码节点支持 libx265/libx264、preset、CRF、8/10-bit 像素格式、帧率覆盖和额外参数。
 libx264 与 10-bit 组合会在执行前拒绝。MP4/MOV 输出且音轨编码不能直接复制时会提示

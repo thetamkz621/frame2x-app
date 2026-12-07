@@ -142,6 +142,7 @@ def test_syncgap_mode_is_passed_to_the_command(
     monkeypatch.setattr(
         realcugan.tools, "require_binary", lambda *args: tmp_path / "realcugan"
     )
+    monkeypatch.setattr(realcugan, "gpu_memory_mb", lambda _value: 12288)
     monkeypatch.setattr(
         realcugan, "run_process", lambda command, ctx: commands.append(command) or Result()
     )
@@ -154,6 +155,7 @@ def test_syncgap_mode_is_passed_to_the_command(
         "scale": 2,
         "denoise": -1,
         "tile": 0,
+        "jobs": "2:4:2",
         "tta": False,
         "gpu": "auto",
     }
@@ -166,6 +168,7 @@ def test_syncgap_mode_is_passed_to_the_command(
 
     command = commands[0]
     assert command[command.index("-c") + 1] == expected
+    assert command[command.index("-j") + 1] == "2:4:2"
 
 
 def test_unsupported_scale_is_rejected_before_running(tmp_path, monkeypatch):
@@ -173,6 +176,7 @@ def test_unsupported_scale_is_rejected_before_running(tmp_path, monkeypatch):
     monkeypatch.setattr(
         realcugan.tools, "require_binary", lambda *args: tmp_path / "realcugan"
     )
+    monkeypatch.setattr(realcugan, "gpu_memory_mb", lambda _value: 12288)
     monkeypatch.setattr(
         realcugan, "run_process", lambda *args: pytest.fail("must not execute")
     )
@@ -201,6 +205,7 @@ def test_unsupported_denoise_level_is_rejected_before_running(tmp_path, monkeypa
     monkeypatch.setattr(
         realcugan.tools, "require_binary", lambda *args: tmp_path / "realcugan"
     )
+    monkeypatch.setattr(realcugan, "gpu_memory_mb", lambda _value: 12288)
     monkeypatch.setattr(
         realcugan, "run_process", lambda *args: pytest.fail("must not execute")
     )
@@ -222,3 +227,51 @@ def test_unsupported_denoise_level_is_rejected_before_running(tmp_path, monkeypa
             {"frames": frames},
             make_context(tmp_path),
         )
+
+@pytest.mark.parametrize(
+    ("gpu", "tile", "expected"),
+    [("auto", 0, "320"), ("auto", 256, "256"), ("cpu", 0, "0")],
+)
+def test_tile_is_derived_from_vram_and_process(
+    tmp_path, monkeypatch, gpu, tile, expected
+):
+    se = make_model(tmp_path, "models-se", SE_FILES)
+    commands = []
+
+    class Result:
+        returncode = 0
+        tail = ""
+
+    def fake_scan(directory, fps):
+        return FrameSequence(
+            directory=directory, fps=fps, width=128, height=128, frame_count=2
+        )
+
+    monkeypatch.setattr(
+        realcugan.tools, "require_binary", lambda *args: tmp_path / "realcugan"
+    )
+    monkeypatch.setattr(realcugan, "gpu_memory_mb", lambda _value: 4096)
+    monkeypatch.setattr(
+        realcugan, "run_process", lambda command, ctx: commands.append(command) or Result()
+    )
+    monkeypatch.setattr(realcugan, "scan_frames", fake_scan)
+    frames = FrameSequence(
+        directory=tmp_path / "frames", fps=24.0, width=64, height=64, frame_count=2
+    )
+
+    realcugan.RealCuganExecutor().run(
+        None,
+        {
+            "model": str(se),
+            "scale": 2,
+            "denoise": -1,
+            "tile": tile,
+            "jobs": "1:4:2",
+            "tta": False,
+            "gpu": gpu,
+        },
+        {"frames": frames},
+        make_context(tmp_path),
+    )
+
+    assert commands[0][commands[0].index("-t") + 1] == expected

@@ -34,6 +34,13 @@ _VK_INCOMPLETE = 5
 _VK_API_VERSION_1_0 = 1 << 22
 _VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR = 0x00000001
 _DEVICE_NAME_SIZE = 256
+_MEMORY_TYPE_COUNT = 32
+_MEMORY_HEAP_LIMIT = 16
+_MEMORY_HEAP_COUNT_OFFSET = 4 + _MEMORY_TYPE_COUNT * 8
+_MEMORY_HEAP_OFFSET = _MEMORY_HEAP_COUNT_OFFSET + 4
+_MEMORY_HEAP_SIZE = 16
+_MEMORY_PROPERTIES_BYTES = _MEMORY_HEAP_OFFSET + _MEMORY_HEAP_LIMIT * _MEMORY_HEAP_SIZE
+_VK_MEMORY_HEAP_DEVICE_LOCAL = 0x1
 
 _PORTABILITY_EXTENSION = b"VK_KHR_portability_enumeration"
 
@@ -68,6 +75,7 @@ class VulkanDevice:
     kind: int
     vendor_id: int = 0
     device_id: int = 0
+    memory_mb: int = 0
 
     def describe(self) -> str:
         # Not showing for now
@@ -154,6 +162,11 @@ def _load_loader() -> ctypes.CDLL | None:
                 ctypes.c_void_p,
             ]
             library.vkGetPhysicalDeviceProperties.restype = None
+            library.vkGetPhysicalDeviceMemoryProperties.argtypes = [
+                ctypes.c_void_p,
+                ctypes.c_void_p,
+            ]
+            library.vkGetPhysicalDeviceMemoryProperties.restype = None
         except AttributeError:
             continue
         return library
@@ -195,6 +208,26 @@ def _create_instance(library: ctypes.CDLL) -> ctypes.c_void_p | None:
         if result == _VK_SUCCESS and instance.value:
             return instance
     return None
+
+
+def _memory_mb_from_raw(raw: bytes) -> int:
+    """Sum the device-local heaps of VkPhysicalDeviceMemoryProperties."""
+    heap_count = struct.unpack_from("=I", raw, _MEMORY_HEAP_COUNT_OFFSET)[0]
+    total = 0
+    for index in range(min(heap_count, _MEMORY_HEAP_LIMIT)):
+        size, flags = struct.unpack_from(
+            "=QQ", raw, _MEMORY_HEAP_OFFSET + index * _MEMORY_HEAP_SIZE
+        )
+        if flags & _VK_MEMORY_HEAP_DEVICE_LOCAL:
+            total += size
+    return total // (1024 * 1024)
+
+
+def _read_memory_mb(library: ctypes.CDLL, handle: ctypes.c_void_p) -> int:
+    words = (_MEMORY_PROPERTIES_BYTES + 7) // 8
+    buffer = (ctypes.c_uint64 * words)()
+    library.vkGetPhysicalDeviceMemoryProperties(handle, ctypes.byref(buffer))
+    return _memory_mb_from_raw(bytes(buffer))
 
 
 def _enumerate() -> tuple[VulkanDevice, ...]:
@@ -243,6 +276,7 @@ def _enumerate() -> tuple[VulkanDevice, ...]:
                     kind=kind,
                     vendor_id=vendor_id,
                     device_id=device_id,
+                    memory_mb=_read_memory_mb(library, handle),
                 )
             )
         return tuple(devices)
@@ -251,7 +285,10 @@ def _enumerate() -> tuple[VulkanDevice, ...]:
 
 
 def _devices_to_payload(devices: tuple[VulkanDevice, ...]) -> str:
-    rows = [[d.index, d.name, d.kind, d.vendor_id, d.device_id] for d in devices]
+    rows = [
+        [d.index, d.name, d.kind, d.vendor_id, d.device_id, d.memory_mb]
+        for d in devices
+    ]
     return _DUMP_PREFIX + json.dumps(rows, ensure_ascii=False)
 
 
@@ -260,15 +297,16 @@ def _payload_to_devices(payload: object) -> tuple[VulkanDevice, ...]:
         return ()
     devices: list[VulkanDevice] = []
     for item in payload:
-        if not isinstance(item, list) or len(item) != 5:
+        if not isinstance(item, list) or len(item) != 6:
             return ()
-        index, name, kind, vendor_id, device_id = item
+        index, name, kind, vendor_id, device_id, memory_mb = item
         if (
             not isinstance(index, int)
             or not isinstance(name, str)
             or not isinstance(kind, int)
             or not isinstance(vendor_id, int)
             or not isinstance(device_id, int)
+            or not isinstance(memory_mb, int)
         ):
             return ()
         devices.append(
@@ -278,6 +316,7 @@ def _payload_to_devices(payload: object) -> tuple[VulkanDevice, ...]:
                 kind=kind,
                 vendor_id=int(vendor_id),
                 device_id=int(device_id),
+                memory_mb=int(memory_mb),
             )
         )
     return tuple(devices)
@@ -398,6 +437,24 @@ def gpu_choices() -> tuple[tuple[str, str], ...]:
     devices = list_vulkan_devices()
     pairs.extend((device.describe(), str(device.index)) for device in devices)
     return tuple(pairs)
+
+
+def gpu_memory_mb(choice: str | None) -> int | None:
+    """Device-local memory of the selected GPU in MiB, or None when unknown."""
+    text = (choice or "auto").strip().lower()
+    if text in {"cpu", "-1"}:
+        return None
+    if text in {"", "auto"}:
+        index = 0
+    else:
+        try:
+            index = int(text)
+        except ValueError:
+            return None
+    for device in list_vulkan_devices():
+        if device.index == index:
+            return device.memory_mb or None
+    return None
 
 
 def _main() -> int:

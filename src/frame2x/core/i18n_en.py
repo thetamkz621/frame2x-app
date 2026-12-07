@@ -61,6 +61,7 @@ ENGLISH: dict[str, str] = {
     "libx264 不支持 10-bit 像素格式，请改用 libx265 或 8-bit 输出": "libx264 does not support 10-bit pixel formats; use libx265 or an 8-bit output",
     "Real-CUGAN 模型 {} 不支持 {}x 放大，支持的倍率: {}": "Real-CUGAN model {} does not support {}x upscaling; supported scales: {}",
     "Real-CUGAN 模型 {} 不支持降噪等级 {}，支持的等级: {}": "Real-CUGAN model {} does not support denoise level {}; supported levels: {}",
+    "线程分配格式无效: {}（应为 加载:处理:保存，例如 1:2:2）": "Invalid thread allocation: {} (expected load:process:save, e.g. 1:2:2)",
     "{} → {}: 端口类型不匹配 ({} → {})": "{} → {}: port type mismatch ({} → {})",
     "{} 帧 · {}x{} · {:g} fps": "{} frames · {}x{} · {:g} fps",
     "{} 音轨不能直接复制到 {}，请把“音频处理”改为 AAC 重编码，或输出 .mkv": "The {} audio track cannot be copied directly into {}; set Audio handling to AAC re-encode or output .mkv",

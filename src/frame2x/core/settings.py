@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -37,11 +36,8 @@ DEFAULT_MAX_ENTRIES = 500
 DEFAULT_CPU_WORKERS = 3
 DEFAULT_LANGUAGE = "system"
 DEFAULT_THEME = "dark"
-DEFAULT_RIFE_JOBS = "1:2:2"
-DEFAULT_REALCUGAN_JOBS = "1:2:2"
 DEFAULT_REALCUGAN_TILE = 0
 
-_JOB_PATTERN = re.compile(r"^\d+(?::\d+){1,2}$")
 _THEMES = {"dark", "light"}
 
 
@@ -82,11 +78,6 @@ def _int_list(value: Any) -> list[int]:
         if number not in result:
             result.append(number)
     return result
-
-
-def _jobs(value: Any, default: str) -> str:
-    text = _text(value).strip()
-    return text if _JOB_PATTERN.fullmatch(text) else default
 
 
 def _theme(value: Any) -> str:
@@ -183,24 +174,18 @@ class UiSettings:
 
 @dataclass
 class PerformanceSettings:
-    rife_jobs: str = DEFAULT_RIFE_JOBS
-    realcugan_jobs: str = DEFAULT_REALCUGAN_JOBS
     realcugan_tile: int = DEFAULT_REALCUGAN_TILE
 
     def to_dict(self) -> dict[str, Any]:
-        return {
-            "rife_jobs": self.rife_jobs,
-            "realcugan_jobs": self.realcugan_jobs,
-            "realcugan_tile": self.realcugan_tile,
-        }
+        return {"realcugan_tile": self.realcugan_tile}
 
     @classmethod
     def from_dict(cls, payload: Any) -> PerformanceSettings:
         data = payload if isinstance(payload, dict) else {}
         return cls(
-            rife_jobs=_jobs(data.get("rife_jobs"), DEFAULT_RIFE_JOBS),
-            realcugan_jobs=_jobs(data.get("realcugan_jobs"), DEFAULT_REALCUGAN_JOBS),
-            realcugan_tile=_integer(data.get("realcugan_tile"), DEFAULT_REALCUGAN_TILE, 0),
+            realcugan_tile=_integer(
+                data.get("realcugan_tile"), DEFAULT_REALCUGAN_TILE, 0
+            )
         )
 
 

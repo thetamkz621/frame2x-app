@@ -168,6 +168,10 @@ def test_realcugan_choices_follow_the_model(app, tmp_path, monkeypatch):
             "3",
         ]
         assert syncgap.currentData() == "3"
+        jobs = item._param_editors["jobs"]
+        assert jobs.text() == ""
+        assert jobs.placeholderText() == "自动"
+        assert jobs.validator() is not None
 
         model.setCurrentIndex(model.findData(str(se)))
         assert [scale.itemData(index) for index in range(scale.count())] == [

@@ -5,8 +5,16 @@ from __future__ import annotations
 import math
 from pathlib import Path
 
-from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen
+from PySide6.QtCore import QPointF, QRectF, QRegularExpression, Qt
+from PySide6.QtGui import (
+    QColor,
+    QFont,
+    QFontMetrics,
+    QPainter,
+    QPainterPath,
+    QPen,
+    QRegularExpressionValidator,
+)
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -348,6 +356,12 @@ class NodeItem(QGraphicsObject):
 
         edit = QLineEdit(str(value))
         edit.setPlaceholderText(node_text.translate(param.placeholder))
+        if param.pattern:
+            edit.setValidator(
+                QRegularExpressionValidator(QRegularExpression(param.pattern))
+            )
+        if param.help:
+            edit.setToolTip(node_text.translate(param.help))
         edit.textChanged.connect(lambda text, pid=param.id: self._set_param(pid, text))
         return edit
 

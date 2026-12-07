@@ -17,8 +17,9 @@ from ..core.registry import (
     PortDef,
     choice_pairs,
 )
-from ..vulkan import gpu_choices
-from .common import as_bool, as_int, as_str, gpu_args, require_directory
+from ..core.threads import JOBS_INPUT_PATTERN, resolve_jobs
+from ..vulkan import gpu_choices, gpu_memory_mb
+from .common import as_bool, as_int, as_str, gpu_args, gpu_is_cpu, require_directory
 
 
 class RifeExecutor(NodeExecutor):
@@ -41,6 +42,22 @@ class RifeExecutor(NodeExecutor):
         temporal_tta = as_bool(parameters.get("temporal_tta"))
         uhd = as_bool(parameters.get("uhd"))
         gpu = gpu_args(parameters.get("gpu"))
+        pixels = frames.width * frames.height
+        try:
+            jobs = resolve_jobs(
+                as_str(parameters.get("jobs")),
+                gpu_is_cpu(parameters.get("gpu")),
+                tool="rife",
+                pixels=pixels,
+                vram_mb=gpu_memory_mb(parameters.get("gpu")),
+            )
+        except ValueError:
+            raise ExecutionError(
+                tr(
+                    "线程分配格式无效: {}（应为 加载:处理:保存，例如 1:2:2）",
+                    as_str(parameters.get("jobs")),
+                )
+            ) from None
 
         current = frames
         for index in range(1, passes + 1):
@@ -54,6 +71,8 @@ class RifeExecutor(NodeExecutor):
                 str(output_dir),
                 "-m",
                 str(model),
+                "-j",
+                jobs,
                 *gpu,
             ]
             if tta:
@@ -140,6 +159,15 @@ REGISTRY.register(
                 choices=lambda _parameters=None: tuple(
                     tools.model_choice_pairs("rife")
                 ),
+            ),
+            ParamDef(
+                id="jobs",
+                label="线程分配",
+                default="",
+                placeholder="自动",
+                help="格式：加载:处理:保存，例如 1:2:2；留空自动。",
+                pattern=JOBS_INPUT_PATTERN,
+                affects_cache=False,
             ),
             ParamDef(id="tta", label="空间 TTA", kind="bool", default=False),
             ParamDef(id="temporal_tta", label="时间 TTA", kind="bool", default=False),

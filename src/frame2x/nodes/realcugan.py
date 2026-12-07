@@ -17,8 +17,9 @@ from ..core.registry import (
     PortDef,
     choice_pairs,
 )
-from ..vulkan import gpu_choices
-from .common import as_bool, as_int, as_str, gpu_args, require_directory
+from ..core.threads import JOBS_INPUT_PATTERN, realcugan_tile_size, resolve_jobs
+from ..vulkan import gpu_choices, gpu_memory_mb
+from .common import as_bool, as_int, as_str, gpu_args, gpu_is_cpu, require_directory
 
 SCALE_LABELS = {2: "2x", 3: "3x", 4: "4x"}
 DENOISE_LABELS = {
@@ -113,6 +114,18 @@ class RealCuganExecutor(NodeExecutor):
         syncgap = min(3, max(0, as_int(parameters.get("syncgap"), 3)))
         tta = as_bool(parameters.get("tta"))
         gpu = gpu_args(parameters.get("gpu"))
+        cpu_mode = gpu_is_cpu(parameters.get("gpu"))
+        try:
+            jobs = resolve_jobs(as_str(parameters.get("jobs")), cpu_mode)
+        except ValueError:
+            raise ExecutionError(
+                tr(
+                    "线程分配格式无效: {}（应为 加载:处理:保存，例如 1:2:2）",
+                    as_str(parameters.get("jobs")),
+                )
+            ) from None
+        if tile == 0 and not cpu_mode:
+            tile = realcugan_tile_size(jobs, gpu_memory_mb(parameters.get("gpu")))
 
         capabilities = realcugan_capabilities(str(model_path))
         if capabilities is not None:
@@ -151,6 +164,8 @@ class RealCuganExecutor(NodeExecutor):
             str(tile),
             "-c",
             str(syncgap),
+            "-j",
+            jobs,
             "-m",
             str(model_path),
             "-f",
@@ -243,6 +258,15 @@ REGISTRY.register(
                         ("最粗略同步 (3)", "3"),
                     ]
                 ),
+            ),
+            ParamDef(
+                id="jobs",
+                label="线程分配",
+                default="",
+                placeholder="自动",
+                help="格式：加载:处理:保存，例如 1:2:2；留空自动。",
+                pattern=JOBS_INPUT_PATTERN,
+                affects_cache=False,
             ),
             ParamDef(id="tta", label="TTA 模式", kind="bool", default=False),
             ParamDef(

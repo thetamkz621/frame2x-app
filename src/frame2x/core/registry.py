@@ -54,8 +54,14 @@ class ParamDef:
     file_filter: str = ""
     help: str = ""
     section: str = ""
+    # Regex for a single-line text editor; keeps invalid tuning values out of
+    # the field while still allowing an intentionally empty value.
+    pattern: str = ""
     # Render text parameters with a multi-line editor (command templates).
     multiline: bool = False
+    # Tuning-only parameters such as thread counts do not change the output,
+    # so they stay out of the cache fingerprint.
+    affects_cache: bool = True
     # Ids of parameters this choice depends on; the GUI refreshes the options
     # and drops values that the new dependency no longer allows.
     depends_on: tuple[str, ...] = ()

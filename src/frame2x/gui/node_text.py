@@ -100,6 +100,8 @@ CATALOG = (
     QT_TRANSLATE_NOOP("NodeText", "最粗略同步 (3)"),
     QT_TRANSLATE_NOOP("NodeText", "粗略同步 (2)"),
     QT_TRANSLATE_NOOP("NodeText", "精确同步 (1)"),
+    QT_TRANSLATE_NOOP("NodeText", "格式：加载:处理:保存，例如 1:2:2；留空自动。"),
+    QT_TRANSLATE_NOOP("NodeText", "线程分配"),
 )
 
 

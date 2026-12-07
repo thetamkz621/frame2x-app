@@ -13,8 +13,6 @@ from frame2x.core.settings import (
     DEFAULT_KEEP_RUNS,
     DEFAULT_MAX_ENTRIES,
     DEFAULT_MAX_RUNS,
-    DEFAULT_REALCUGAN_JOBS,
-    DEFAULT_RIFE_JOBS,
     DEFAULT_THEME,
     SETTINGS_FORMAT,
     SETTINGS_VERSION,
@@ -89,8 +87,6 @@ def test_missing_file_returns_defaults(tmp_path):
     assert settings.runtime.history_max_runs == DEFAULT_MAX_RUNS
     assert settings.runtime.failure_max_entries == DEFAULT_MAX_ENTRIES
     assert settings.ui.theme == DEFAULT_THEME
-    assert settings.performance.rife_jobs == DEFAULT_RIFE_JOBS
-    assert settings.performance.realcugan_jobs == DEFAULT_REALCUGAN_JOBS
 
 
 def test_round_trip_and_atomic_save(tmp_path):
@@ -114,9 +110,7 @@ def test_round_trip_and_atomic_save(tmp_path):
             failure_max_entries=9,
         ),
         ui=UiSettings(language="en", theme="light"),
-        performance=PerformanceSettings(
-            rife_jobs="2:4:4", realcugan_jobs="1:2", realcugan_tile=128
-        ),
+        performance=PerformanceSettings(realcugan_tile=128),
     )
 
     path = store.save(settings)
@@ -175,11 +169,7 @@ def test_invalid_values_fall_back_to_defaults(tmp_path):
                     "failure_max_entries": 0,
                 },
                 "ui": {"language": "  ", "theme": "blue"},
-                "performance": {
-                    "rife_jobs": "bad",
-                    "realcugan_jobs": "1:2:3:4",
-                    "realcugan_tile": -1,
-                },
+                "performance": {"realcugan_tile": -1},
             }
         ),
         encoding="utf-8",
@@ -196,8 +186,6 @@ def test_invalid_values_fall_back_to_defaults(tmp_path):
     assert settings.runtime.failure_max_entries == DEFAULT_MAX_ENTRIES
     assert settings.ui.language == "system"
     assert settings.ui.theme == DEFAULT_THEME
-    assert settings.performance.rife_jobs == DEFAULT_RIFE_JOBS
-    assert settings.performance.realcugan_jobs == DEFAULT_REALCUGAN_JOBS
     assert settings.performance.realcugan_tile == 0
 
 

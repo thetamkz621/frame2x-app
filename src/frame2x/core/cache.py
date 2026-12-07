@@ -82,6 +82,8 @@ def parameter_signature(
     for param in definition.params:
         if param.kind not in {"path", "choice"}:
             continue
+        if not param.affects_cache:
+            continue
         if param.kind == "path" and param.path_mode == "save_file":
             continue
         value = parameters.get(param.id)
@@ -127,12 +129,17 @@ def fingerprint(
     input_keys maps input port ids to the keys of the upstream nodes, so a chain
     invalidates itself without hashing frame contents.
     """
+    cached_parameters = {
+        key: value
+        for key, value in parameters.items()
+        if key not in {param.id for param in definition.params if not param.affects_cache}
+    }
     payload = {
         "format": CACHE_FORMAT,
         "version": CACHE_VERSION,
         "app": APP_VERSION,
         "type": definition.type,
-        "parameters": _json_value(dict(sorted(parameters.items()))),
+        "parameters": _json_value(dict(sorted(cached_parameters.items()))),
         "input_files": parameter_signature(definition, parameters, workspace),
         "tools": tool_signature(definition),
         "inputs": {key: input_keys[key] for key in sorted(input_keys)},
