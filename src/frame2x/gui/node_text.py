@@ -94,6 +94,7 @@ CATALOG = (
     QT_TRANSLATE_NOOP("NodeText", "选择要处理的视频文件"),
     QT_TRANSLATE_NOOP("NodeText", "插帧"),
     QT_TRANSLATE_NOOP("NodeText", "超分"),
+    QT_TRANSLATE_NOOP("NodeText", "时间 TTA"),
 )
 
 

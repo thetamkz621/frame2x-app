@@ -38,6 +38,7 @@ class RifeExecutor(NodeExecutor):
         if 2 ** passes != multiplier:
             raise ExecutionError(tr("暂不支持 {} 倍插帧，请选择 2 或 4", multiplier))
         tta = as_bool(parameters.get("tta"))
+        temporal_tta = as_bool(parameters.get("temporal_tta"))
         uhd = as_bool(parameters.get("uhd"))
         gpu = gpu_args(parameters.get("gpu"))
 
@@ -57,6 +58,8 @@ class RifeExecutor(NodeExecutor):
             ]
             if tta:
                 cmd.append("-x")
+            if temporal_tta:
+                cmd.append("-z")
             if uhd:
                 cmd.append("-u")
             ctx.log(
@@ -137,6 +140,7 @@ REGISTRY.register(
                 choices=lambda: tuple(tools.model_choice_pairs("rife")),
             ),
             ParamDef(id="tta", label="空间 TTA", kind="bool", default=False),
+            ParamDef(id="temporal_tta", label="时间 TTA", kind="bool", default=False),
             ParamDef(id="uhd", label="UHD 模式", kind="bool", default=False),
             ParamDef(
                 id="gpu",

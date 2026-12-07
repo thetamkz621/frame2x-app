@@ -1586,6 +1586,11 @@ Node-based video split / interpolation / upscaling / encoding workbench.</transl
         <translation>Upscaling</translation>
     </message>
     <message>
+        <location filename="../node_text.py" line="97"/>
+        <source>时间 TTA</source>
+        <translation>Temporal TTA</translation>
+    </message>
+    <message>
         <location filename="../node_text.py" line="61"/>
         <source>视频文件</source>
         <translation>Video file</translation>
@@ -1759,22 +1764,22 @@ Common variables: {video} {frames_pattern} {audio} {ffmpeg}</translation>
 <context>
     <name>PreviewPanel</name>
     <message>
-        <location filename="../preview.py" line="69"/>
+        <location filename="../preview.py" line="70"/>
         <source>预览</source>
         <translation>Preview</translation>
     </message>
     <message>
-        <location filename="../preview.py" line="86"/>
+        <location filename="../preview.py" line="87"/>
         <source>选择要预览的节点</source>
         <translation>Select a node to preview</translation>
     </message>
     <message>
-        <location filename="../preview.py" line="97"/>
+        <location filename="../preview.py" line="98"/>
         <source>首帧文件无法读取</source>
         <translation>Cannot read the first frame file</translation>
     </message>
     <message>
-        <location filename="../preview.py" line="101"/>
+        <location filename="../preview.py" line="102"/>
         <source>{} 帧 · {}x{} · {:g} fps</source>
         <translation>{} frames · {}x{} · {:g} fps</translation>
     </message>
