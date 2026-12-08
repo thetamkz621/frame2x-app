@@ -248,7 +248,9 @@ class NcnnProgress:
 
     @classmethod
     def is_frame_line(cls, line: str) -> bool:
-        return line.rstrip().endswith(" done")
+        # TNTwise's rife-ncnn-vulkan fork will append `(q - {quality_present}%)`
+        # Temporary fix
+        return line.rstrip().endswith((" done", "%)"))
 
     def __init__(
         self,
