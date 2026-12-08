@@ -122,7 +122,7 @@ def make_context(tmp_path):
 
 @pytest.mark.parametrize(
     ("stored", "expected"),
-    [("0", "0"), ("1", "1"), ("2", "2"), ("3", "3"), (None, "3")],
+    [("0", "0"), ("1", "1"), ("2", "2"), ("3", "3"), (None, "2")],
 )
 def test_syncgap_mode_is_passed_to_the_command(
     tmp_path, monkeypatch, stored, expected
@@ -233,7 +233,7 @@ def test_unsupported_denoise_level_is_rejected_before_running(tmp_path, monkeypa
 
 @pytest.mark.parametrize(
     ("gpu", "tile", "expected"),
-    [("auto", 0, "320"), ("auto", 256, "256"), ("cpu", 0, "0")],
+    [("auto", 0, "256"), ("auto", 256, "256"), ("cpu", 0, "0")],
 )
 def test_tile_is_derived_from_vram_and_process(
     tmp_path, monkeypatch, gpu, tile, expected
@@ -279,7 +279,7 @@ def test_tile_is_derived_from_vram_and_process(
 
     assert commands[0][commands[0].index("-t") + 1] == expected
 
-@pytest.mark.parametrize(("tile", "expected"), [(0, "400,320"), (256, "256,256")])
+@pytest.mark.parametrize(("tile", "expected"), [(0, "256,256"), (256, "256,256")])
 def test_multi_gpu_tiles_are_repeated_per_device(
     tmp_path, monkeypatch, tile, expected
 ):

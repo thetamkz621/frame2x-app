@@ -95,15 +95,16 @@ CATALOG = (
     QT_TRANSLATE_NOOP("NodeText", "插帧"),
     QT_TRANSLATE_NOOP("NodeText", "超分"),
     QT_TRANSLATE_NOOP("NodeText", "时间 TTA"),
-    QT_TRANSLATE_NOOP("NodeText", "不同步 (0)"),
-    QT_TRANSLATE_NOOP("NodeText", "同步模式"),
-    QT_TRANSLATE_NOOP("NodeText", "最粗略同步 (3)"),
-    QT_TRANSLATE_NOOP("NodeText", "粗略同步 (2)"),
-    QT_TRANSLATE_NOOP("NodeText", "精确同步 (1)"),
     QT_TRANSLATE_NOOP("NodeText", "格式：加载:处理:保存，例如 1:2:2；留空自动。"),
     QT_TRANSLATE_NOOP("NodeText", "线程分配"),
     QT_TRANSLATE_NOOP("NodeText", "多显卡"),
     QT_TRANSLATE_NOOP("NodeText", "输出图片格式"),
+    QT_TRANSLATE_NOOP("NodeText", "关闭（最快） (0)"),
+    QT_TRANSLATE_NOOP("NodeText", "接缝修正"),
+    QT_TRANSLATE_NOOP("NodeText", "最粗略 (3)"),
+    QT_TRANSLATE_NOOP("NodeText", "粗略 (2)"),
+    QT_TRANSLATE_NOOP("NodeText", "精确 (1)"),
+    QT_TRANSLATE_NOOP("NodeText", "tile 之间接缝的修正强度：0 关闭最快，1 精确（画质最好），2 粗略，3 最粗略；部分显卡上 3 反而更慢。"),
 )
 
 

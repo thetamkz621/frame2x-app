@@ -1592,47 +1592,52 @@ Node-based video split / interpolation / upscaling / encoding workbench.</transl
         <translation>Temporal TTA</translation>
     </message>
     <message>
-        <location filename="../node_text.py" line="98"/>
-        <source>不同步 (0)</source>
-        <translation>No sync (0)</translation>
-    </message>
-    <message>
-        <location filename="../node_text.py" line="99"/>
-        <source>同步模式</source>
-        <translation>Sync mode</translation>
-    </message>
-    <message>
-        <location filename="../node_text.py" line="100"/>
-        <source>最粗略同步 (3)</source>
-        <translation>Very rough sync (3)</translation>
-    </message>
-    <message>
-        <location filename="../node_text.py" line="101"/>
-        <source>粗略同步 (2)</source>
-        <translation>Rough sync (2)</translation>
+        <location filename="../node_text.py" line="107"/>
+        <source>tile 之间接缝的修正强度：0 关闭最快，1 精确（画质最好），2 粗略，3 最粗略；部分显卡上 3 反而更慢。</source>
+        <translation>Seam correction strength between tiles: 0 disables it (fastest), 1 is exact (best quality), 2 is rough, 3 is very rough; 3 can be slower on some GPUs.</translation>
     </message>
     <message>
         <location filename="../node_text.py" line="102"/>
-        <source>精确同步 (1)</source>
-        <translation>Accurate sync (1)</translation>
+        <source>关闭（最快） (0)</source>
+        <translation>Off (fastest) (0)</translation>
     </message>
     <message>
         <location filename="../node_text.py" line="103"/>
+        <source>接缝修正</source>
+        <translation>Seam correction</translation>
+    </message>
+    <message>
+        <location filename="../node_text.py" line="104"/>
+        <source>最粗略 (3)</source>
+        <translation>Very rough (3)</translation>
+    </message>
+    <message>
+        <location filename="../node_text.py" line="105"/>
+        <source>粗略 (2)</source>
+        <translation>Rough (2)</translation>
+    </message>
+    <message>
+        <location filename="../node_text.py" line="106"/>
+        <source>精确 (1)</source>
+        <translation>Exact (1)</translation>
+    </message>
+    <message>
+        <location filename="../node_text.py" line="98"/>
         <source>格式：加载:处理:保存，例如 1:2:2；留空自动。</source>
         <translation>Format: load:process:save, e.g. 1:2:2; leave empty for automatic.</translation>
     </message>
     <message>
-        <location filename="../node_text.py" line="104"/>
+        <location filename="../node_text.py" line="99"/>
         <source>线程分配</source>
         <translation>Thread allocation</translation>
     </message>
     <message>
-        <location filename="../node_text.py" line="105"/>
+        <location filename="../node_text.py" line="100"/>
         <source>多显卡</source>
         <translation>Multi-GPU</translation>
     </message>
     <message>
-        <location filename="../node_text.py" line="106"/>
+        <location filename="../node_text.py" line="101"/>
         <source>输出图片格式</source>
         <translation>Output image format</translation>
     </message>

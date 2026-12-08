@@ -130,7 +130,7 @@ class RealCuganExecutor(NodeExecutor):
         scale = as_int(parameters.get("scale"), 2)
         denoise = as_int(parameters.get("denoise"), -1)
         tile = max(0, as_int(parameters.get("tile"), 0))
-        syncgap = min(3, max(0, as_int(parameters.get("syncgap"), 3)))
+        syncgap = min(3, max(0, as_int(parameters.get("syncgap"), 2)))
         tta = as_bool(parameters.get("tta"))
         image_format = output_image_format(parameters)
         gpu_value = parameters.get("gpu")
@@ -142,7 +142,10 @@ class RealCuganExecutor(NodeExecutor):
             raise ExecutionError(tr("无效的 GPU 参数: {}", gpu_value)) from None
         try:
             jobs = resolve_jobs(
-                as_str(parameters.get("jobs")), cpu_mode, vram_mb=memories
+                as_str(parameters.get("jobs")),
+                cpu_mode,
+                vram_mb=memories,
+                tile=tile or (400 if syncgap == 1 else 256),
             )
         except JobCountError as exc:
             raise ExecutionError(
@@ -160,7 +163,7 @@ class RealCuganExecutor(NodeExecutor):
                 )
             ) from None
         if tile == 0 and not cpu_mode:
-            tiles = realcugan_tile_sizes(jobs, memories)
+            tiles = realcugan_tile_sizes(jobs, memories, syncgap)
         else:
             tiles = [tile] * max(1, len(memories))
         tile_arg = ",".join(str(value) for value in tiles)
@@ -304,16 +307,20 @@ REGISTRY.register(
             ParamDef(id="tile", label="Tile 大小 (0=自动)", kind="int", default=0, minimum=0, maximum=1024, step=32),
             ParamDef(
                 id="syncgap",
-                label="同步模式",
+                label="接缝修正",
                 kind="choice",
-                default="3",
+                default="2",
                 choices=choice_pairs(
                     [
-                        ("不同步 (0)", "0"),
-                        ("精确同步 (1)", "1"),
-                        ("粗略同步 (2)", "2"),
-                        ("最粗略同步 (3)", "3"),
+                        ("关闭（最快） (0)", "0"),
+                        ("精确 (1)", "1"),
+                        ("粗略 (2)", "2"),
+                        ("最粗略 (3)", "3"),
                     ]
+                ),
+                help=(
+                    "tile 之间接缝的修正强度：0 关闭最快，1 精确（画质最好），"
+                    "2 粗略，3 最粗略；部分显卡上 3 反而更慢。"
                 ),
             ),
             ParamDef(

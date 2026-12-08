@@ -6,12 +6,15 @@ device: 1:2,2:10.  Nodes keep the value as text so a user can pin it, while an
 empty value asks this module to derive a split from the CPU count, the input
 size and the memory of every selected GPU.
 
-The two tools scale very differently (measured on a 16-thread Arc B580):
+The two tools scale very differently (measured on a 16-thread Arc B580 and
+two RTX 5080s):
 
 * RIFE is limited by the save stage (image encoding): process threads stop
   helping after two, while save threads keep scaling to about ten.
-* Real-CUGAN is limited by the process stage: four process threads reach
-  roughly 98% of eight, and extra save threads do nothing.
+* Real-CUGAN is limited by both stages: eight process threads per GPU keep the
+  cards busy, and the PNG encoder needs roughly a quarter of the logical cores
+  to keep up.  The earlier four/four split came from 12-60 frame runs whose
+  startup hid the encoder bottleneck.
 
 RIFE has no tile option, so its process count also has to fit the frame in
 VRAM.  With roughly 190 bytes per pixel and 60 MB per in-flight frame, 8K
@@ -31,11 +34,18 @@ JOBS_PATTERN = re.compile(
 # Also accepts an empty string so a QLineEdit can be cleared while editing.
 JOBS_INPUT_PATTERN = r"^([1-9]\d*:[1-9]\d*(,[1-9]\d*)*:[1-9]\d*)?$"
 
-REALCUGAN_PROC_LIMIT = 4
+REALCUGAN_PROC_LIMIT = 8
+REALCUGAN_SAVE_LIMIT = 16
 REALCUGAN_TILE_STEPS = (400, 384, 320, 256, 192, 128, 96, 64)
+# Without exact seam correction the smaller tile is faster and uses much less
+# memory; 320 and above were slower in the 5080 measurements.
+REALCUGAN_FAST_TILE_STEPS = (256, 192, 128, 96, 64)
 # Peak VRAM per in-flight frame is about 6.3 kB per tile pixel, so
 # tile * tile * process * 6.3 kB is a good upper bound for the tile buffers.
 REALCUGAN_TILE_KB_PER_PIXEL = 6.3
+# Measured per-process overhead beyond the tile buffers: about 8 MB at 720p
+# and 31 MB at 4K.  Keep a little headroom for the input/output frames.
+REALCUGAN_PROC_OVERHEAD_MB = 32.0
 REALCUGAN_VRAM_RATIO = 0.85
 REALCUGAN_VRAM_RESERVE_MB = 512.0
 RIFE_PROC_LIMIT = 2
@@ -138,23 +148,46 @@ def realcugan_tile_mb(tile: int, process: int) -> float:
     return REALCUGAN_TILE_KB_PER_PIXEL * tile * tile * process / 1024
 
 
-def _realcugan_tile(process: int, vram_mb: int | None) -> int:
+def realcugan_process_threads(
+    vram_mb: int | None,
+    tile: int = 256,
+    limit: int = REALCUGAN_PROC_LIMIT,
+) -> int:
+    """Frames each GPU can keep in flight without exhausting VRAM.
+
+    The pipeline kept improving up to eight in-flight frames on the 5080s at
+    720p, 1080p and 4K; ten and twelve were flat or noise, so eight is the
+    ceiling.  Small cards lower it instead of shrinking the tile, which would
+    make the GPU work on ever smaller pieces.  Unknown memory keeps the old
+    four, because ncnn then picks a tile we cannot fit against.
+
+    limit lets a CPU-bound machine stay at four: on sixteen threads save=4
+    capped the pipeline at 11.5 fps and process 8 was no faster than four.
+    """
+    if not vram_mb:
+        return 4
+    budget = vram_mb * REALCUGAN_VRAM_RATIO - REALCUGAN_VRAM_RESERVE_MB - 60
+    per_frame = realcugan_tile_mb(tile, 1) + REALCUGAN_PROC_OVERHEAD_MB
+    return max(1, min(limit, int(budget // per_frame)))
+
+
+def _realcugan_tile(process: int, vram_mb: int | None, syncgap: int) -> int:
     if not vram_mb:
         return 0
     budget = vram_mb * REALCUGAN_VRAM_RATIO - REALCUGAN_VRAM_RESERVE_MB - 60
-    for tile in REALCUGAN_TILE_STEPS:
+    steps = REALCUGAN_TILE_STEPS if syncgap == 1 else REALCUGAN_FAST_TILE_STEPS
+    for tile in steps:
         if realcugan_tile_mb(tile, process) <= budget:
             return tile
-    return REALCUGAN_TILE_STEPS[-1]
+    return steps[-1]
 
 
-def realcugan_tile_sizes(jobs: str, vram_mb) -> list[int]:
-    """One tile per selected GPU, fitting that GPU's VRAM and process count.
+def realcugan_tile_sizes(jobs: str, vram_mb, syncgap: int = 2) -> list[int]:
+    """One tile per GPU, fitting the VRAM, process count and seam mode.
 
-    Returns 0 for a GPU whose memory is unknown, which lets ncnn pick its own
-    tile for that device.  Tiles larger than 400 px only cost memory without
-    getting faster, so the ladder starts there and steps down instead of
-    growing.
+    The default rough correction is fastest with a 256 px tile; the exact mode
+    prefers 400 px, which was the fastest setting there.  Returns 0 for a GPU
+    whose memory is unknown, which lets ncnn pick its own tile.
     """
     parsed = parse_jobs(jobs)
     if parsed is None:
@@ -164,24 +197,77 @@ def realcugan_tile_sizes(jobs: str, vram_mb) -> list[int]:
     if len(process) != len(vrams):
         raise JobCountError(len(process), len(vrams))
     return [
-        _realcugan_tile(count, vram) for count, vram in zip(process, vrams)
+        _realcugan_tile(count, vram, syncgap)
+        for count, vram in zip(process, vrams)
     ]
 
 
+def realcugan_load_threads(cores: int | None = None, gpus: int = 1) -> int:
+    """Global decoder threads: one per two GPUs, at least one.
+
+    Two cards were fine with one; three or four get two so the shared input
+    queue has a second decoder.  Above six cards the CPUs usually become the
+    limit before the decoder does.
+    """
+    return max(1, (max(1, gpus) + 1) // 2)
+
+
+def realcugan_save_threads(cores: int | None = None, gpus: int = 1) -> int:
+    """Threads for encoding Real-CUGAN output images.
+
+    Encoding is per output frame, so the shared pool is the stage that limits
+    a small CPU.  Four threads capped a 16-thread machine at 11.5 fps; eight
+    reached 18.9 and sixteen 19.6, so use half the logical cores with a floor
+    of four and a ceiling of sixteen.  Extra cards multiply the frame rate, so
+    add eight threads per card above two, capped at half the cores and twice
+    the single-machine limit.
+    """
+    total = _core_count(cores)
+    if total <= 2:
+        base = 1
+    elif total < 8:
+        base = 2
+    else:
+        base = min(REALCUGAN_SAVE_LIMIT, max(4, round(total * 0.5)))
+    if gpus <= 2:
+        return base
+    target = max(base, 8 * gpus)
+    return min(target, max(base, total // 2), 2 * REALCUGAN_SAVE_LIMIT)
+
+
 def auto_jobs(
-    cpu_mode: bool = False, cores: int | None = None, gpus: int = 1
+    cpu_mode: bool = False,
+    cores: int | None = None,
+    gpus: int = 1,
+    vram_mb=None,
+    tile: int = 256,
 ) -> str:
     """Automatic split for Real-CUGAN.
 
-    Four process threads saturate the network pipeline; more mostly multiply
-    VRAM because every in-flight frame gets its own tile buffers.  The save
-    stage never became the bottleneck in the single-GPU measurements, so it
-    stays at two; load and save are global when several GPUs are selected.
+    Process threads are GPU workers, but there is no point having more slots
+    than the encoder can drain: on a 16-thread machine save=4 capped the
+    pipeline and process 8 was no faster than four.  Keep at most eight per
+    card, at least four unless memory is smaller, and never more than the save
+    pool.  Memory caps the count on small cards too.  load and save remain
+    global pools, so they grow only slightly with the GPU count: one decoder
+    per two cards and eight encoder threads per card above two.
     """
     total = _core_count(cores)
-    process = min(REALCUGAN_PROC_LIMIT, max(1, total - 1))
-    save = 2 if total >= 2 else 1
-    return _format_jobs([process] * max(1, gpus), save)
+    vrams = _vram_list(vram_mb)
+    if vram_mb is None:
+        vrams = [None] * max(1, gpus)
+    else:
+        gpus = len(vrams)
+    save = realcugan_save_threads(total, gpus)
+    if cpu_mode:
+        process = [max(1, min(4, total // 2))]
+    else:
+        limit = min(REALCUGAN_PROC_LIMIT, max(4, save))
+        process = [
+            realcugan_process_threads(vram, tile, limit) for vram in vrams
+        ]
+    load = realcugan_load_threads(total, gpus)
+    return _format_jobs(process, save, load)
 
 
 def rife_auto_jobs(
@@ -218,6 +304,7 @@ def resolve_jobs(
     tool: str = "realcugan",
     pixels: int | None = None,
     vram_mb=None,
+    tile: int = 256,
 ) -> str:
     """Return the value to pass to -j, raising ValueError for bad input."""
     text = (value or "").strip()
@@ -225,7 +312,7 @@ def resolve_jobs(
     if not text or text.lower() == "auto":
         if tool == "rife":
             return rife_auto_jobs(cpu_mode, pixels=pixels, vram_mb=vrams)
-        return auto_jobs(cpu_mode, gpus=len(vrams))
+        return auto_jobs(cpu_mode, gpus=len(vrams), vram_mb=vrams, tile=tile)
     parsed = parse_jobs(text)
     assert parsed is not None
     _load, process, _save = parsed

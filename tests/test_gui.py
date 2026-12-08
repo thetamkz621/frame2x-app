@@ -168,7 +168,7 @@ def test_realcugan_choices_follow_the_model(app, tmp_path, monkeypatch):
             "2",
             "3",
         ]
-        assert syncgap.currentData() == "3"
+        assert syncgap.currentData() == "2"
         jobs = item._param_editors["jobs"]
         assert jobs.text() == ""
         assert jobs.placeholderText() == "自动"
