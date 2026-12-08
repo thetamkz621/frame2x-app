@@ -182,6 +182,16 @@ QLineEdit, QComboBox {
 }
 QLineEdit:disabled, QComboBox:disabled { color: @disabled_text; background: @panel; }
 QLineEdit:focus, QComboBox:focus { border-color: @focus_border; }
+QScrollArea#gpuDeviceList {
+    background: @field_bg; border: 1px solid @field_border; border-radius: 3px;
+}
+QScrollArea#gpuDeviceList > QWidget > QWidget { background: transparent; }
+QScrollArea#gpuDeviceList QScrollBar:vertical {
+    background: @field_bg; width: 10px; margin: 2px 1px 2px 0;
+}
+QScrollArea#gpuDeviceList QScrollBar::handle:vertical {
+    background: @scroll_handle; min-height: 24px; border-radius: 4px;
+}
 QComboBox QAbstractItemView {
     background: @field_bg; color: @text; border: 1px solid @field_border; outline: 0;
     selection-background-color: @selection_bg; selection-color: @selection_text;

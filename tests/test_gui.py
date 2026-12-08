@@ -13,6 +13,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
+    QLabel,
     QLineEdit,
     QMessageBox,
     QPushButton,
@@ -1704,3 +1705,40 @@ def test_gpu_selector_keeps_an_existing_multi_value(app):
     assert selector.is_multi()
     assert [box.isChecked() for _stored, box in selector._rows] == [True, True]
     assert selector._combo.isHidden()
+
+def test_gpu_selector_matches_field_width_and_aligns_rows(app):
+    from frame2x.gui.gpu_selector import GpuSelector
+
+    def selector_for(count: int) -> GpuSelector:
+        choices = [("自动", "auto"), ("CPU", "cpu")] + [
+            (f"{index}:  Intel(R) Arc(tm) B580 Graphics (BMG G21)", str(index))
+            for index in range(count)
+        ]
+        selector = GpuSelector(choices, ("auto", "cpu"), "auto", False)
+        selector.resize(244, 100)
+        selector.show()
+        app.processEvents()
+        selector.set_multi(True, seed_all=True)
+        app.processEvents()
+        return selector
+
+    two = selector_for(2)
+    try:
+        assert two.width() == 244
+        assert two._combo.width() == 244
+        assert two._scroll.width() == 244
+        assert two._scroll.widget().width() == two._scroll.viewport().width()
+        box = two._rows[0][1]
+        label = box.parentWidget().findChild(QLabel)
+        assert label is not None
+        assert box.geometry().top() == label.geometry().top()
+    finally:
+        two.close()
+
+    many = selector_for(8)
+    try:
+        assert many._scroll.verticalScrollBar().isVisible()
+        assert many._scroll.width() == 244
+        assert many._scroll.widget().width() == many._scroll.viewport().width()
+    finally:
+        many.close()

@@ -22,7 +22,6 @@ from PySide6.QtWidgets import (
 
 from . import node_text
 
-_CONTENT_WIDTH = 214
 _MAX_HEIGHT = 120
 
 
@@ -50,6 +49,14 @@ class GpuSelector(QWidget):
         self._rows: list[tuple[str, QCheckBox]] = []
 
         self._combo = QComboBox()
+        self._combo.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+        )
+        self._combo.setMinimumContentsLength(0)
+        self._combo.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
+        )
+        self._combo.setMinimumWidth(0)
         for label, stored in self._choices:
             self._combo.addItem(node_text.translate(label), stored)
         self._combo.currentIndexChanged.connect(self._on_combo)
@@ -64,7 +71,10 @@ class GpuSelector(QWidget):
         ]
 
         content = QWidget()
-        content.setFixedWidth(_CONTENT_WIDTH)
+        content.setMinimumWidth(0)
+        content.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred
+        )
         rows = QVBoxLayout(content)
         rows.setContentsMargins(0, 0, 0, 0)
         rows.setSpacing(2)
@@ -76,6 +86,9 @@ class GpuSelector(QWidget):
             box = QCheckBox()
             label = _ClickableLabel(display)
             label.setWordWrap(True)
+            label.setAlignment(
+                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop
+            )
             label.setCursor(Qt.CursorShape.PointingHandCursor)
             label.setSizePolicy(
                 QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred
@@ -91,14 +104,24 @@ class GpuSelector(QWidget):
         rows.addStretch(1)
 
         self._scroll = QScrollArea()
+        self._scroll.setObjectName("gpuDeviceList")
         self._scroll.setWidgetResizable(True)
+        self._scroll.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
+        )
+        self._scroll.setMinimumWidth(0)
         self._scroll.setFrameShape(QFrame.Shape.NoFrame)
         self._scroll.setHorizontalScrollBarPolicy(
             Qt.ScrollBarPolicy.ScrollBarAlwaysOff
         )
         self._scroll.setWidget(content)
-        self._scroll.setStyleSheet("QScrollArea { background: transparent; border: none; }")
+        self._scroll.viewport().setAutoFillBackground(False)
+        content.setAutoFillBackground(False)
 
+        self.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred
+        )
+        self.setMinimumWidth(0)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
