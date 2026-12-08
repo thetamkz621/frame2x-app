@@ -32,23 +32,6 @@ from ..core.settings import (
 from .translations import LANGUAGES
 
 
-def _devices_text(devices: list[int]) -> str:
-    return ", ".join(str(device) for device in devices)
-
-
-def _parse_devices(text: str) -> list[int]:
-    result: list[int] = []
-    for chunk in text.replace("，", ",").split(","):
-        for part in chunk.split():
-            try:
-                device = int(part)
-            except ValueError:
-                continue
-            if device not in result:
-                result.append(device)
-    return result
-
-
 class SettingsDialog(QDialog):
     """Edit the persisted settings and save them atomically."""
 
@@ -229,11 +212,7 @@ class SettingsDialog(QDialog):
         self.cpu_spin = QSpinBox()
         self.cpu_spin.setRange(1, 64)
         self.cpu_spin.setValue(max(1, self._original.runtime.cpu_workers))
-        form.addRow(self.tr("CPU 线程"), self.cpu_spin)
-
-        self.gpu_edit = QLineEdit(_devices_text(self._original.runtime.gpu_devices))
-        self.gpu_edit.setPlaceholderText(self.tr("留空自动；例如 0, 1"))
-        form.addRow(self.tr("GPU 设备"), self.gpu_edit)
+        form.addRow(self.tr("并发节点数"), self.cpu_spin)
 
         self.cache_spin = QSpinBox()
         self.cache_spin.setRange(0, 1_048_576)
@@ -259,7 +238,6 @@ class SettingsDialog(QDialog):
         note = QLabel(
             self.tr(
                 "缓存上限 0 表示关闭自动淘汰；历史保留 0 表示不按次数清理。"
-                "CPU 线程立即生效；GPU 设备设置暂未生效。"
             )
         )
         note.setWordWrap(True)
@@ -377,7 +355,6 @@ class SettingsDialog(QDialog):
             ),
             runtime=RuntimeSettings(
                 cpu_workers=self.cpu_spin.value(),
-                gpu_devices=_parse_devices(self.gpu_edit.text()),
                 cache_max_bytes=self.cache_spin.value() * 1024**2,
                 history_max_runs=self.history_spin.value(),
                 keep_runs=self.keep_spin.value(),

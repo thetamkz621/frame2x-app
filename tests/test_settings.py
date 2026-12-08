@@ -82,7 +82,6 @@ def test_missing_file_returns_defaults(tmp_path):
     assert settings.tool_root == ""
     assert settings.tools == ToolSettings()
     assert settings.runtime.cpu_workers == DEFAULT_CPU_WORKERS
-    assert settings.runtime.gpu_devices == []
     assert settings.runtime.cache_max_bytes == DEFAULT_CACHE_LIMIT_BYTES
     assert settings.runtime.history_max_runs == DEFAULT_MAX_RUNS
     assert settings.runtime.failure_max_entries == DEFAULT_MAX_ENTRIES
@@ -103,7 +102,6 @@ def test_round_trip_and_atomic_save(tmp_path):
         models=ModelSettings(rife="/opt/rife/rife-v4.6", realcugan="/opt/cugan/models-se"),
         runtime=RuntimeSettings(
             cpu_workers=6,
-            gpu_devices=[0, 1],
             cache_max_bytes=12345,
             history_max_runs=7,
             keep_runs=2,
@@ -119,7 +117,6 @@ def test_round_trip_and_atomic_save(tmp_path):
     assert payload["format"] == SETTINGS_FORMAT
     assert payload["version"] == SETTINGS_VERSION
     assert payload["tools"]["rife"] == "/opt/rife/rife-ncnn-vulkan"
-    assert payload["runtime"]["gpu_devices"] == [0, 1]
     assert store.load() == settings
     assert [item.name for item in tmp_path.iterdir()] == ["settings.json"]
 
@@ -145,7 +142,6 @@ def test_partial_payload_fills_defaults(tmp_path):
 
     assert settings.runtime.cpu_workers == 8
     assert settings.runtime.cache_max_bytes == DEFAULT_CACHE_LIMIT_BYTES
-    assert settings.runtime.gpu_devices == []
     assert settings.tools.rife == "/opt/rife"
     assert settings.models.rife == "/opt/rife/model"
     assert settings.ui.theme == DEFAULT_THEME
@@ -162,7 +158,6 @@ def test_invalid_values_fall_back_to_defaults(tmp_path):
                 "workspace": "   ",
                 "runtime": {
                     "cpu_workers": 0,
-                    "gpu_devices": ["0", 1, "bad", 0],
                     "cache_max_bytes": -1,
                     "history_max_runs": -1,
                     "keep_runs": -1,
@@ -179,7 +174,6 @@ def test_invalid_values_fall_back_to_defaults(tmp_path):
 
     assert settings.workspace is None
     assert settings.runtime.cpu_workers == DEFAULT_CPU_WORKERS
-    assert settings.runtime.gpu_devices == [0, 1]
     assert settings.runtime.cache_max_bytes == DEFAULT_CACHE_LIMIT_BYTES
     assert settings.runtime.history_max_runs == DEFAULT_MAX_RUNS
     assert settings.runtime.keep_runs == 1

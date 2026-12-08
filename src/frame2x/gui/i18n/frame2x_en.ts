@@ -1838,232 +1838,222 @@ Common variables: {video} {frames_pattern} {audio} {ffmpeg}</translation>
 <context>
     <name>SettingsDialog</name>
     <message>
-        <location filename="../settings_dialog.py" line="69"/>
+        <location filename="../settings_dialog.py" line="52"/>
         <source>设置</source>
         <translation>Settings</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="76"/>
+        <location filename="../settings_dialog.py" line="59"/>
         <source>常规</source>
         <translation>General</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="77"/>
+        <location filename="../settings_dialog.py" line="60"/>
         <source>工具</source>
         <translation>Tools</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="78"/>
+        <location filename="../settings_dialog.py" line="61"/>
         <source>运行</source>
         <translation>Runtime</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="79"/>
+        <location filename="../settings_dialog.py" line="62"/>
         <source>关于</source>
         <translation>About</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="83"/>
+        <location filename="../settings_dialog.py" line="66"/>
         <source>取消</source>
         <translation>Cancel</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="85"/>
+        <location filename="../settings_dialog.py" line="68"/>
         <source>保存</source>
         <translation>Save</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="101"/>
+        <location filename="../settings_dialog.py" line="84"/>
         <source>工作区</source>
         <translation>Workspace</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="105"/>
+        <location filename="../settings_dialog.py" line="88"/>
         <source>选择工作区</source>
         <translation>Choose workspace</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="112"/>
+        <location filename="../settings_dialog.py" line="95"/>
         <source>跟随系统</source>
         <translation>Follow system</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="116"/>
+        <location filename="../settings_dialog.py" line="99"/>
         <source>界面语言</source>
         <translation>Interface language</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="120"/>
+        <location filename="../settings_dialog.py" line="103"/>
         <source>留空使用平台默认目录。工作区、界面语言更改会在下次启动时生效；旧工作区的运行目录不会被自动迁移。</source>
         <translation>Leave empty to use the platform default. Workspace and interface language changes take effect on the next start; old run directories are not migrated.</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="128"/>
+        <location filename="../settings_dialog.py" line="111"/>
         <source>设置文件</source>
         <translation>Settings file</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="138"/>
+        <location filename="../settings_dialog.py" line="121"/>
         <source>工具根目录</source>
         <translation>Tool root</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="142"/>
+        <location filename="../settings_dialog.py" line="125"/>
         <source>选择工具根目录</source>
         <translation>Choose tool root</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="150"/>
+        <location filename="../settings_dialog.py" line="133"/>
         <source>选择 FFmpeg</source>
         <translation>Choose FFmpeg</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="157"/>
+        <location filename="../settings_dialog.py" line="140"/>
         <source>选择 FFprobe</source>
         <translation>Choose FFprobe</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="164"/>
+        <location filename="../settings_dialog.py" line="147"/>
         <source>选择 RIFE</source>
         <translation>Choose RIFE</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="173"/>
+        <location filename="../settings_dialog.py" line="156"/>
         <source>选择 Real-CUGAN</source>
         <translation>Choose Real-CUGAN</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="178"/>
+        <location filename="../settings_dialog.py" line="161"/>
         <source>RIFE 模型目录</source>
         <translation>RIFE model directory</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="182"/>
+        <location filename="../settings_dialog.py" line="165"/>
         <source>选择 RIFE 模型目录</source>
         <translation>Choose RIFE model directory</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="187"/>
+        <location filename="../settings_dialog.py" line="170"/>
         <source>Real-CUGAN 模型目录</source>
         <translation>Real-CUGAN model directory</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="191"/>
+        <location filename="../settings_dialog.py" line="174"/>
         <source>选择 Real-CUGAN 模型目录</source>
         <translation>Choose Real-CUGAN model directory</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="203"/>
+        <location filename="../settings_dialog.py" line="186"/>
         <source>留空表示自动搜索：环境变量、设置路径、工具根目录、应用/用户数据/当前目录下的 tools/，最后是 PATH。工具和模型不随应用分发。</source>
         <translation>Leave empty to search automatically: environment variables, settings paths, the tool root, tools/ under the application, user data and current directory, then PATH. Tools and models are not bundled with the application.</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="232"/>
-        <source>CPU 线程</source>
-        <translation>CPU threads</translation>
+        <location filename="../settings_dialog.py" line="215"/>
+        <source>并发节点数</source>
+        <translation>Concurrent nodes</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="235"/>
-        <source>留空自动；例如 0, 1</source>
-        <translation>Leave empty for automatic; e.g. 0, 1</translation>
-    </message>
-    <message>
-        <location filename="../settings_dialog.py" line="236"/>
-        <source>GPU 设备</source>
-        <translation>GPU devices</translation>
-    </message>
-    <message>
-        <location filename="../settings_dialog.py" line="242"/>
+        <location filename="../settings_dialog.py" line="221"/>
         <source>缓存上限</source>
         <translation>Cache limit</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="247"/>
+        <location filename="../settings_dialog.py" line="226"/>
         <source>历史保留次数</source>
         <translation>History runs kept</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="252"/>
+        <location filename="../settings_dialog.py" line="231"/>
         <source>运行目录保留数</source>
         <translation>Run directories kept</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="257"/>
+        <location filename="../settings_dialog.py" line="236"/>
         <source>失败标记上限</source>
         <translation>Failure marker limit</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="261"/>
-        <source>缓存上限 0 表示关闭自动淘汰；历史保留 0 表示不按次数清理。CPU 线程立即生效；GPU 设备设置暂未生效。</source>
-        <translation>A cache limit of 0 disables automatic eviction; a history limit of 0 keeps all runs. CPU threads apply immediately; GPU device settings do not take effect yet.</translation>
+        <location filename="../settings_dialog.py" line="240"/>
+        <source>缓存上限 0 表示关闭自动淘汰；历史保留 0 表示不按次数清理。</source>
+        <translation>A cache limit of 0 disables automatic eviction; a history limit of 0 keeps all runs.</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="275"/>
+        <location filename="../settings_dialog.py" line="253"/>
         <source>设置文件：{}</source>
         <translation>Settings file: {}</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="276"/>
+        <location filename="../settings_dialog.py" line="254"/>
         <source>当前工作区：{}</source>
         <translation>Current workspace: {}</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="278"/>
+        <location filename="../settings_dialog.py" line="256"/>
         <source>外部工具与模型需单独安装，不随应用分发。</source>
         <translation>External tools and models must be installed separately and are not bundled.</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="279"/>
+        <location filename="../settings_dialog.py" line="257"/>
         <source>命令行可用 frame2x-run --check-env 检查解析结果。</source>
         <translation>Use frame2x-run --check-env to inspect the resolved paths.</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="292"/>
+        <location filename="../settings_dialog.py" line="270"/>
         <source>浏览…</source>
         <translation>Browse…</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="312"/>
+        <location filename="../settings_dialog.py" line="290"/>
         <source>自动搜索</source>
         <translation>Automatic search</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="313"/>
+        <location filename="../settings_dialog.py" line="291"/>
         <source>已找到</source>
         <translation>Found</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="314"/>
+        <location filename="../settings_dialog.py" line="292"/>
         <source>未找到</source>
         <translation>Not found</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="315"/>
+        <location filename="../settings_dialog.py" line="293"/>
         <source>个候选目录</source>
         <translation>candidate directories</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="316"/>
+        <location filename="../settings_dialog.py" line="294"/>
         <source>未找到 .param 模型</source>
         <translation>No .param models found</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="333"/>
+        <location filename="../settings_dialog.py" line="311"/>
         <source>RIFE 模型</source>
         <translation>RIFE model</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="334"/>
+        <location filename="../settings_dialog.py" line="312"/>
         <source>Real-CUGAN 模型</source>
         <translation>Real-CUGAN model</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="346"/>
+        <location filename="../settings_dialog.py" line="324"/>
         <source>；</source>
         <translation>; </translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="398"/>
+        <location filename="../settings_dialog.py" line="375"/>
         <source>保存设置失败</source>
         <translation>Failed to save settings</translation>
     </message>

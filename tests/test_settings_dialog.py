@@ -39,7 +39,6 @@ def test_dialog_saves_all_runtime_fields(app, tmp_path, monkeypatch):
     dialog.rife_models_edit.setText(str(tmp_path / "models"))
     dialog.cpu_spin.setValue(4)
     dialog.cache_spin.setValue(512)
-    dialog.gpu_edit.setText("0, 2, bad")
     dialog.history_spin.setValue(12)
     dialog.keep_spin.setValue(2)
     dialog.failure_spin.setValue(9)
@@ -53,7 +52,6 @@ def test_dialog_saves_all_runtime_fields(app, tmp_path, monkeypatch):
     assert loaded.tools.ffmpeg == str(tmp_path / "ffmpeg")
     assert loaded.models.rife == str(tmp_path / "models")
     assert loaded.runtime.cpu_workers == 4
-    assert loaded.runtime.gpu_devices == [0, 2]
     assert loaded.runtime.cache_max_bytes == 512 * 1024**2
     assert loaded.runtime.history_max_runs == 12
     assert loaded.runtime.keep_runs == 2

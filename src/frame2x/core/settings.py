@@ -66,20 +66,6 @@ def _integer(value: Any, default: int, minimum: int | None = None) -> int:
     return result
 
 
-def _int_list(value: Any) -> list[int]:
-    if not isinstance(value, list):
-        return []
-    result: list[int] = []
-    for item in value:
-        try:
-            number = int(item)
-        except (TypeError, ValueError):
-            continue
-        if number not in result:
-            result.append(number)
-    return result
-
-
 def _theme(value: Any) -> str:
     text = _text(value)
     return text if text in _THEMES else DEFAULT_THEME
@@ -128,7 +114,6 @@ class ModelSettings:
 @dataclass
 class RuntimeSettings:
     cpu_workers: int = DEFAULT_CPU_WORKERS
-    gpu_devices: list[int] = field(default_factory=list)
     cache_max_bytes: int = DEFAULT_CACHE_LIMIT_BYTES
     history_max_runs: int = DEFAULT_MAX_RUNS
     keep_runs: int = DEFAULT_KEEP_RUNS
@@ -137,7 +122,6 @@ class RuntimeSettings:
     def to_dict(self) -> dict[str, Any]:
         return {
             "cpu_workers": self.cpu_workers,
-            "gpu_devices": list(self.gpu_devices),
             "cache_max_bytes": self.cache_max_bytes,
             "history_max_runs": self.history_max_runs,
             "keep_runs": self.keep_runs,
@@ -149,7 +133,6 @@ class RuntimeSettings:
         data = payload if isinstance(payload, dict) else {}
         return cls(
             cpu_workers=_integer(data.get("cpu_workers"), DEFAULT_CPU_WORKERS, 1),
-            gpu_devices=_int_list(data.get("gpu_devices")),
             cache_max_bytes=_integer(data.get("cache_max_bytes"), DEFAULT_CACHE_LIMIT_BYTES, 0),
             history_max_runs=_integer(data.get("history_max_runs"), DEFAULT_MAX_RUNS, 0),
             keep_runs=_integer(data.get("keep_runs"), DEFAULT_KEEP_RUNS, 0),
