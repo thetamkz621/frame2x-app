@@ -851,6 +851,26 @@ class WorkflowGraph:
 
     def save(self, path: str | Path) -> Path:
         target = Path(path).expanduser().resolve()
+        previous_revision = 0
+        previous_digest: str | None = None
+        if target.is_file():
+            try:
+                previous = WorkflowGraph.from_dict(
+                    json.loads(target.read_text(encoding="utf-8"))
+                )
+            except (OSError, ValueError, GraphError):
+                pass
+            else:
+                previous_revision = previous.revision
+                previous_digest = previous.digest()
+        current_digest = self.digest()
+        if previous_digest is None:
+            if self.revision <= 0:
+                self.revision = 1
+        elif current_digest != previous_digest:
+            self.revision = max(self.revision, previous_revision) + 1
+        else:
+            self.revision = max(self.revision, previous_revision)
         backup_if_older(target, FORMAT_VERSION)
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(json.dumps(self.to_dict(), ensure_ascii=False, indent=2), encoding="utf-8")

@@ -268,7 +268,8 @@ def test_scheduler_writes_records_with_provenance_and_cache_paths(tmp_path):
     upstream = next(record for record in first.records if record.node_id == "a")
     assert upstream.definition_version == 2
     assert upstream.variant == "preview"
-    assert upstream.resources["gpu_slots"] == 1
+    assert upstream.requested_resources["gpu_slots"] == 1
+    assert upstream.actual_resources["gpu_slots"] == 1
     assert upstream.chunk is None
     downstream = next(record for record in first.records if record.node_id == "b")
     assert downstream.inputs["in"]["node_id"] == "a"
@@ -403,7 +404,8 @@ def test_history_round_trips_resource_and_chunk_metadata(tmp_path):
         node_type="chunked",
         label="Chunked",
         state="succeeded",
-        resources={"gpu_slots": 1, "gpu_device": "0"},
+        requested_resources={"gpu_slots": 1, "gpu_device": "0"},
+        actual_resources={"gpu_slots": 1, "gpu_device": "0"},
         chunk={"index": 1, "start_frame": 100, "end_frame": 200, "overlap": 1},
     )
     history = RunHistory(
@@ -419,10 +421,46 @@ def test_history_round_trips_resource_and_chunk_metadata(tmp_path):
     loaded = store.load("chunked-run")
 
     assert loaded is not None
-    assert loaded.records[0].resources == {"gpu_slots": 1, "gpu_device": "0"}
+    assert loaded.records[0].requested_resources == {
+        "gpu_slots": 1,
+        "gpu_device": "0",
+    }
+    assert loaded.records[0].actual_resources == {
+        "gpu_slots": 1,
+        "gpu_device": "0",
+    }
     assert loaded.records[0].chunk == {
         "index": 1,
         "start_frame": 100,
         "end_frame": 200,
         "overlap": 1,
     }
+
+
+def test_history_v3_resources_migrate_to_requested_and_actual(tmp_path):
+    payload = {
+        "format": "frame2x.history",
+        "version": 3,
+        "run_id": "v3",
+        "state": "succeeded",
+        "started_at": 1.0,
+        "ended_at": 2.0,
+        "records": [
+            {
+                "node_id": "n",
+                "node_type": "gpu",
+                "label": "GPU",
+                "state": "succeeded",
+                "resources": {"gpu_slots": 1},
+            }
+        ],
+    }
+    path = tmp_path / "history" / "v3.json"
+    path.parent.mkdir()
+    path.write_text(json.dumps(payload), encoding="utf-8")
+
+    loaded = HistoryStore(tmp_path).load("v3")
+
+    assert loaded is not None
+    assert loaded.records[0].requested_resources == {"gpu_slots": 1}
+    assert loaded.records[0].actual_resources == {}

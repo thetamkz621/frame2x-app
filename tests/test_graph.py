@@ -294,3 +294,22 @@ def test_definition_versions_resolve_exact_registered_contracts():
     assert graph.definition_for("versioned", registry, node.definition_version) is v1
     node.definition_version = 3
     assert graph.validate(registry)
+
+
+def test_save_increments_revision_only_when_execution_graph_changes(tmp_path):
+    graph = WorkflowGraph()
+    node = graph.add_node("task", parameters={"quality": 1})
+    path = tmp_path / "workflow.json"
+
+    graph.save(path)
+    assert graph.revision == 1
+
+    graph.save(path)
+    assert graph.revision == 1
+
+    node.parameters["quality"] = 2
+    graph.save(path)
+    assert graph.revision == 2
+
+    loaded = WorkflowGraph.load(path)
+    assert loaded.revision == 2

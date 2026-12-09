@@ -24,9 +24,35 @@ from .registry import NodeDefinition
 from .settings import DEFAULT_MAX_RUNS, load_quiet
 
 HISTORY_FORMAT = "frame2x.history"
-HISTORY_VERSION = 3
+HISTORY_VERSION = 4
 HISTORY_DIRNAME = "history"
-register_format(HISTORY_FORMAT, HISTORY_VERSION, {1: identity, 2: identity}, "执行历史")
+
+
+def history_v3_to_v4(payload: dict[str, Any]) -> dict[str, Any]:
+    """Split the old generic resources field into requested/actual."""
+    result = dict(payload)
+    records = []
+    for raw in payload.get("records") or []:
+        if not isinstance(raw, dict):
+            records.append(raw)
+            continue
+        record = dict(raw)
+        resources = record.pop("resources", {})
+        record.setdefault(
+            "requested_resources", resources if isinstance(resources, dict) else {}
+        )
+        record.setdefault("actual_resources", {})
+        records.append(record)
+    result["records"] = records
+    return result
+
+
+register_format(
+    HISTORY_FORMAT,
+    HISTORY_VERSION,
+    {1: identity, 2: identity, 3: history_v3_to_v4},
+    "执行历史",
+)
 
 AVAILABLE = "available"
 RELEASED = "released"
@@ -134,7 +160,8 @@ class ExecutionRecord:
     cache_key: str = ""
     definition_version: int = 1
     variant: str = ""
-    resources: dict[str, Any] = field(default_factory=dict)
+    requested_resources: dict[str, Any] = field(default_factory=dict)
+    actual_resources: dict[str, Any] = field(default_factory=dict)
     chunk: dict[str, Any] | None = None
     parameters: dict[str, Any] = field(default_factory=dict)
     inputs: dict[str, Any] = field(default_factory=dict)
@@ -153,7 +180,8 @@ class ExecutionRecord:
             "cache_key": self.cache_key,
             "definition_version": self.definition_version,
             "variant": self.variant,
-            "resources": self.resources,
+            "requested_resources": self.requested_resources,
+            "actual_resources": self.actual_resources,
             "chunk": self.chunk,
             "parameters": self.parameters,
             "inputs": self.inputs,
@@ -174,7 +202,10 @@ class ExecutionRecord:
             cache_key=str(payload.get("cache_key", "")),
             definition_version=max(1, int(payload.get("definition_version", 1) or 1)),
             variant=str(payload.get("variant", "")),
-            resources=dict(payload.get("resources") or {}),
+            requested_resources=dict(
+                payload.get("requested_resources", payload.get("resources")) or {}
+            ),
+            actual_resources=dict(payload.get("actual_resources") or {}),
             chunk=(
                 dict(payload["chunk"])
                 if isinstance(payload.get("chunk"), dict)
@@ -201,6 +232,7 @@ class RunHistory:
     error: str = ""
     app_version: str = APP_VERSION
     workflow_id: str = ""
+    workflow_revision: int = 0
     graph_digest: str = ""
 
     @property
@@ -218,6 +250,7 @@ class RunHistory:
             "error": self.error,
             "app_version": self.app_version,
             "workflow_id": self.workflow_id,
+            "workflow_revision": self.workflow_revision,
             "graph_digest": self.graph_digest,
             "records": [record.to_dict() for record in self.records],
         }
@@ -239,6 +272,9 @@ class RunHistory:
                 error=str(payload.get("error", "")),
                 app_version=str(payload.get("app_version", "")),
                 workflow_id=str(payload.get("workflow_id", "")),
+                workflow_revision=max(
+                    0, int(payload.get("workflow_revision", 0) or 0)
+                ),
                 graph_digest=str(payload.get("graph_digest", "")),
                 records=[
                     ExecutionRecord.from_dict(item)

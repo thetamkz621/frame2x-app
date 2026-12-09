@@ -209,6 +209,7 @@ class Scheduler:
         started_wall = time.time()
         self._run_id = time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:4]
         workflow_id = graph.workflow_id
+        workflow_revision = graph.revision
         workflow_digest = graph.digest()
         workspace = (self.workspace or default_workspace()).resolve()
         history_store = (
@@ -281,7 +282,12 @@ class Scheduler:
                 "inputs": {},
                 "definition_version": node.definition_version,
                 "variant": node.variant,
-                "resources": definition.resources.to_dict(),
+                "requested_resources": definition.resources.to_dict(),
+                "actual_resources": {
+                    "cpu_slots": max(1, definition.resources.cpu_slots),
+                    "gpu_slots": max(0, definition.resources.gpu_slots),
+                    "gpu_device": "",
+                },
                 "chunk": None,
             }
             self.hooks.state(node_id, NodeState.QUEUED, tr("等待执行"))
@@ -304,6 +310,7 @@ class Scheduler:
                     contexts,
                     subset,
                     workflow_id,
+                    workflow_revision,
                     workflow_digest,
                 )
                 history_store.save(history, final=False)
@@ -621,6 +628,7 @@ class Scheduler:
                     contexts,
                     subset,
                     workflow_id,
+                    workflow_revision,
                     workflow_digest,
                 )
                 history_path = history_store.save(history)
@@ -651,6 +659,7 @@ class Scheduler:
         contexts: dict[str, dict],
         subset: WorkflowGraph,
         workflow_id: str,
+        workflow_revision: int,
         graph_digest: str,
     ) -> RunHistory:
         executions: list[ExecutionRecord] = []
@@ -701,7 +710,10 @@ class Scheduler:
                         1, int(context.get("definition_version", 1) or 1)
                     ),
                     variant=str(context.get("variant", "")),
-                    resources=dict(context.get("resources") or {}),
+                    requested_resources=dict(
+                        context.get("requested_resources") or {}
+                    ),
+                    actual_resources=dict(context.get("actual_resources") or {}),
                     chunk=(
                         dict(context["chunk"])
                         if isinstance(context.get("chunk"), dict)
@@ -720,6 +732,7 @@ class Scheduler:
             records=executions,
             error=error,
             workflow_id=workflow_id,
+            workflow_revision=workflow_revision,
             graph_digest=graph_digest,
         )
 
