@@ -4,7 +4,6 @@ from __future__ import annotations
 
 ENGLISH: dict[str, str] = {
     "调度器已在运行，不能同时启动第二次运行": "The scheduler is already running; a second run cannot start.",
-    "清理过期失败标记失败: {}": "Failed to prune stale failure markers: {}",
     "工作流中没有可执行的节点": "The workflow has no executable nodes.",
     "运行目标不存在: {}": "Run target does not exist: {}",
     "工作流包含指向不存在节点的连接": "The workflow contains connections to missing nodes.",
@@ -13,7 +12,7 @@ ENGLISH: dict[str, str] = {
     "等待执行": "Queued",
     "写入运行中历史失败: {}": "Failed to write in-progress history: {}",
     "写入失败标记失败: {}": "Failed to write failure marker: {}",
-    "清除失败标记失败: {}": "Failed to clear failure marker: {}",
+    "迁移旧失败标记失败: {}": "Failed to migrate legacy failure markers: {}",
     "已取消": "Cancelled",
     "上游失败，已阻断": "Upstream failed; blocked",
     "上游节点 {} 没有可用输出": "Upstream node {} has no usable output",
@@ -172,7 +171,6 @@ ENGLISH: dict[str, str] = {
     "工作流": "Workflow",
     "节点组预设": "Node group preset",
     "执行历史": "Execution history",
-    "失败标记": "Failure marker",
     "设置": "Settings",
     "输入": "Input",
     "输出": "Output",

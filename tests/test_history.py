@@ -230,6 +230,7 @@ def test_scheduler_writes_records_with_provenance_and_cache_paths(tmp_path):
     assert downstream.inputs["in"]["node_id"] == "a"
     assert downstream.inputs["in"]["artifact_id"].startswith(report.run_id)
     assert all(record.artifacts for record in first.records)
+    assert all(record.cache_key for record in first.records)
 
     calls.clear()
     second = Scheduler(registry=registry, workspace=tmp_path).run(graph)
@@ -237,6 +238,9 @@ def test_scheduler_writes_records_with_provenance_and_cache_paths(tmp_path):
     cached = store.load(second.run_id)
     assert cached is not None
     assert all(record.cached for record in cached.records)
+    assert [record.cache_key for record in cached.records] == [
+        record.cache_key for record in first.records
+    ]
     assert all(record.artifacts[0].status == AVAILABLE for record in cached.records)
 
 

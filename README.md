@@ -153,9 +153,8 @@ frame2x-run      # 无界面运行工作流
 
 每次运行还会在 `history/<run-id>.json` 记录节点参数快照、输入来源和产物状态，默认
 保留最近 100 次（`FRAME2X_HISTORY_MAX_RUNS` 可调）。「运行 → 执行历史…」可查看；
-`frame2x-run --no-history` 关闭写入。失败缓存键记录在 `state/failures.json`，用于阻止
-旧缓存回退，直到清除失败状态或节点成功重跑；缓存条目消失后标记会在启动/下次运行时
-自动清理，文件最多保留 500 条。
+`frame2x-run --no-history` 关闭写入。失败标记写在对应缓存条目的 `failed.json` 中，
+用于阻止旧缓存回退，直到清除失败状态或节点成功重跑；标记随缓存条目一起淘汰或清理。
 
 节点组预设从 `FRAME2X_GROUP_PRESETS`、软件内置 `presets/groups/` 和工作区 `groups/`
 读取；「编辑」菜单提供创建、解散、另存为预设和添加预设。添加菜单只列预设，不列当前

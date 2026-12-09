@@ -23,8 +23,8 @@ from frame2x import (
     nodes,  # noqa: F401
     vulkan,
 )
+from frame2x.core.cache import OutputCache
 from frame2x.core.data import FrameSequence, VideoData
-from frame2x.core.failures import FailureStore
 from frame2x.core.graph import (
     GROUP_INPUT_NODE,
     GROUP_OUTPUT_NODE,
@@ -1604,17 +1604,51 @@ def test_reset_failure_state_clears_persisted_markers(app, tmp_path):
     window = MainWindow()
     try:
         window.workspace = tmp_path
-        FailureStore(tmp_path).mark("key", "node", "Node", "boom")
+        marker = tmp_path / "cache" / "key" / "manifest.json"
+        marker.parent.mkdir(parents=True)
+        marker.write_text("{}", encoding="utf-8")
+        OutputCache(tmp_path).mark_failed("key", "node", "Node", "boom")
         window._last_report = None
         window._update_failure_actions()
         assert window.action_reset_failed.isEnabled()
         assert not window.action_retry_failed.isEnabled()
 
         window.reset_failure_state()
-        assert FailureStore(tmp_path).count() == 0
+        assert OutputCache(tmp_path).failed_count() == 0
         assert not window.action_reset_failed.isEnabled()
     finally:
         close_window(window)
+
+def test_reset_failure_state_clears_only_the_branch_cache_keys(app, tmp_path):
+    window = MainWindow()
+    try:
+        window.workspace = tmp_path
+        for key in ("branch-key", "other-key"):
+            marker = tmp_path / "cache" / key / "manifest.json"
+            marker.parent.mkdir(parents=True)
+            marker.write_text("{}", encoding="utf-8")
+            OutputCache(tmp_path).mark_failed(key, key, key, "boom")
+        by_type = {node.type: node.id for node in window.canvas.root_graph.nodes.values()}
+        split = by_type["frame_extract"]
+        encode = by_type["encode_video"]
+        window._last_report = RunReport(
+            run_id="r1",
+            state="failed",
+            records={
+                split: NodeRecord(split, "视频拆分", NodeState.FAILED, "boom", cache_key="branch-key"),
+                encode: NodeRecord(encode, "视频编码", NodeState.FAILED, "boom", cache_key="other-key"),
+            },
+            outputs={},
+            run_dir=Path("/tmp"),
+        )
+
+        window.reset_failure_state(split)
+
+        remaining = OutputCache(tmp_path).failed_entries()
+        assert set(remaining) == {"other-key"}
+    finally:
+        close_window(window)
+
 
 def test_gpu_selector_switches_between_combo_and_multi_list(app, monkeypatch):
     devices = (

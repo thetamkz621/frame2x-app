@@ -31,7 +31,7 @@ from .artifacts import ArtifactRegistry, cleanup_old_runs, data_path
 from .cache import OutputCache, UncacheableError
 from .data import AudioData, FrameSequence, VideoData
 from .executor import ExecutionContext, ExecutionError, NodeCancelled
-from .failures import FailureStore
+from .failures import migrate_legacy_failures
 from .graph import GraphError, WorkflowGraph
 from .groups import expand_workflow
 from .history import ExecutionRecord, HistoryStore, RunHistory, artifact_for_output
@@ -62,6 +62,7 @@ class NodeRecord:
     state: NodeState = NodeState.IDLE
     message: str = ""
     error: str = ""
+    cache_key: str = ""
     outputs: dict = field(default_factory=dict)
     started_at: float | None = None
     ended_at: float | None = None
@@ -209,12 +210,10 @@ class Scheduler:
         history_store = (
             HistoryStore(workspace, self.history_limit) if self.record_history else None
         )
-        failure_store = FailureStore(workspace)
         try:
-            failure_store.prune()
+            migrate_legacy_failures(workspace)
         except OSError as exc:
-            self.hooks.emit_log("", tr("缓存"), tr("清理过期失败标记失败: {}", exc))
-        failed_keys = failure_store.keys()
+            self.hooks.emit_log("", tr("缓存"), tr("迁移旧失败标记失败: {}", exc))
         targets = list(targets or graph.terminal_nodes())
         if not targets:
             raise GraphError(tr("工作流中没有可执行的节点"))
@@ -326,19 +325,11 @@ class Scheduler:
             if not key:
                 return
             try:
-                failure_store.mark(key, node_id, label, reason)
+                cache.mark_failed(
+                    key, node_id, label, reason, run_id=self._run_id
+                )
             except OSError as exc:
                 self.hooks.emit_log("", tr("缓存"), tr("写入失败标记失败: {}", exc))
-            failed_keys.add(key)
-
-        def clear_failure(key: str) -> None:
-            if not key or key not in failed_keys:
-                return
-            try:
-                failure_store.clear_keys([key])
-            except OSError as exc:
-                self.hooks.emit_log("", tr("缓存"), tr("清除失败标记失败: {}", exc))
-            failed_keys.discard(key)
 
         cache = OutputCache(
             workspace,
@@ -429,7 +420,9 @@ class Scheduler:
                         if cacheable and all(input_keys.values())
                         else ""
                     )
-                    blocked_by_failure = bool(key and key in failed_keys)
+                    record.cache_key = key
+                    failure = cache.failure(key) if key else None
+                    blocked_by_failure = failure is not None
                     if blocked_by_failure:
                         self.hooks.emit_log(
                             node_id,
@@ -557,7 +550,11 @@ class Scheduler:
                         propagate_blocked(node_id)
                     else:
                         record.outputs = result or {}
-                        clear_failure(node_keys.get(node_id, ""))
+                        if not cache.enabled:
+                            try:
+                                cache.clear_failed(node_keys.get(node_id, ""))
+                            except OSError:
+                                pass
                         _register_outputs(artifacts, definition, record.outputs)
                         outputs[node_id] = record.outputs
                         record.state = NodeState.SUCCEEDED
@@ -676,6 +673,7 @@ class Scheduler:
                     error=record.error,
                     duration=record.elapsed,
                     cached=record.state == NodeState.CACHED,
+                    cache_key=record.cache_key,
                     parameters=parameters,
                     inputs=inputs,
                     artifacts=artifacts,

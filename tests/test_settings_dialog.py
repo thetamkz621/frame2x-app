@@ -14,7 +14,6 @@ from frame2x.core.settings import (
     DEFAULT_CACHE_LIMIT_BYTES,
     DEFAULT_CPU_WORKERS,
     DEFAULT_KEEP_RUNS,
-    DEFAULT_MAX_ENTRIES,
     DEFAULT_MAX_RUNS,
     PerformanceSettings,
     Settings,
@@ -46,7 +45,6 @@ def test_dialog_saves_all_runtime_fields(app, tmp_path, monkeypatch):
     dialog.cache_spin.setValue(512)
     dialog.history_spin.setValue(12)
     dialog.keep_spin.setValue(2)
-    dialog.failure_spin.setValue(9)
 
     dialog._save()
 
@@ -60,7 +58,6 @@ def test_dialog_saves_all_runtime_fields(app, tmp_path, monkeypatch):
     assert loaded.runtime.cache_max_bytes == 512 * 1024**2
     assert loaded.runtime.history_max_runs == 12
     assert loaded.runtime.keep_runs == 2
-    assert loaded.runtime.failure_max_entries == 9
 
 
 def test_workspace_placeholder_shows_the_platform_default(app, tmp_path, monkeypatch):
@@ -124,9 +121,6 @@ def test_runtime_defaults_show_as_placeholders(app, tmp_path):
     assert dialog.keep_spin.value() == DEFAULT_KEEP_RUNS
     assert dialog.keep_spin.lineEdit().text() == ""
     assert dialog.keep_spin.lineEdit().placeholderText() == "默认 1（0 不保留）"
-    assert dialog.failure_spin.value() == DEFAULT_MAX_ENTRIES
-    assert dialog.failure_spin.lineEdit().text() == ""
-    assert dialog.failure_spin.lineEdit().placeholderText() == "默认 500"
 
     dialog.cpu_spin.setValue(8)
     assert dialog.cpu_spin.lineEdit().text() == "8"

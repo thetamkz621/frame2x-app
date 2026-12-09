@@ -11,7 +11,6 @@ from frame2x.core.settings import (
     DEFAULT_CACHE_LIMIT_BYTES,
     DEFAULT_CPU_WORKERS,
     DEFAULT_KEEP_RUNS,
-    DEFAULT_MAX_ENTRIES,
     DEFAULT_MAX_RUNS,
     DEFAULT_THEME,
     SETTINGS_FORMAT,
@@ -30,12 +29,11 @@ from frame2x.paths import settings_path
 
 
 def test_runtime_defaults_are_shared():
-    from frame2x.core import artifacts, cache, failures, history
+    from frame2x.core import artifacts, cache, history
 
     assert cache.DEFAULT_CACHE_LIMIT_BYTES == DEFAULT_CACHE_LIMIT_BYTES
     assert history.DEFAULT_MAX_RUNS == DEFAULT_MAX_RUNS
     assert artifacts.DEFAULT_KEEP_RUNS == DEFAULT_KEEP_RUNS
-    assert failures.DEFAULT_MAX_ENTRIES == DEFAULT_MAX_ENTRIES
 
 
 def test_workspace_path_resolution(tmp_path):
@@ -52,7 +50,6 @@ def test_runtime_limits_read_settings(tmp_path, monkeypatch):
                 cache_max_bytes=12345,
                 history_max_runs=7,
                 keep_runs=2,
-                failure_max_entries=9,
             )
         )
     )
@@ -61,16 +58,14 @@ def test_runtime_limits_read_settings(tmp_path, monkeypatch):
         "FRAME2X_CACHE_MAX_BYTES",
         "FRAME2X_HISTORY_MAX_RUNS",
         "FRAME2X_KEEP_RUNS",
-        "FRAME2X_FAILURE_MAX_ENTRIES",
     ):
         monkeypatch.delenv(key, raising=False)
 
-    from frame2x.core import artifacts, cache, failures, history
+    from frame2x.core import artifacts, cache, history
 
     assert cache.cache_limit_bytes() == 12345
     assert history.history_max_runs() == 7
     assert artifacts.keep_runs() == 2
-    assert failures.failure_max_entries() == 9
 
 
 def test_missing_file_returns_defaults(tmp_path):
@@ -84,7 +79,6 @@ def test_missing_file_returns_defaults(tmp_path):
     assert settings.runtime.cpu_workers == DEFAULT_CPU_WORKERS
     assert settings.runtime.cache_max_bytes == DEFAULT_CACHE_LIMIT_BYTES
     assert settings.runtime.history_max_runs == DEFAULT_MAX_RUNS
-    assert settings.runtime.failure_max_entries == DEFAULT_MAX_ENTRIES
     assert settings.ui.theme == DEFAULT_THEME
 
 
@@ -105,7 +99,6 @@ def test_round_trip_and_atomic_save(tmp_path):
             cache_max_bytes=12345,
             history_max_runs=7,
             keep_runs=2,
-            failure_max_entries=9,
         ),
         ui=UiSettings(language="en", theme="light"),
         performance=PerformanceSettings(realcugan_tile=128),
@@ -161,7 +154,6 @@ def test_invalid_values_fall_back_to_defaults(tmp_path):
                     "cache_max_bytes": -1,
                     "history_max_runs": -1,
                     "keep_runs": -1,
-                    "failure_max_entries": 0,
                 },
                 "ui": {"language": "  ", "theme": "blue"},
                 "performance": {"realcugan_tile": -1},
@@ -177,7 +169,6 @@ def test_invalid_values_fall_back_to_defaults(tmp_path):
     assert settings.runtime.cache_max_bytes == DEFAULT_CACHE_LIMIT_BYTES
     assert settings.runtime.history_max_runs == DEFAULT_MAX_RUNS
     assert settings.runtime.keep_runs == 1
-    assert settings.runtime.failure_max_entries == DEFAULT_MAX_ENTRIES
     assert settings.ui.language == "system"
     assert settings.ui.theme == DEFAULT_THEME
     assert settings.performance.realcugan_tile == 0

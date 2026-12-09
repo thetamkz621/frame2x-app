@@ -32,7 +32,6 @@ register_format(SETTINGS_FORMAT, SETTINGS_VERSION, {}, "设置")
 DEFAULT_CACHE_LIMIT_BYTES = 8 * 1024**3
 DEFAULT_MAX_RUNS = 100
 DEFAULT_KEEP_RUNS = 1
-DEFAULT_MAX_ENTRIES = 500
 DEFAULT_CPU_WORKERS = 3
 DEFAULT_LANGUAGE = "system"
 DEFAULT_THEME = "dark"
@@ -117,7 +116,6 @@ class RuntimeSettings:
     cache_max_bytes: int = DEFAULT_CACHE_LIMIT_BYTES
     history_max_runs: int = DEFAULT_MAX_RUNS
     keep_runs: int = DEFAULT_KEEP_RUNS
-    failure_max_entries: int = DEFAULT_MAX_ENTRIES
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -125,7 +123,6 @@ class RuntimeSettings:
             "cache_max_bytes": self.cache_max_bytes,
             "history_max_runs": self.history_max_runs,
             "keep_runs": self.keep_runs,
-            "failure_max_entries": self.failure_max_entries,
         }
 
     @classmethod
@@ -136,7 +133,6 @@ class RuntimeSettings:
             cache_max_bytes=_integer(data.get("cache_max_bytes"), DEFAULT_CACHE_LIMIT_BYTES, 0),
             history_max_runs=_integer(data.get("history_max_runs"), DEFAULT_MAX_RUNS, 0),
             keep_runs=_integer(data.get("keep_runs"), DEFAULT_KEEP_RUNS, 0),
-            failure_max_entries=_integer(data.get("failure_max_entries"), DEFAULT_MAX_ENTRIES, 1),
         )
 
 

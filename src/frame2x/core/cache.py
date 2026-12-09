@@ -33,6 +33,9 @@ from .settings import DEFAULT_CACHE_LIMIT_BYTES, load_quiet
 CACHE_FORMAT = "frame2x.cache"
 CACHE_VERSION = 2  # bumped when the ffconcat writer stopped duplicating the last frame
 MANIFEST_NAME = "manifest.json"
+FAILED_NAME = "failed.json"
+FAILED_FORMAT = "frame2x.cache-failure"
+FAILED_VERSION = 1
 
 
 def cache_limit_bytes() -> int:
@@ -50,6 +53,18 @@ _DATA_TYPES = {cls.__name__: cls for cls in (VideoData, AudioData, FrameSequence
 
 class UncacheableError(Exception):
     """An output value cannot be represented in a manifest."""
+
+
+@dataclasses.dataclass(frozen=True)
+class CacheFailure:
+    """Metadata for a cache entry whose last execution failed."""
+
+    key: str
+    node_id: str = ""
+    label: str = ""
+    reason: str = ""
+    run_id: str = ""
+    created_at: float = 0.0
 
 
 # ------------------------------------------------------------------ signatures
@@ -252,6 +267,127 @@ class OutputCache:
         """Directory that owns the artefacts of one cached result."""
         return self.root / key / "products"
 
+    def _failure_path(self, key: str) -> Path:
+        return self.root / key / FAILED_NAME
+
+    def failure(self, key: str) -> CacheFailure | None:
+        """Read the failure marker stored with one cache entry."""
+        if not key:
+            return None
+        path = self._failure_path(key)
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        if (
+            not isinstance(data, dict)
+            or data.get("format") != FAILED_FORMAT
+            or data.get("version") != FAILED_VERSION
+            or data.get("key") != key
+        ):
+            return None
+        try:
+            created_at = float(data.get("created_at", 0.0) or 0.0)
+        except (TypeError, ValueError):
+            created_at = 0.0
+        return CacheFailure(
+            key=key,
+            node_id=str(data.get("node_id", "")),
+            label=str(data.get("label", "")),
+            reason=str(data.get("reason", "")),
+            run_id=str(data.get("run_id", "")),
+            created_at=created_at,
+        )
+
+    def mark_failed(
+        self,
+        key: str,
+        node_id: str = "",
+        label: str = "",
+        reason: str = "",
+        run_id: str = "",
+    ) -> bool:
+        """Record a failure next to an existing cached result.
+
+        Without a manifest there is nothing to protect, so no marker is
+        written.  The file is replaced atomically; a write failure leaves the
+        previous marker (if any) intact.
+        """
+        if not key:
+            return False
+        directory = self.root / key
+        if not (directory / MANIFEST_NAME).is_file():
+            return False
+        payload = {
+            "format": FAILED_FORMAT,
+            "version": FAILED_VERSION,
+            "key": key,
+            "node_id": node_id,
+            "label": label,
+            "reason": reason[:300],
+            "run_id": run_id,
+            "created_at": time.time(),
+        }
+        temporary = directory / f".{FAILED_NAME}.{os.getpid()}.tmp"
+        try:
+            temporary.write_text(
+                json.dumps(payload, ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
+            os.replace(temporary, self._failure_path(key))
+        finally:
+            try:
+                temporary.unlink()
+            except OSError:
+                pass
+        return True
+
+    def clear_failed(self, key: str) -> bool:
+        """Remove one failure marker, leaving the cached result untouched."""
+        if not key:
+            return False
+        try:
+            self._failure_path(key).unlink()
+        except FileNotFoundError:
+            return False
+        return True
+
+    def clear_failed_keys(self, keys) -> int:
+        cleared = 0
+        for key in {key for key in keys if key}:
+            try:
+                if self.clear_failed(key):
+                    cleared += 1
+            except OSError:
+                continue
+        return cleared
+
+    def failed_entries(self) -> dict[str, CacheFailure]:
+        """All failure markers in this workspace, keyed by cache key."""
+        if not self.root.is_dir():
+            return {}
+        failures: dict[str, CacheFailure] = {}
+        for directory in self.root.iterdir():
+            if not directory.is_dir():
+                continue
+            failure = self.failure(directory.name)
+            if failure is not None:
+                failures[failure.key] = failure
+        return failures
+
+    def failed_count(self) -> int:
+        return len(self.failed_entries())
+
+    def clear_all_failed(self) -> int:
+        cleared = 0
+        for failure in self.failed_entries().values():
+            try:
+                self._failure_path(failure.key).unlink()
+                cleared += 1
+            except OSError:
+                continue
+        return cleared
+
     def lock(self, key: str) -> threading.Lock:
         """Serialises execution of two nodes that produce the same key."""
         with self._locks_guard:
@@ -264,6 +400,8 @@ class OutputCache:
 
     def load(self, key: str) -> dict | None:
         if not self.enabled or not key:
+            return None
+        if self.failure(key) is not None:
             return None
         path = self.root / key / MANIFEST_NAME
         try:
@@ -329,6 +467,12 @@ class OutputCache:
             json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8"
         )
         os.replace(temporary, target)
+        # A durable new result supersedes the previous failure.  Keep the
+        # marker if this unlink fails; the next run will simply re-execute.
+        try:
+            self.clear_failed(key)
+        except OSError:
+            pass
 
     # ------------------------------------------------------------- eviction
     @staticmethod

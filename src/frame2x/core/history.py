@@ -131,6 +131,7 @@ class ExecutionRecord:
     error: str = ""
     duration: float = 0.0
     cached: bool = False
+    cache_key: str = ""
     parameters: dict[str, Any] = field(default_factory=dict)
     inputs: dict[str, Any] = field(default_factory=dict)
     artifacts: list[ArtifactRecord] = field(default_factory=list)
@@ -145,6 +146,7 @@ class ExecutionRecord:
             "error": self.error,
             "duration": self.duration,
             "cached": self.cached,
+            "cache_key": self.cache_key,
             "parameters": self.parameters,
             "inputs": self.inputs,
             "artifacts": [artifact.to_dict() for artifact in self.artifacts],
@@ -161,6 +163,7 @@ class ExecutionRecord:
             error=str(payload.get("error", "")),
             duration=float(payload.get("duration", 0.0) or 0.0),
             cached=bool(payload.get("cached", False)),
+            cache_key=str(payload.get("cache_key", "")),
             parameters=dict(payload.get("parameters") or {}),
             inputs=dict(payload.get("inputs") or {}),
             artifacts=[

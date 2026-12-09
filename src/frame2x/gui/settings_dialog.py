@@ -26,7 +26,6 @@ from ..core.settings import (
     DEFAULT_CACHE_LIMIT_BYTES,
     DEFAULT_CPU_WORKERS,
     DEFAULT_KEEP_RUNS,
-    DEFAULT_MAX_ENTRIES,
     DEFAULT_MAX_RUNS,
     ModelSettings,
     RuntimeSettings,
@@ -319,17 +318,6 @@ class SettingsDialog(QDialog):
         )
         self.keep_spin.setValue(max(0, self._original.runtime.keep_runs))
         form.addRow(self.tr("运行目录保留数"), self.keep_spin)
-
-        self.failure_spin = DefaultSpinBox(
-            DEFAULT_MAX_ENTRIES,
-            1,
-            1_000_000,
-            self.tr("默认 {}").format(DEFAULT_MAX_ENTRIES),
-        )
-        self.failure_spin.setValue(
-            max(1, self._original.runtime.failure_max_entries)
-        )
-        form.addRow(self.tr("失败标记上限"), self.failure_spin)
         return page
 
     def _build_about_tab(self) -> QWidget:
@@ -440,7 +428,6 @@ class SettingsDialog(QDialog):
                 cache_max_bytes=self.cache_spin.value() * 1024**2,
                 history_max_runs=self.history_spin.value(),
                 keep_runs=self.keep_spin.value(),
-                failure_max_entries=self.failure_spin.value(),
             ),
             ui=UiSettings(
                 language=self.language_combo.currentData() or "system",

@@ -27,9 +27,10 @@ from PySide6.QtWidgets import (
 
 from .. import __version__, tools
 from ..core.artifacts import cleanup_old_runs, directory_size, run_cleanup_candidates
+from ..core.cache import OutputCache
 from ..core.data import FrameSequence
 from ..core.demo import demo_graph
-from ..core.failures import FailureStore
+from ..core.failures import migrate_legacy_failures
 from ..core.graph import GraphError, WorkflowGraph
 from ..core.groups import (
     expand_workflow,
@@ -158,13 +159,12 @@ class MainWindow(QMainWindow):
                 core_tr("已将 {} 条未完成的执行历史标记为中断", self._stale_runs),
             )
             self._show_hint(self.tr("上次运行记录已标记为中断"), "warning")
-        failure_store = FailureStore(self.workspace)
         try:
-            failure_store.prune()
+            migrate_legacy_failures(self.workspace)
         except OSError:
             pass
         self._update_failure_actions()
-        persisted = failure_store.count()
+        persisted = OutputCache(self.workspace).failed_count()
         if persisted:
             self._append_log(
                 "工作区",
@@ -1053,8 +1053,8 @@ class MainWindow(QMainWindow):
     def reset_failure_state(self, node_id: str | None = None) -> None:
         failed, blocked = self._failure_records()
         targets = set(failed) | set(blocked)
-        store = FailureStore(self.workspace)
-        persisted = store.count()
+        cache = OutputCache(self.workspace)
+        persisted = cache.failed_count()
         if node_id is not None and not targets:
             self._show_hint(self.tr("该节点没有失败状态"), "info")
             return
@@ -1072,7 +1072,16 @@ class MainWindow(QMainWindow):
                 self._show_hint(self.tr("该节点没有失败状态"), "info")
                 return
 
-        cleared = store.clear_all() if node_id is None else store.clear_nodes(targets)
+        if node_id is None:
+            cleared = cache.clear_all_failed()
+        else:
+            keys = {
+                self._last_report.records[target].cache_key
+                for target in targets
+                if self._last_report is not None
+                and target in self._last_report.records
+            }
+            cleared = cache.clear_failed_keys(keys)
         if targets:
             self._dismissed_failures.update(targets)
             for target in targets:
@@ -1116,7 +1125,7 @@ class MainWindow(QMainWindow):
 
     def _update_failure_actions(self) -> None:
         failed, blocked = self._failure_records()
-        persisted = FailureStore(self.workspace).count()
+        persisted = OutputCache(self.workspace).failed_count()
         self.action_retry_failed.setEnabled(bool(failed) and not self._running)
         self.action_reset_failed.setEnabled(
             bool(failed or blocked or persisted) and not self._running
