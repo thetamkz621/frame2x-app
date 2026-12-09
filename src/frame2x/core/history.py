@@ -19,14 +19,14 @@ from typing import Any
 from .. import __version__ as APP_VERSION
 from .data import AudioData, FrameSequence, VideoData
 from .i18n import tr
-from .migrations import MigrationError, migrate, register_format
+from .migrations import MigrationError, identity, migrate, register_format
 from .registry import NodeDefinition
 from .settings import DEFAULT_MAX_RUNS, load_quiet
 
 HISTORY_FORMAT = "frame2x.history"
-HISTORY_VERSION = 1
+HISTORY_VERSION = 2
 HISTORY_DIRNAME = "history"
-register_format(HISTORY_FORMAT, HISTORY_VERSION, {}, "执行历史")
+register_format(HISTORY_FORMAT, HISTORY_VERSION, {1: identity}, "执行历史")
 
 AVAILABLE = "available"
 RELEASED = "released"
@@ -132,6 +132,8 @@ class ExecutionRecord:
     duration: float = 0.0
     cached: bool = False
     cache_key: str = ""
+    definition_version: int = 1
+    variant: str = ""
     parameters: dict[str, Any] = field(default_factory=dict)
     inputs: dict[str, Any] = field(default_factory=dict)
     artifacts: list[ArtifactRecord] = field(default_factory=list)
@@ -147,6 +149,8 @@ class ExecutionRecord:
             "duration": self.duration,
             "cached": self.cached,
             "cache_key": self.cache_key,
+            "definition_version": self.definition_version,
+            "variant": self.variant,
             "parameters": self.parameters,
             "inputs": self.inputs,
             "artifacts": [artifact.to_dict() for artifact in self.artifacts],
@@ -164,6 +168,8 @@ class ExecutionRecord:
             duration=float(payload.get("duration", 0.0) or 0.0),
             cached=bool(payload.get("cached", False)),
             cache_key=str(payload.get("cache_key", "")),
+            definition_version=max(1, int(payload.get("definition_version", 1) or 1)),
+            variant=str(payload.get("variant", "")),
             parameters=dict(payload.get("parameters") or {}),
             inputs=dict(payload.get("inputs") or {}),
             artifacts=[
@@ -184,6 +190,8 @@ class RunHistory:
     records: list[ExecutionRecord] = field(default_factory=list)
     error: str = ""
     app_version: str = APP_VERSION
+    workflow_id: str = ""
+    graph_digest: str = ""
 
     @property
     def duration(self) -> float:
@@ -199,6 +207,8 @@ class RunHistory:
             "ended_at": self.ended_at,
             "error": self.error,
             "app_version": self.app_version,
+            "workflow_id": self.workflow_id,
+            "graph_digest": self.graph_digest,
             "records": [record.to_dict() for record in self.records],
         }
 
@@ -218,6 +228,8 @@ class RunHistory:
                 ended_at=float(payload.get("ended_at", 0.0) or 0.0),
                 error=str(payload.get("error", "")),
                 app_version=str(payload.get("app_version", "")),
+                workflow_id=str(payload.get("workflow_id", "")),
+                graph_digest=str(payload.get("graph_digest", "")),
                 records=[
                     ExecutionRecord.from_dict(item)
                     for item in payload.get("records") or []

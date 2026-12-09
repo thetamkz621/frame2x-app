@@ -7,6 +7,7 @@ Serialization only stores instances, positions, parameters and edges.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import uuid
 from collections.abc import Iterable
@@ -25,11 +26,92 @@ from .migrations import (
 from .registry import NodeDefinition, PortDef
 
 FORMAT_NAME = "frame2x.workflow"
-FORMAT_VERSION = 3
+FORMAT_VERSION = 4
+
+
+def _stable_legacy_id(prefix: str, payload: dict) -> str:
+    encoded = json.dumps(
+        payload, sort_keys=True, ensure_ascii=False, separators=(",", ":"), default=str
+    )
+    return prefix + hashlib.sha256(encoded.encode("utf-8")).hexdigest()[:12]
+
+
+def _legacy_edge_id(source: str, source_port: str, target: str, target_port: str) -> str:
+    return _stable_legacy_id(
+        "e",
+        {
+            "source_node": source,
+            "source_port": source_port,
+            "target_node": target,
+            "target_port": target_port,
+        },
+    )
+
+
+def _legacy_workflow_id(payload: dict) -> str:
+    return _stable_legacy_id(
+        "w",
+        {
+            "nodes": payload.get("nodes") or [],
+            "edges": payload.get("edges") or [],
+            "groups": payload.get("groups") or [],
+        },
+    )
+
+
+def workflow_v3_to_v4(payload: dict) -> dict:
+    """Add stable workflow, node envelope and edge identity fields."""
+    result = dict(payload)
+    if not isinstance(result.get("workflow_id"), str) or not result["workflow_id"]:
+        result["workflow_id"] = _legacy_workflow_id(payload)
+    result.setdefault("revision", 0)
+    edges = []
+    for raw in result.get("edges") or []:
+        if not isinstance(raw, dict):
+            edges.append(raw)
+            continue
+        edge = dict(raw)
+        if not edge.get("id"):
+            edge["id"] = _legacy_edge_id(
+                str(edge.get("source_node", "")),
+                str(edge.get("source_port", "")),
+                str(edge.get("target_node", "")),
+                str(edge.get("target_port", "")),
+            )
+        edges.append(edge)
+    result["edges"] = edges
+    groups = []
+    for raw_group in result.get("groups") or []:
+        if not isinstance(raw_group, dict):
+            groups.append(raw_group)
+            continue
+        group = dict(raw_group)
+        group.setdefault("version", 1)
+        inner_edges = []
+        for raw in group.get("edges") or []:
+            if not isinstance(raw, dict):
+                inner_edges.append(raw)
+                continue
+            edge = dict(raw)
+            if not edge.get("id"):
+                edge["id"] = _legacy_edge_id(
+                    str(edge.get("source_node", "")),
+                    str(edge.get("source_port", "")),
+                    str(edge.get("target_node", "")),
+                    str(edge.get("target_port", "")),
+                )
+            inner_edges.append(edge)
+        group["edges"] = inner_edges
+        groups.append(group)
+    if groups:
+        result["groups"] = groups
+    return result
+
+
 register_format(
     FORMAT_NAME,
     FORMAT_VERSION,
-    {1: identity, 2: identity},
+    {1: identity, 2: identity, 3: workflow_v3_to_v4},
     "工作流",
 )
 
@@ -51,29 +133,58 @@ def new_group_id() -> str:
     return "g" + uuid.uuid4().hex[:8]
 
 
+def new_workflow_id() -> str:
+    return "w" + uuid.uuid4().hex[:12]
+
+
+def new_edge_id() -> str:
+    return "e" + uuid.uuid4().hex[:12]
+
+
 @dataclass
 class NodeInstance:
     id: str
     type: str
     position: tuple[float, float] = (0.0, 0.0)
     parameters: dict[str, Any] = field(default_factory=dict)
+    definition_version: int = 1
+    variant: str = ""
+    metadata: dict[str, Any] = field(default_factory=dict)
+    extensions: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict:
-        return {
+        data = {
             "id": self.id,
             "type": self.type,
             "position": [float(self.position[0]), float(self.position[1])],
             "parameters": dict(self.parameters),
         }
+        if self.definition_version != 1:
+            data["definition_version"] = int(self.definition_version)
+        if self.variant:
+            data["variant"] = self.variant
+        if self.metadata:
+            data["metadata"] = dict(self.metadata)
+        if self.extensions:
+            data["extensions"] = dict(self.extensions)
+        return data
 
     @classmethod
     def from_dict(cls, data: dict) -> NodeInstance:
         position = data.get("position") or [0.0, 0.0]
+        try:
+            definition_version = int(data.get("definition_version", 1))
+        except (TypeError, ValueError):
+            definition_version = 1
         return cls(
             id=str(data["id"]),
             type=str(data["type"]),
             position=(float(position[0]), float(position[1])),
             parameters=dict(data.get("parameters") or {}),
+            definition_version=max(1, definition_version),
+            variant=str(data.get("variant", "")),
+            metadata=dict(data.get("metadata") or {}),
+            extensions=dict(data.get("extensions") or {}),
         )
 
 
@@ -83,22 +194,49 @@ class Edge:
     source_port: str
     target_node: str
     target_port: str
+    id: str = field(default_factory=new_edge_id)
+    enabled: bool = True
+    variant: str = ""
+    metadata: dict[str, Any] = field(default_factory=dict, hash=False)
+    extensions: dict[str, Any] = field(default_factory=dict, hash=False)
 
     def to_dict(self) -> dict:
-        return {
+        data = {
+            "id": self.id,
             "source_node": self.source_node,
             "source_port": self.source_port,
             "target_node": self.target_node,
             "target_port": self.target_port,
         }
+        if not self.enabled:
+            data["enabled"] = False
+        if self.variant:
+            data["variant"] = self.variant
+        if self.metadata:
+            data["metadata"] = dict(self.metadata)
+        if self.extensions:
+            data["extensions"] = dict(self.extensions)
+        return data
 
     @classmethod
     def from_dict(cls, data: dict) -> Edge:
+        source_node = str(data["source_node"])
+        source_port = str(data["source_port"])
+        target_node = str(data["target_node"])
+        target_port = str(data["target_port"])
         return cls(
-            source_node=str(data["source_node"]),
-            source_port=str(data["source_port"]),
-            target_node=str(data["target_node"]),
-            target_port=str(data["target_port"]),
+            source_node=source_node,
+            source_port=source_port,
+            target_node=target_node,
+            target_port=target_port,
+            id=str(
+                data.get("id")
+                or _legacy_edge_id(source_node, source_port, target_node, target_port)
+            ),
+            enabled=bool(data.get("enabled", True)),
+            variant=str(data.get("variant", "")),
+            metadata=dict(data.get("metadata") or {}),
+            extensions=dict(data.get("extensions") or {}),
         )
 
 
@@ -133,9 +271,12 @@ class GroupDefinition:
     outputs: tuple[GroupEndpoint, ...] = ()
     nodes: tuple[NodeInstance, ...] = ()
     edges: tuple[Edge, ...] = ()
+    version: int = 1
+    metadata: dict[str, Any] = field(default_factory=dict)
+    extensions: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict:
-        return {
+        data = {
             "id": self.id,
             "label": self.label,
             "description": self.description,
@@ -145,6 +286,13 @@ class GroupDefinition:
             "nodes": [node.to_dict() for node in self.nodes],
             "edges": [edge.to_dict() for edge in self.edges],
         }
+        if self.version != 1:
+            data["version"] = int(self.version)
+        if self.metadata:
+            data["metadata"] = dict(self.metadata)
+        if self.extensions:
+            data["extensions"] = dict(self.extensions)
+        return data
 
     @classmethod
     def from_dict(cls, data: dict) -> GroupDefinition:
@@ -157,6 +305,9 @@ class GroupDefinition:
             outputs=tuple(GroupEndpoint.from_dict(raw) for raw in data.get("outputs") or []),
             nodes=tuple(NodeInstance.from_dict(raw) for raw in data.get("nodes") or []),
             edges=tuple(Edge.from_dict(raw) for raw in data.get("edges") or []),
+            version=max(1, int(data.get("version", 1) or 1)),
+            metadata=dict(data.get("metadata") or {}),
+            extensions=dict(data.get("extensions") or {}),
         )
 
     def input_targets(self, endpoint_id: str) -> list[tuple[str, str]]:
@@ -180,6 +331,37 @@ class WorkflowGraph:
     nodes: dict[str, NodeInstance] = field(default_factory=dict)
     edges: list[Edge] = field(default_factory=list)
     groups: dict[str, GroupDefinition] = field(default_factory=dict)
+    workflow_id: str = field(default_factory=new_workflow_id)
+    revision: int = 0
+    metadata: dict[str, Any] = field(default_factory=dict)
+    extensions: dict[str, Any] = field(default_factory=dict)
+
+    def digest(self) -> str:
+        """Stable digest of execution-relevant graph content."""
+        payload = {
+            "nodes": [self.nodes[key].to_dict() for key in sorted(self.nodes)],
+            "edges": [
+                edge.to_dict()
+                for edge in sorted(
+                    self.edges,
+                    key=lambda item: (
+                        item.source_node,
+                        item.source_port,
+                        item.target_node,
+                        item.target_port,
+                        item.id,
+                    ),
+                )
+            ],
+            "groups": [
+                {"id": key, **self.groups[key].to_dict()}
+                for key in sorted(self.groups)
+            ],
+        }
+        encoded = json.dumps(
+            payload, sort_keys=True, ensure_ascii=False, separators=(",", ":")
+        )
+        return hashlib.sha256(encoded.encode("utf-8")).hexdigest()[:32]
 
     # ------------------------------------------------------------------ edit
     def add_node(
@@ -557,9 +739,16 @@ class WorkflowGraph:
         data = {
             "format": FORMAT_NAME,
             "version": FORMAT_VERSION,
+            "workflow_id": self.workflow_id,
             "nodes": [node.to_dict() for node in self.nodes.values()],
             "edges": [edge.to_dict() for edge in self.edges],
         }
+        if self.revision:
+            data["revision"] = int(self.revision)
+        if self.metadata:
+            data["metadata"] = dict(self.metadata)
+        if self.extensions:
+            data["extensions"] = dict(self.extensions)
         if self.groups:
             data["groups"] = [
                 group.to_dict() for _, group in sorted(self.groups.items())
@@ -576,7 +765,12 @@ class WorkflowGraph:
             data = migrate(data, FORMAT_NAME)
         except MigrationError as exc:
             raise GraphError(str(exc)) from exc
-        graph = cls()
+        graph = cls(
+            workflow_id=str(data.get("workflow_id") or new_workflow_id()),
+            revision=max(0, int(data.get("revision", 0) or 0)),
+            metadata=dict(data.get("metadata") or {}),
+            extensions=dict(data.get("extensions") or {}),
+        )
         for raw in data.get("nodes") or []:
             node = NodeInstance.from_dict(raw)
             graph.nodes[node.id] = node

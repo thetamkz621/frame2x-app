@@ -206,6 +206,8 @@ class Scheduler:
         started = time.monotonic()
         started_wall = time.time()
         self._run_id = time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:4]
+        workflow_id = graph.workflow_id
+        workflow_digest = graph.digest()
         workspace = (self.workspace or default_workspace()).resolve()
         history_store = (
             HistoryStore(workspace, self.history_limit) if self.record_history else None
@@ -275,6 +277,8 @@ class Scheduler:
                     definition, node.parameters
                 ),
                 "inputs": {},
+                "definition_version": node.definition_version,
+                "variant": node.variant,
             }
             self.hooks.state(node_id, NodeState.QUEUED, tr("等待执行"))
 
@@ -295,6 +299,8 @@ class Scheduler:
                     records,
                     contexts,
                     subset,
+                    workflow_id,
+                    workflow_digest,
                 )
                 history_store.save(history, final=False)
             except (OSError, TypeError, ValueError) as exc:
@@ -416,7 +422,13 @@ class Scheduler:
                         else True
                     )
                     key = (
-                        cache.fingerprint(definition, parameters, input_keys)
+                        cache.fingerprint(
+                            definition,
+                            parameters,
+                            input_keys,
+                            definition_version=node.definition_version,
+                            variant=node.variant,
+                        )
                         if cacheable and all(input_keys.values())
                         else ""
                     )
@@ -601,6 +613,8 @@ class Scheduler:
                     records,
                     contexts,
                     subset,
+                    workflow_id,
+                    workflow_digest,
                 )
                 history_path = history_store.save(history)
             except (OSError, TypeError, ValueError) as exc:
@@ -629,6 +643,8 @@ class Scheduler:
         records: dict[str, NodeRecord],
         contexts: dict[str, dict],
         subset: WorkflowGraph,
+        workflow_id: str,
+        graph_digest: str,
     ) -> RunHistory:
         executions: list[ExecutionRecord] = []
         for node_id in order:
@@ -674,6 +690,10 @@ class Scheduler:
                     duration=record.elapsed,
                     cached=record.state == NodeState.CACHED,
                     cache_key=record.cache_key,
+                    definition_version=max(
+                        1, int(context.get("definition_version", 1) or 1)
+                    ),
+                    variant=str(context.get("variant", "")),
                     parameters=parameters,
                     inputs=inputs,
                     artifacts=artifacts,
@@ -686,6 +706,8 @@ class Scheduler:
             ended_at=ended_wall,
             records=executions,
             error=error,
+            workflow_id=workflow_id,
+            graph_digest=graph_digest,
         )
 
     # ------------------------------------------------------------------ node
@@ -725,7 +747,15 @@ class Scheduler:
                 return existing
             result = execute()
             try:
-                cache.store(key, definition, parameters, input_keys, result)
+                cache.store(
+                    key,
+                    definition,
+                    parameters,
+                    input_keys,
+                    result,
+                    definition_version=node.definition_version,
+                    variant=node.variant,
+                )
             except (OSError, UncacheableError) as exc:
                 ctx.log(tr("缓存未写入: {}", exc))
             return result

@@ -68,6 +68,33 @@ def make_run(run_id: str, artifact: ArtifactRecord, *, state: str = "succeeded")
     )
 
 
+def test_version_1_history_still_loads():
+    loaded = RunHistory.from_dict(
+        {
+            "format": "frame2x.history",
+            "version": 1,
+            "run_id": "legacy",
+            "state": "succeeded",
+            "started_at": 1.0,
+            "ended_at": 2.0,
+            "records": [
+                {
+                    "node_id": "n",
+                    "node_type": "task",
+                    "label": "Task",
+                    "state": "succeeded",
+                }
+            ],
+        }
+    )
+
+    assert loaded is not None
+    assert loaded.workflow_id == ""
+    assert loaded.graph_digest == ""
+    assert loaded.records[0].definition_version == 1
+    assert loaded.records[0].variant == ""
+
+
 def test_round_trip_and_filesystem_status(tmp_path):
     store = HistoryStore(tmp_path)
     path = tmp_path / "out.bin"
@@ -216,7 +243,9 @@ def test_scheduler_writes_records_with_provenance_and_cache_paths(tmp_path):
     calls: list[str] = []
     registry = build_registry(calls)
     graph = WorkflowGraph()
-    graph.add_node("task", node_id="a")
+    first_node = graph.add_node("task", node_id="a")
+    first_node.definition_version = 2
+    first_node.variant = "preview"
     graph.add_node("task", node_id="b")
     graph.connect("a", "out", "b", "in")
 
@@ -225,7 +254,12 @@ def test_scheduler_writes_records_with_provenance_and_cache_paths(tmp_path):
     store = HistoryStore(tmp_path)
     first = store.load(report.run_id)
     assert first is not None
+    assert first.workflow_id == graph.workflow_id
+    assert first.graph_digest == graph.digest()
     assert [record.state for record in first.records] == ["succeeded", "succeeded"]
+    upstream = next(record for record in first.records if record.node_id == "a")
+    assert upstream.definition_version == 2
+    assert upstream.variant == "preview"
     downstream = next(record for record in first.records if record.node_id == "b")
     assert downstream.inputs["in"]["node_id"] == "a"
     assert downstream.inputs["in"]["artifact_id"].startswith(report.run_id)

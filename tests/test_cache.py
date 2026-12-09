@@ -401,3 +401,20 @@ def test_cache_can_be_disabled_per_scheduler(tmp_path):
     calls.clear()
     Scheduler(registry=registry, workspace=tmp_path, use_cache=False).run(graph)
     assert sorted(calls) == ["a", "b", "c"]
+
+
+def test_definition_version_and_variant_enter_fingerprint(tmp_path):
+    definition = NodeDefinition(
+        type="fingerprint-envelope",
+        label="Envelope",
+        outputs=(PortDef("out", "Out", "value"),),
+        params=(ParamDef("quality", "Quality", "int", 1),),
+    )
+    params = {"quality": 1}
+
+    base = fingerprint(definition, params, {}, tmp_path)
+    assert fingerprint(definition, params, {}, tmp_path) == base
+    assert fingerprint(
+        definition, params, {}, tmp_path, definition_version=2
+    ) != base
+    assert fingerprint(definition, params, {}, tmp_path, variant="preview") != base

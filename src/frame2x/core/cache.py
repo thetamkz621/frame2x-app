@@ -138,6 +138,9 @@ def fingerprint(
     parameters: dict,
     input_keys: dict[str, str],
     workspace: str | Path,
+    *,
+    definition_version: int = 1,
+    variant: str = "",
 ) -> str:
     """Stable key for one node result.
 
@@ -159,6 +162,12 @@ def fingerprint(
         "tools": tool_signature(definition),
         "inputs": {key: input_keys[key] for key in sorted(input_keys)},
     }
+    # Keep existing cache keys stable for standard version-1/default-variant
+    # nodes while making future definition versions and variants explicit.
+    if int(definition_version) != 1:
+        payload["definition_version"] = int(definition_version)
+    if variant:
+        payload["variant"] = variant
     encoded = json.dumps(
         payload, sort_keys=True, ensure_ascii=False, separators=(",", ":"), default=str
     )
@@ -394,9 +403,22 @@ class OutputCache:
             return self._locks.setdefault(key, threading.Lock())
 
     def fingerprint(
-        self, definition: NodeDefinition, parameters: dict, input_keys: dict[str, str]
+        self,
+        definition: NodeDefinition,
+        parameters: dict,
+        input_keys: dict[str, str],
+        *,
+        definition_version: int = 1,
+        variant: str = "",
     ) -> str:
-        return fingerprint(definition, parameters, input_keys, self.workspace)
+        return fingerprint(
+            definition,
+            parameters,
+            input_keys,
+            self.workspace,
+            definition_version=definition_version,
+            variant=variant,
+        )
 
     def load(self, key: str) -> dict | None:
         if not self.enabled or not key:
@@ -443,6 +465,9 @@ class OutputCache:
         parameters: dict,
         input_keys: dict[str, str],
         outputs: dict,
+        *,
+        definition_version: int = 1,
+        variant: str = "",
     ) -> None:
         if not self.enabled or not key:
             return
@@ -453,7 +478,12 @@ class OutputCache:
             "key": key,
             "created_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
             "app_version": APP_VERSION,
-            "node": {"type": definition.type, "label": definition.label},
+            "node": {
+                "type": definition.type,
+                "label": definition.label,
+                "definition_version": int(definition_version),
+                "variant": variant,
+            },
             "parameters": _json_value(parameters),
             "inputs": dict(input_keys),
             "outputs": encoded,

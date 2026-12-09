@@ -110,7 +110,7 @@ def test_plain_version_one_file_still_loads(tmp_path):
     )
     graph = WorkflowGraph.load(path)
     assert graph.groups == {}
-    assert graph.to_dict()["version"] == 3
+    assert graph.to_dict()["version"] == 4
 
 
 def test_expansion_rewires_boundary_edges():

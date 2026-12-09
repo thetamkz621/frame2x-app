@@ -4,7 +4,7 @@ import json
 
 from frame2x import nodes  # noqa: F401
 from frame2x.core.demo import demo_graph
-from frame2x.core.graph import WorkflowGraph, check_connection
+from frame2x.core.graph import Edge, WorkflowGraph, check_connection
 from frame2x.core.registry import REGISTRY
 
 
@@ -28,7 +28,9 @@ def test_json_format_is_readable(tmp_path):
     path = graph.save(tmp_path / "flow.json")
     data = json.loads(path.read_text(encoding="utf-8"))
     assert data["format"] == "frame2x.workflow"
-    assert data["version"] == 3
+    assert data["version"] == 4
+    assert data["workflow_id"].startswith("w")
+    assert all(edge["id"].startswith("e") for edge in data["edges"])
     assert isinstance(data["nodes"], list)
     assert isinstance(data["edges"], list)
     # groups are omitted when a workflow does not use them
@@ -95,3 +97,78 @@ def test_unknown_type_is_reported():
     graph = WorkflowGraph()
     graph.add_node("does_not_exist")
     assert any("未知的节点类型" in error for error in graph.validate(REGISTRY))
+
+
+def test_v3_migration_adds_stable_workflow_and_edge_ids():
+    payload = {
+        "format": "frame2x.workflow",
+        "version": 3,
+        "nodes": [{"id": "a", "type": "task", "position": [0, 0], "parameters": {}}],
+        "edges": [
+            {
+                "source_node": "a",
+                "source_port": "out",
+                "target_node": "b",
+                "target_port": "in",
+            }
+        ],
+    }
+
+    first = WorkflowGraph.from_dict(payload)
+    second = WorkflowGraph.from_dict(payload)
+
+    assert first.workflow_id == second.workflow_id
+    assert first.edges[0].id == second.edges[0].id
+    assert first.nodes["a"].definition_version == 1
+    assert first.nodes["a"].variant == ""
+    assert first.to_dict()["version"] == 4
+
+
+def test_identity_envelope_round_trips():
+    graph = WorkflowGraph()
+    node = graph.add_node("task", parameters={"quality": 1})
+    node.definition_version = 2
+    node.variant = "preview"
+    node.metadata = {"collapsed": True}
+    node.extensions = {"vendor.example": {"x": 1}}
+    edge = Edge(
+        node.id,
+        "out",
+        node.id,
+        "in",
+        enabled=False,
+        variant="preview",
+        metadata={"hidden": True},
+        extensions={"vendor.example": {"y": 2}},
+    )
+    graph.edges.append(edge)
+    graph.revision = 7
+    graph.metadata = {"author": "test"}
+    graph.extensions = {"plugin": {"flag": True}}
+    graph.workflow_id = "wfixed"
+
+    loaded = WorkflowGraph.from_dict(graph.to_dict())
+
+    assert loaded.workflow_id == "wfixed"
+    assert loaded.revision == 7
+    assert loaded.metadata == {"author": "test"}
+    assert loaded.extensions == {"plugin": {"flag": True}}
+    assert loaded.nodes[node.id].definition_version == 2
+    assert loaded.nodes[node.id].variant == "preview"
+    assert loaded.nodes[node.id].metadata == {"collapsed": True}
+    assert loaded.nodes[node.id].extensions == {"vendor.example": {"x": 1}}
+    assert loaded.edges[0].id == edge.id
+    assert loaded.edges[0].enabled is False
+    assert loaded.edges[0].variant == "preview"
+    assert loaded.edges[0].metadata == {"hidden": True}
+    assert loaded.edges[0].extensions == {"vendor.example": {"y": 2}}
+
+
+def test_graph_digest_is_stable_and_tracks_parameters():
+    graph = WorkflowGraph()
+    node = graph.add_node("task", parameters={"quality": 1})
+    first = graph.digest()
+    assert WorkflowGraph.from_dict(graph.to_dict()).digest() == first
+
+    node.parameters["quality"] = 2
+    assert graph.digest() != first
