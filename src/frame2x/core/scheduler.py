@@ -276,9 +276,7 @@ class Scheduler:
             records[node_id] = NodeRecord(node_id=node_id, label=tr(definition.label))
             contexts[node_id] = {
                 "definition": definition,
-                "parameters": self.registry.effective_parameters(
-                    definition, node.parameters, node.variant
-                ),
+                "parameters": self.registry.current_parameters(definition, node),
                 "inputs": {},
                 "definition_version": node.definition_version,
                 "variant": node.variant,

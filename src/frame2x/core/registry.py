@@ -401,5 +401,11 @@ class NodeRegistry:
                 values[param.id] = stored[param.id]
         return values
 
+    @classmethod
+    def current_parameters(cls, definition: NodeDefinition, node) -> dict[str, Any]:
+        interface_id = definition.interface(node.variant).id
+        stored = node.variant_parameters.get(interface_id, node.parameters)
+        return cls.effective_parameters(definition, stored, node.variant)
+
 
 REGISTRY = NodeRegistry()

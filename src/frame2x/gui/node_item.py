@@ -145,6 +145,7 @@ class NodeItem(QGraphicsObject):
         self._wire_multi_choices()
         self._param_widget = self._section_layout[self._sections[0]].get("widget")
         self._apply_command_mode()
+        self._store_variant_parameters()
         self.setPos(QPointF(*node.position))
 
     # ------------------------------------------------------------ parameters
@@ -505,6 +506,7 @@ class NodeItem(QGraphicsObject):
 
     def _on_multi_toggled(self, checked: bool, selector: GpuSelector) -> None:
         selector.set_multi(checked, seed_all=checked)
+        self._store_variant_parameters()
         self._relayout()
 
     def _dependent_updates(self, param_id: str, value) -> dict:
@@ -551,6 +553,10 @@ class NodeItem(QGraphicsObject):
             combo.setCurrentIndex(max(combo.findData(current), 0))
             combo.blockSignals(False)
 
+    def _store_variant_parameters(self) -> None:
+        interface_id = self.interface.id
+        self.node.variant_parameters[interface_id] = dict(self.node.parameters)
+
     def _set_param(self, param_id: str, value) -> None:
         if self.node.parameters.get(param_id) == value:
             return
@@ -562,6 +568,7 @@ class NodeItem(QGraphicsObject):
         if param_id == "template_mode" and value:
             self._prefill_template()
         self.canvas.on_node_parameters_changed(self.node.id)
+        self._store_variant_parameters()
         self._apply_command_mode()
         self._refresh_dependents(param_id)
         if self._info_panel is not None:
@@ -587,6 +594,7 @@ class NodeItem(QGraphicsObject):
             editor.setPlainText(text)
             editor.blockSignals(False)
             editor.viewport().update()
+        self._store_variant_parameters()
         self.update()
         self.canvas.viewport().update()
 

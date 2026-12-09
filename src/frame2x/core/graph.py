@@ -26,7 +26,7 @@ from .migrations import (
 from .registry import NodeDefinition, PortDef
 
 FORMAT_NAME = "frame2x.workflow"
-FORMAT_VERSION = 4
+FORMAT_VERSION = 5
 
 
 def _stable_legacy_id(prefix: str, payload: dict) -> str:
@@ -111,7 +111,7 @@ def workflow_v3_to_v4(payload: dict) -> dict:
 register_format(
     FORMAT_NAME,
     FORMAT_VERSION,
-    {1: identity, 2: identity, 3: workflow_v3_to_v4},
+    {1: identity, 2: identity, 3: workflow_v3_to_v4, 4: identity},
     "工作流",
 )
 
@@ -149,6 +149,7 @@ class NodeInstance:
     parameters: dict[str, Any] = field(default_factory=dict)
     definition_version: int = 1
     variant: str = ""
+    variant_parameters: dict[str, dict[str, Any]] = field(default_factory=dict)
     metadata: dict[str, Any] = field(default_factory=dict)
     extensions: dict[str, Any] = field(default_factory=dict)
 
@@ -163,6 +164,10 @@ class NodeInstance:
             data["definition_version"] = int(self.definition_version)
         if self.variant:
             data["variant"] = self.variant
+        if self.variant_parameters:
+            data["variant_parameters"] = {
+                key: dict(value) for key, value in self.variant_parameters.items()
+            }
         if self.metadata:
             data["metadata"] = dict(self.metadata)
         if self.extensions:
@@ -183,6 +188,11 @@ class NodeInstance:
             parameters=dict(data.get("parameters") or {}),
             definition_version=max(1, definition_version),
             variant=str(data.get("variant", "")),
+            variant_parameters={
+                str(key): dict(value)
+                for key, value in (data.get("variant_parameters") or {}).items()
+                if isinstance(value, dict)
+            },
             metadata=dict(data.get("metadata") or {}),
             extensions=dict(data.get("extensions") or {}),
         )
@@ -664,10 +674,8 @@ class WorkflowGraph:
                         )
                     )
             effective = (
-                registry.effective_parameters(
-                    definition, node.parameters, node.variant
-                )
-                if hasattr(registry, "effective_parameters")
+                registry.current_parameters(definition, node)
+                if hasattr(registry, "current_parameters")
                 else dict(node.parameters)
             )
             for message in definition.validation_errors(

@@ -36,7 +36,7 @@ def test_json_format_is_readable(tmp_path):
     path = graph.save(tmp_path / "flow.json")
     data = json.loads(path.read_text(encoding="utf-8"))
     assert data["format"] == "frame2x.workflow"
-    assert data["version"] == 4
+    assert data["version"] == 5
     assert data["workflow_id"].startswith("w")
     assert all(edge["id"].startswith("e") for edge in data["edges"])
     assert isinstance(data["nodes"], list)
@@ -129,7 +129,7 @@ def test_v3_migration_adds_stable_workflow_and_edge_ids():
     assert first.edges[0].id == second.edges[0].id
     assert first.nodes["a"].definition_version == 1
     assert first.nodes["a"].variant == ""
-    assert first.to_dict()["version"] == 4
+    assert first.to_dict()["version"] == 5
 
 
 def test_identity_envelope_round_trips():
@@ -137,6 +137,10 @@ def test_identity_envelope_round_trips():
     node = graph.add_node("task", parameters={"quality": 1})
     node.definition_version = 2
     node.variant = "preview"
+    node.variant_parameters = {
+        "preview": {"quality": 2},
+        "default": {"quality": 1},
+    }
     node.metadata = {"collapsed": True}
     node.extensions = {"vendor.example": {"x": 1}}
     edge = Edge(
@@ -163,6 +167,10 @@ def test_identity_envelope_round_trips():
     assert loaded.extensions == {"plugin": {"flag": True}}
     assert loaded.nodes[node.id].definition_version == 2
     assert loaded.nodes[node.id].variant == "preview"
+    assert loaded.nodes[node.id].variant_parameters == {
+        "preview": {"quality": 2},
+        "default": {"quality": 1},
+    }
     assert loaded.nodes[node.id].metadata == {"collapsed": True}
     assert loaded.nodes[node.id].extensions == {"vendor.example": {"x": 1}}
     assert loaded.edges[0].id == edge.id

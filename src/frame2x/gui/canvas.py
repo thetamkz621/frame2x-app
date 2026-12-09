@@ -438,6 +438,16 @@ class NodeCanvas(QGraphicsView):
         self.fit_view()
         self.context_changed.emit(self.breadcrumb())
 
+    def _activate_node_variant_parameters(
+        self, node: NodeInstance, definition
+    ) -> None:
+        interface_id = definition.interface(node.variant).id
+        defaults = NodeRegistry.default_parameters(definition, node.variant)
+        stored = node.variant_parameters.get(interface_id)
+        defaults.update(stored if stored is not None else node.parameters)
+        node.parameters = defaults
+        node.variant_parameters[interface_id] = dict(defaults)
+
     def rebuild(self) -> None:
         self.cancel_link(record=False)
         self.node_items.clear()
@@ -447,6 +457,7 @@ class NodeCanvas(QGraphicsView):
             definition = self.definition_for_node(node)
             if definition is None:
                 continue
+            self._activate_node_variant_parameters(node, definition)
             item = NodeItem(node, definition, self)
             item.setPos(QPointF(*node.position))
             self._scene.addItem(item)
@@ -853,6 +864,7 @@ class NodeCanvas(QGraphicsView):
         old_variant = node.variant
         old_interface_id = definition.interface(old_variant).id
         new_interface_id = definition.interface(variant).id
+        node.variant_parameters[old_interface_id] = dict(node.parameters)
         incident_ids = {
             edge.id
             for edge in self._graph.edges
@@ -870,6 +882,7 @@ class NodeCanvas(QGraphicsView):
                 )
 
         node.variant = variant
+        self._activate_node_variant_parameters(node, definition)
         for index, edge in enumerate(self._graph.edges):
             if edge.id not in incident_ids:
                 continue

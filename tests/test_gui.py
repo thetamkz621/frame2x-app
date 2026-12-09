@@ -1209,6 +1209,34 @@ def test_encode_variant_switch_preserves_inactive_connection(app):
         close_window(window)
 
 
+def test_variant_parameters_are_kept_independently(app):
+    window = MainWindow()
+    try:
+        graph = WorkflowGraph()
+        encode = graph.add_node("encode_video", node_id="encode-params")
+        window.canvas.set_graph(graph)
+        app.processEvents()
+
+        frames_item = window.canvas.node_items[encode.id]
+        frames_item._set_param("crf", 14)
+        window.canvas.set_node_variant(encode.id, "video")
+        app.processEvents()
+
+        video_item = window.canvas.node_items[encode.id]
+        video_item._set_param("crf", 28)
+        window.canvas.set_node_variant(encode.id, "frames")
+        app.processEvents()
+
+        frames_item = window.canvas.node_items[encode.id]
+        assert frames_item.param_editor("crf").value() == 14
+        window.canvas.set_node_variant(encode.id, "video")
+        app.processEvents()
+        video_item = window.canvas.node_items[encode.id]
+        assert video_item.param_editor("crf").value() == 28
+    finally:
+        close_window(window)
+
+
 def test_default_variant_connection_restores_after_round_trip(app):
     window = MainWindow()
     try:
