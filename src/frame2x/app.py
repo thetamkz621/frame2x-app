@@ -2,27 +2,51 @@
 
 from __future__ import annotations
 
+import ctypes
+import os
 import sys
 
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QApplication
+from .vulkan import PROBE_FLAG
 
-from . import __version__, nodes  # noqa: F401  (registers built-in nodes)
-from .core.logging import LOGGER, install_excepthooks, setup_logging
-from .core.settings import load_quiet
-from .gui import theme
-from .gui.main_window import MainWindow
-from .gui.qt_logging import install_qt_message_handler
-from .gui.translations import install_translator
+_WINDOWS_APP_ID = "frame2x.frame2x-app"
 
 
-def main() -> int:
+def _set_windows_app_id() -> None:
+    """Ensure Windows taskbar groups and pins the app under its own identity."""
+    if os.name != "nt":
+        return
+    try:
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(_WINDOWS_APP_ID)
+    except (AttributeError, OSError):
+        pass
+
+
+def main(argv: list[str] | None = None) -> int:
+    raw_args = sys.argv[1:] if argv is None else argv
+    if PROBE_FLAG in raw_args:
+        from .vulkan import _main as probe_vulkan_main
+
+        return probe_vulkan_main()
+
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QApplication
+
+    from . import __version__, nodes  # noqa: F401  (registers built-in nodes)
+    from .core.logging import LOGGER, install_excepthooks, setup_logging
+    from .core.settings import load_quiet
+    from .gui import theme
+    from .gui.main_window import MainWindow
+    from .gui.qt_logging import install_qt_message_handler
+    from .gui.translations import install_translator
+
     setup_logging()
     install_excepthooks()
+    _set_windows_app_id()
     # The custom dark theme cannot style native file dialogs, so use Qt's own
     # dialog implementation everywhere instead of mixing light and dark windows.
     QApplication.setAttribute(Qt.ApplicationAttribute.AA_DontUseNativeDialogs, True)
-    app = QApplication(sys.argv)
+    qt_argv = sys.argv if argv is None else [sys.argv[0], *argv]
+    app = QApplication(qt_argv)
     install_qt_message_handler()
     install_translator(app, load_quiet().ui.language)
     theme.apply(app, theme.saved_mode())

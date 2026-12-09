@@ -193,3 +193,45 @@ def test_gpu_choices_hide_software_devices(monkeypatch):
     monkeypatch.setattr(vulkan, "list_vulkan_devices", lambda: devices)
 
     assert [value for _label, value in gpu_choices()] == ["auto", "cpu", "0"]
+
+
+def test_probe_uses_internal_flag_when_frozen(tmp_path, monkeypatch):
+    import sys
+
+    captured: list[tuple[list[str], dict[str, str]]] = []
+    fake_exe = tmp_path / "frame2x-app"
+    fake_exe.write_text("", encoding="utf-8")
+
+    class Completed:
+        returncode = 0
+        stdout = "FRAME2X_VULKAN=[]"
+
+    def run(command, **kwargs):
+        captured.append((command, kwargs))
+        return Completed()
+
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", str(fake_exe))
+    monkeypatch.delenv("PYTHONPATH", raising=False)
+    monkeypatch.setattr(vulkan.subprocess, "run", run)
+
+    assert vulkan._probe_subprocess(1.0) == ()
+    command, kwargs = captured[0]
+    assert command == [str(fake_exe), vulkan.PROBE_FLAG]
+    assert "PYTHONPATH" not in kwargs["env"]
+
+
+def test_entrypoints_dispatch_internal_vulkan_probe(monkeypatch):
+    from frame2x import app, cli
+
+    calls: list[str] = []
+
+    def fake_probe_main() -> int:
+        calls.append("probed")
+        return 0
+
+    monkeypatch.setattr(vulkan, "_main", fake_probe_main)
+
+    assert app.main([vulkan.PROBE_FLAG]) == 0
+    assert cli.main([vulkan.PROBE_FLAG]) == 0
+    assert calls == ["probed", "probed"]

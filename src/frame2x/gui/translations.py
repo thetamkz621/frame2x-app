@@ -18,7 +18,7 @@ from PySide6.QtCore import QLocale, QTranslator
 from PySide6.QtWidgets import QApplication
 
 from ..core.i18n import set_language
-from ..paths import i18n_cache_dir
+from ..paths import i18n_cache_dir, is_frozen
 
 LOGGER = logging.getLogger("frame2x")
 
@@ -67,6 +67,8 @@ def _lrelease_command() -> list[str] | None:
             candidate = base / name
             if candidate.is_file():
                 return [str(candidate)]
+    if is_frozen():
+        return None
     try:
         if find_spec("PySide6.scripts.pyside_tool") is None:
             return None

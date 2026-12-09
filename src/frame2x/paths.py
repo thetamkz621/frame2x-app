@@ -11,6 +11,33 @@ LOGS_DIRNAME = "logs"
 I18N_DIRNAME = "i18n"
 
 
+def is_frozen() -> bool:
+    """Return whether the process is running from a frozen bundle."""
+    return bool(getattr(sys, "frozen", False))
+
+
+def app_root() -> Path:
+    """Directory of the application checkout or frozen executable."""
+    if is_frozen():
+        return Path(sys.executable).resolve().parent
+    package_dir = Path(__file__).resolve().parent
+    # src layout in a checkout: <repo>/src/frame2x -> <repo>; installed wheels
+    # fall back to the package parent and still search cwd/tools plus PATH.
+    if package_dir.parent.name == "src":
+        return package_dir.parent.parent
+    return package_dir.parent
+
+
+def resource_root() -> Path:
+    """Directory containing read-only bundled application assets."""
+    if is_frozen():
+        meipass = getattr(sys, "_MEIPASS", None)
+        if meipass:
+            return Path(meipass).resolve()
+        return app_root()
+    return app_root()
+
+
 def user_data_root() -> Path:
     if os.name == "nt":  # pragma: no cover - exercised on Windows
         base = os.environ.get("LOCALAPPDATA") or os.environ.get("APPDATA")

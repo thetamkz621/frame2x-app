@@ -71,6 +71,13 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    from .vulkan import PROBE_FLAG
+    from .vulkan import _main as probe_vulkan_main
+
+    raw_args = sys.argv[1:] if argv is None else argv
+    if PROBE_FLAG in raw_args:
+        return probe_vulkan_main()
+
     setup_logging()
     install_excepthooks()
     args = build_parser().parse_args(argv)

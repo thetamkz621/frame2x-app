@@ -113,3 +113,13 @@ def test_explicit_language_resolution():
 
 def test_unknown_language_has_no_resource(cache):
     assert translation_path("xx") is None
+
+
+def test_lrelease_command_does_not_spawn_python_when_frozen(monkeypatch):
+    from frame2x.gui import translations
+
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(translations.shutil, "which", lambda _name: None)
+    monkeypatch.setattr(sys, "executable", "/nonexistent/frame2x-app")
+
+    assert translations._lrelease_command() is None

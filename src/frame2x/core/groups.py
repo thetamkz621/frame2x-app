@@ -14,6 +14,7 @@ import os
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
+from ..paths import resource_root
 from ..tools import APP_ROOT
 from .graph import (
     GROUP_INPUT_NODE,
@@ -229,6 +230,7 @@ def preset_directories(workspace: str | Path) -> list[Path]:
     env_root = os.environ.get("FRAME2X_GROUP_PRESETS")
     if env_root:
         roots.append(Path(env_root).expanduser())
+    roots.append(resource_root() / "presets" / "groups")
     roots.append(APP_ROOT / "presets" / "groups")
     roots.append(Path(workspace) / "groups")
     unique: list[Path] = []

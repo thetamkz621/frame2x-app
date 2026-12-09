@@ -31,16 +31,9 @@ from pathlib import Path
 from .core.executor import ExecutionError
 from .core.i18n import tr
 from .core.settings import Settings, SettingsError, SettingsStore
-from .paths import user_data_root
+from .paths import app_root, user_data_root
 
-_PACKAGE_DIR = Path(__file__).resolve().parent
-# src layout in a checkout: <repo>/src/frame2x -> <repo>; installed wheels fall
-# back to the package parent and still search cwd/tools plus PATH.
-APP_ROOT = (
-    _PACKAGE_DIR.parent.parent
-    if _PACKAGE_DIR.parent.name == "src"
-    else _PACKAGE_DIR.parent
-)
+APP_ROOT = app_root()
 
 _ENV_VARS = {
     "ffmpeg": "FRAME2X_FFMPEG",

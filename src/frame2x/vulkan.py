@@ -24,6 +24,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from .core.i18n import tr
+from .paths import is_frozen
 
 LOGGER = logging.getLogger("frame2x")
 
@@ -48,6 +49,7 @@ _DUMP_PREFIX = "FRAME2X_VULKAN="
 _DISABLE_ENV = "FRAME2X_NO_VULKAN_PROBE"
 _TIMEOUT_ENV = "FRAME2X_VULKAN_TIMEOUT"
 _DEFAULT_TIMEOUT = 2.0
+PROBE_FLAG = "--internal-probe-vulkan"
 
 _DEVICE_KINDS = {
     0: "其他",
@@ -338,14 +340,23 @@ def _probe_timeout() -> float:
     return min(10.0, max(0.2, value))
 
 
+def _probe_command() -> list[str]:
+    """Command used to run the out-of-process Vulkan enumeration."""
+    if is_frozen():
+        return [sys.executable, PROBE_FLAG]
+    return [sys.executable, "-m", "frame2x.vulkan"]
+
+
 def _probe_environment() -> dict[str, str]:
     """Environment for the child, with the source tree importable.
 
-    The module uses relative imports, so it must run as "-m frame2x.vulkan".
-    When running from a source checkout the package is not installed yet, so
-    make its parent directory discoverable.
+    The module uses relative imports, so in source checkouts it runs as
+    "-m frame2x.vulkan" and needs the package parent on PYTHONPATH. Frozen
+    bundles already embed the package and invoke the executable directly.
     """
     env = dict(os.environ)
+    if is_frozen():
+        return env
     package_root = Path(__file__).resolve().parents[1]
     if (package_root / "frame2x" / "__init__.py").is_file():
         existing = env.get("PYTHONPATH")
@@ -364,7 +375,7 @@ def _probe_subprocess(timeout: float) -> tuple[VulkanDevice, ...]:
     )
     try:
         completed = subprocess.run(
-            [sys.executable, "-m", "frame2x.vulkan"],
+            _probe_command(),
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,

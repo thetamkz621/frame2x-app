@@ -382,3 +382,29 @@ def test_preset_discovery_reads_user_directory(tmp_path):
     labels = {preset.label for _, preset in found}
     assert "本地预设" in labels
     assert {"拆分并编码", "插帧 + 超分"} <= labels
+
+
+def test_preset_discovery_finds_frozen_resource_presets(tmp_path, monkeypatch):
+    import sys
+
+    from frame2x.core import groups as groups_mod
+
+    dist_dir = tmp_path / "dist"
+    internal_dir = dist_dir / "_internal"
+    dist_dir.mkdir()
+    internal_dir.mkdir()
+    fake_exe = dist_dir / "frame2x-app"
+    fake_exe.write_text("", encoding="utf-8")
+
+    graph = WorkflowGraph()
+    graph.groups["g1"] = GroupDefinition(id="g1", label="打包内置预设")
+    save_group_preset(graph, "g1", internal_dir / "presets" / "groups" / "bundled.json")
+
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "_MEIPASS", str(internal_dir), raising=False)
+    monkeypatch.setattr(sys, "executable", str(fake_exe))
+    monkeypatch.setattr(groups_mod, "APP_ROOT", dist_dir)
+
+    found = discover_group_presets(tmp_path / "workspace")
+    labels = {preset.label for _, preset in found}
+    assert "打包内置预设" in labels
