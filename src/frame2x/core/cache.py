@@ -25,7 +25,7 @@ from typing import Any
 
 from .. import __version__ as APP_VERSION
 from .. import tools
-from .data import AudioData, FrameSequence, VideoData, scan_image_files
+from .data import AudioData, FrameSequence, VideoData
 from .data_types import DATA_TYPES
 from .i18n import tr
 from .registry import NodeDefinition
@@ -238,21 +238,8 @@ def _artefact_snapshot(outputs: dict) -> dict[str, dict]:
 
 def artifacts_present(value: Any) -> bool:
     """Cheap check that a decoded output still points at real files."""
-    if isinstance(value, (VideoData, AudioData)):
-        return value.path.is_file()
-    if isinstance(value, FrameSequence):
-        if value.frame_count <= 0 or not value.directory.is_dir():
-            return False
-        if not value.pattern:
-            return bool(scan_image_files(value.directory))
-        try:
-            first = value.directory / (value.pattern % value.first_number)
-            last_number = value.first_number + value.frame_count - 1
-            last = value.directory / (value.pattern % last_number)
-        except (TypeError, ValueError):
-            return False
-        return first.is_file() and last.is_file()
-    return True
+    spec = DATA_TYPES.for_value(value) if dataclasses.is_dataclass(value) else None
+    return spec.is_present(value) if spec is not None else True
 
 
 # ------------------------------------------------------------------- the store

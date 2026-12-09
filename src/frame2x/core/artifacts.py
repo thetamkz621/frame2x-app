@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from .data import AudioData, FrameSequence, VideoData
+from .data_types import DATA_TYPES
 from .settings import DEFAULT_KEEP_RUNS, load_quiet
 
 if TYPE_CHECKING:
@@ -36,13 +36,8 @@ def keep_runs() -> int:
 
 def data_path(value) -> Path | None:
     """Filesystem location of a typed node output, if it has one."""
-    if isinstance(value, VideoData):
-        return value.path
-    if isinstance(value, AudioData):
-        return value.path
-    if isinstance(value, FrameSequence):
-        return value.directory
-    return None
+    spec = DATA_TYPES.for_value(value)
+    return spec.path_of(value) if spec is not None else None
 
 
 @dataclass

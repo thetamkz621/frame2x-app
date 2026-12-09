@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from .data import (
@@ -12,6 +14,7 @@ from .data import (
     FrameSequence,
     FrameTimeline,
     VideoData,
+    scan_image_files,
 )
 
 
@@ -25,12 +28,40 @@ class DataTypeSpec:
     serialization_id: str = ""
     preview_kind: str = ""
     port_type: bool = True
+    color_key: str = ""
+    path_field: str = ""
+    is_directory: bool = False
+    artifact_kind: str = ""
+    present: Callable[[Any], bool] | None = None
 
     def __post_init__(self) -> None:
+        if not self.color_key:
+            object.__setattr__(self, "color_key", self.type_id)
+        if not self.artifact_kind and self.port_type:
+            object.__setattr__(self, "artifact_kind", self.type_id)
         if not self.serialization_id:
             object.__setattr__(self, "serialization_id", self.data_class.__name__)
         if not self.preview_kind:
             object.__setattr__(self, "preview_kind", self.type_id)
+
+    def path_of(self, value: Any) -> Path | None:
+        if not self.path_field:
+            return None
+        path = getattr(value, self.path_field, None)
+        return Path(path) if path is not None else None
+
+    def is_present(self, value: Any) -> bool:
+        if self.present is not None:
+            return bool(self.present(value))
+        path = self.path_of(value)
+        if path is None:
+            return True
+        return path.is_dir() if self.is_directory else path.is_file()
+
+    @staticmethod
+    def summary_of(value: Any) -> str:
+        summary = getattr(value, "summary", None)
+        return str(summary()) if callable(summary) else ""
 
 
 class DataTypeRegistry:
@@ -82,12 +113,59 @@ class DataTypeRegistry:
         )
 
 
+def _frames_present(value: FrameSequence) -> bool:
+    if value.frame_count <= 0 or not value.directory.is_dir():
+        return False
+    if not value.pattern:
+        return bool(scan_image_files(value.directory))
+    try:
+        first = value.directory / (value.pattern % value.first_number)
+        last_number = value.first_number + value.frame_count - 1
+        last = value.directory / (value.pattern % last_number)
+    except (TypeError, ValueError):
+        return False
+    return first.is_file() and last.is_file()
+
+
 DATA_TYPES = DataTypeRegistry()
-DATA_TYPES.register(DataTypeSpec("video", VideoData, "Video", "VideoData", "video"))
 DATA_TYPES.register(
-    DataTypeSpec("frame_sequence", FrameSequence, "Frame sequence", "FrameSequence", "frames")
+    DataTypeSpec(
+        "video",
+        VideoData,
+        "Video",
+        "VideoData",
+        "video",
+        color_key="video",
+        path_field="path",
+        artifact_kind="video",
+    )
 )
-DATA_TYPES.register(DataTypeSpec("audio", AudioData, "Audio", "AudioData", "audio"))
+DATA_TYPES.register(
+    DataTypeSpec(
+        "frame_sequence",
+        FrameSequence,
+        "Frame sequence",
+        "FrameSequence",
+        "frames",
+        color_key="frame_sequence",
+        path_field="directory",
+        is_directory=True,
+        artifact_kind="frame_sequence",
+        present=_frames_present,
+    )
+)
+DATA_TYPES.register(
+    DataTypeSpec(
+        "audio",
+        AudioData,
+        "Audio",
+        "AudioData",
+        "audio",
+        color_key="audio",
+        path_field="path",
+        artifact_kind="audio",
+    )
+)
 DATA_TYPES.register(
     DataTypeSpec(
         "internal.timeline",
@@ -96,6 +174,7 @@ DATA_TYPES.register(
         "FrameTimeline",
         "timeline",
         port_type=False,
+        artifact_kind="",
     )
 )
 DATA_TYPES.register(
@@ -106,6 +185,7 @@ DATA_TYPES.register(
         "ChunkRef",
         "chunk",
         port_type=False,
+        artifact_kind="",
     )
 )
 DATA_TYPES.register(
@@ -116,5 +196,6 @@ DATA_TYPES.register(
         "ChunkPlan",
         "chunks",
         port_type=False,
+        artifact_kind="",
     )
 )

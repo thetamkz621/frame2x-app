@@ -26,7 +26,7 @@ from PySide6.QtWidgets import (
     QScrollArea,
 )
 
-from ..core.data import AudioData, FrameSequence, VideoData
+from ..core.data_types import DATA_TYPES
 from ..core.graph import (
     GROUP_INPUT_NODE,
     GROUP_OUTPUT_NODE,
@@ -907,7 +907,9 @@ class NodeCanvas(QGraphicsView):
         port = definition.output_port(edge.source_port)
         if port is None:
             return theme.TEXT_MUTED
-        return theme.PORT_COLORS.get(port.type, theme.TEXT_MUTED)
+        spec = DATA_TYPES.get(port.type)
+        color_key = spec.color_key if spec is not None else port.type
+        return theme.PORT_COLORS.get(color_key, theme.TEXT_MUTED)
 
     def update_edges(self) -> None:
         for item in self.edge_items:
@@ -958,7 +960,9 @@ class NodeCanvas(QGraphicsView):
         self._link_start = start
         self._link_item = QGraphicsPathItem()
         self._link_item.setZValue(5.0)
-        color = QColor(theme.PORT_COLORS.get(port.type, theme.NODE_SELECTED))
+        spec = DATA_TYPES.get(port.type)
+        color_key = spec.color_key if spec is not None else port.type
+        color = QColor(theme.PORT_COLORS.get(color_key, theme.NODE_SELECTED))
         pen = QPen(color, 2.0, Qt.PenStyle.DashLine)
         self._link_item.setPen(pen)
         self._scene.addItem(self._link_item)
@@ -1086,16 +1090,12 @@ class NodeCanvas(QGraphicsView):
 
     @staticmethod
     def _open_value(value) -> bool:
-        if isinstance(value, AudioData):
-            QDesktopServices.openUrl(QUrl.fromLocalFile(str(value.path)))
-            return True
-        if isinstance(value, FrameSequence):
-            QDesktopServices.openUrl(QUrl.fromLocalFile(str(value.directory)))
-            return True
-        if isinstance(value, VideoData):
-            QDesktopServices.openUrl(QUrl.fromLocalFile(str(value.path)))
-            return True
-        return False
+        spec = DATA_TYPES.for_value(value)
+        path = spec.path_of(value) if spec is not None else None
+        if path is None:
+            return False
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
+        return True
 
     def request_run_node(self, node_id: str) -> None:
         self.run_node_requested.emit(node_id)

@@ -35,6 +35,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..core.data_types import DATA_TYPES
 from ..core.graph import GROUP_INPUT_NODE, GROUP_OUTPUT_NODE, NodeInstance
 from ..core.registry import NodeDefinition, NodeRegistry, ParamDef
 from . import node_text, theme
@@ -696,7 +697,9 @@ class NodeItem(QGraphicsObject):
                 x = 0.0 if is_input else self.WIDTH
                 center = QPointF(x, y)
                 hovering = self._hover_port == (port.id, is_input)
-                color = QColor(theme.PORT_COLORS.get(port.type, "#9aa1a9"))
+                spec = DATA_TYPES.get(port.type)
+                color_key = spec.color_key if spec is not None else port.type
+                color = QColor(theme.PORT_COLORS.get(color_key, "#9aa1a9"))
                 painter.setPen(QPen(QColor(theme.PORT_RING), 1.0))
                 painter.setBrush(QColor(theme.NODE_BODY))
                 painter.drawEllipse(center, 6.5 if hovering else 5.5, 6.5 if hovering else 5.5)

@@ -29,7 +29,7 @@ from pathlib import Path
 
 from .artifacts import ArtifactRegistry, cleanup_old_runs, data_path
 from .cache import OutputCache, UncacheableError
-from .data import AudioData, FrameSequence, VideoData
+from .data_types import DATA_TYPES
 from .executor import ExecutionContext, ExecutionError, NodeCancelled
 from .failures import migrate_legacy_failures
 from .graph import GraphError, WorkflowGraph
@@ -126,8 +126,10 @@ def _register_outputs(registry: ArtifactRegistry, definition, outputs: dict) -> 
 def summarize_outputs(outputs: dict) -> str:
     parts: list[str] = []
     for value in outputs.values():
-        if isinstance(value, (AudioData, FrameSequence, VideoData)):
-            parts.append(value.summary())
+        spec = DATA_TYPES.for_value(value)
+        summary = spec.summary_of(value) if spec is not None else ""
+        if summary:
+            parts.append(summary)
     return " · ".join(parts)
 
 

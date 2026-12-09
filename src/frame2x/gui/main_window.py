@@ -28,7 +28,7 @@ from PySide6.QtWidgets import (
 from .. import __version__, tools
 from ..core.artifacts import cleanup_old_runs, directory_size, run_cleanup_candidates
 from ..core.cache import OutputCache
-from ..core.data import FrameSequence
+from ..core.data_types import DATA_TYPES
 from ..core.demo import demo_graph
 from ..core.failures import migrate_legacy_failures
 from ..core.graph import GraphError, WorkflowGraph
@@ -513,7 +513,13 @@ class MainWindow(QMainWindow):
         output_id = self.canvas.expanded_node_id(item.node.id)
         outputs = self.canvas.node_outputs.get(output_id) or {}
         frames = next(
-            (value for value in outputs.values() if isinstance(value, FrameSequence)), None
+            (
+                value
+                for value in outputs.values()
+                if (spec := DATA_TYPES.for_value(value)) is not None
+                and spec.preview_kind == "frames"
+            ),
+            None,
         )
         if frames is None:
             group = self.canvas.root_graph.groups.get(item.node.type)
@@ -527,7 +533,8 @@ class MainWindow(QMainWindow):
                         if target
                         else None
                     )
-                    if isinstance(value, FrameSequence):
+                    spec = DATA_TYPES.for_value(value)
+                    if spec is not None and spec.preview_kind == "frames":
                         frames = value
                         break
         if frames is None:

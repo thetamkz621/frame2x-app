@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import __version__ as APP_VERSION
-from .data import AudioData, FrameSequence, VideoData
+from .data_types import DATA_TYPES
 from .i18n import tr
 from .migrations import MigrationError, identity, migrate, register_format
 from .registry import NodeDefinition
@@ -257,15 +257,15 @@ def artifact_for_output(
     value: Any,
 ) -> ArtifactRecord | None:
     """Describe a typed node output, if it has a filesystem location."""
-    if isinstance(value, VideoData):
-        path, kind, is_dir = value.path, "video", False
-    elif isinstance(value, AudioData):
-        path, kind, is_dir = value.path, "audio", False
-    elif isinstance(value, FrameSequence):
-        path, kind, is_dir = value.directory, "frame_sequence", True
-    else:
+    spec = DATA_TYPES.for_value(value)
+    if spec is None:
         return None
-    path = Path(path).expanduser().resolve()
+    raw_path = spec.path_of(value)
+    if raw_path is None:
+        return None
+    path = raw_path.expanduser().resolve()
+    kind = spec.artifact_kind
+    is_dir = spec.is_directory
     size = 0
     mtime_ns = 0
     try:
