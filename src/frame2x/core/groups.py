@@ -275,11 +275,11 @@ def resolve_group_output(
 
 
 def prune_group_edges(graph: WorkflowGraph, registry) -> int:
-    """Drop connections that reference hidden or retyped group ports.
+    """Disable connections that reference hidden or retyped group ports.
 
     Endpoint types are derived, so an edit inside a group can invalidate an
     outer connection. The same pass runs over every group definition because
-    nested groups expose ports too. Returns the number of removed edges.
+    nested groups expose ports too. Returns the number of newly disabled edges.
     """
     dropped_total = 0
     for _ in range(32):
@@ -319,7 +319,11 @@ def prune_group_edges(graph: WorkflowGraph, registry) -> int:
                 ):
                     kept.append(edge)
                     continue
-                dropped += 1
+                if edge.enabled:
+                    dropped += 1
+                    kept.append(replace(edge, enabled=False))
+                else:
+                    kept.append(edge)
             return kept
 
         graph.edges = keep(graph.edges, graph.nodes)

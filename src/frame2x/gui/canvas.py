@@ -465,6 +465,14 @@ class NodeCanvas(QGraphicsView):
             state = self.node_states.get(node.id)
             if state is not None:
                 item.set_status(state[0], state[1])
+            hidden = self.inactive_connection_count(node.id)
+            if definition.missing:
+                item.set_status("missing", definition.description)
+            elif hidden and state is None:
+                item.set_status(
+                    "idle",
+                    self.tr("已隐藏 {} 条不兼容连接").format(hidden),
+                )
         self._rebuild_edges()
         self._boundary_signature = self._endpoint_signature()
 
@@ -476,7 +484,19 @@ class NodeCanvas(QGraphicsView):
         )
 
     def definition_for_node(self, node: NodeInstance):
-        return self.definition_for(node.type, node.definition_version)
+        definition = self.definition_for(node.type, node.definition_version)
+        if definition is None:
+            return self._registry.missing_definition(
+                node.type, node.definition_version
+            )
+        return definition
+
+    def inactive_connection_count(self, node_id: str) -> int:
+        return sum(
+            1
+            for edge in self._graph.inactive_edges()
+            if edge.source_node == node_id or edge.target_node == node_id
+        )
 
     def _group_io_definition(self, node_type: str) -> NodeDefinition:
         group = self._root.groups.get(self._path[-1]) if self._path else None
@@ -920,6 +940,12 @@ class NodeCanvas(QGraphicsView):
         self.rebuild()
         self._push_edit(before, self.tr("切换输入模式"))
         self.on_node_parameters_changed(node_id)
+        hidden = self.inactive_connection_count(node_id)
+        if hidden:
+            self.status_message.emit(
+                self.tr("已隐藏 {} 条不兼容连接").format(hidden),
+                "warning",
+            )
 
     def begin_parameter_edit(self, node_id: str, param_id: str) -> None:
         self._param_edit = (self.snapshot(), f"{node_id}:{param_id}")
@@ -941,7 +967,7 @@ class NodeCanvas(QGraphicsView):
             return
         if dropped:
             self.status_message.emit(
-                self.tr("已断开 {} 条与组端口不兼容的连线").format(dropped), "warning"
+                self.tr("已隐藏 {} 条与组端口不兼容的连线").format(dropped), "warning"
             )
         self.undo_stack.push(GraphSnapshotCommand(self, before, after, text, merge_key))
         if self._path and self._endpoint_signature() != self._boundary_signature:
@@ -980,11 +1006,15 @@ class NodeCanvas(QGraphicsView):
             target_item = self.node_items.get(edge.target_node)
             if source_item is None or target_item is None:
                 continue
+            start_port = source_item.port_center(edge.source_port, False)
+            end_port = target_item.port_center(edge.target_port, True)
+            if start_port is None or end_port is None:
+                continue
             color = self._edge_color(edge)
             item = EdgeItem(edge, color)
             self._scene.addItem(item)
-            start = source_item.mapToScene(source_item.port_center(edge.source_port, False))
-            end = target_item.mapToScene(target_item.port_center(edge.target_port, True))
+            start = source_item.mapToScene(start_port)
+            end = target_item.mapToScene(end_port)
             item.set_endpoints(start, end)
             self.edge_items.append(item)
 

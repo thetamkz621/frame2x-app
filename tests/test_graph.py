@@ -263,6 +263,7 @@ def test_disabled_edges_are_retained_but_excluded_from_execution_graph():
 
     assert graph.incoming(b.id) == {}
     assert graph.outgoing(a.id) == []
+    assert graph.inactive_edges() == (disabled,)
     assert graph.ancestors([b.id]) == {b.id}
     assert graph.validate(registry) == []
     assert disabled in graph.edges

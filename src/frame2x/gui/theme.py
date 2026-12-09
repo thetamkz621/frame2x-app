@@ -83,6 +83,7 @@ _THEMES: dict[str, dict] = {
             "cancelled": "#8a8f98",
             "blocked": "#a05a5a",
             "stale": "#c9a227",
+            "missing": "#a33f3f",
         },
     },
     "light": {
@@ -151,6 +152,7 @@ _THEMES: dict[str, dict] = {
             "cancelled": "#7a828c",
             "blocked": "#96403a",
             "stale": "#a07800",
+            "missing": "#8f2f2f",
         },
     },
 }

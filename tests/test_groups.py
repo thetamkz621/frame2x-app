@@ -278,9 +278,11 @@ def test_unconnected_endpoint_drops_outer_edges():
     )
     dropped = prune_group_edges(graph, make_registry())
     assert dropped == 1
-    assert all(edge.target_node != "group" for edge in graph.edges)
-    # the output side is still valid
-    assert any(edge.source_node == "group" for edge in graph.edges)
+    incoming = [edge for edge in graph.edges if edge.target_node == "group"]
+    assert len(incoming) == 1
+    assert not incoming[0].enabled
+    # the output side is still valid and active
+    assert any(edge.source_node == "group" and edge.enabled for edge in graph.edges)
 
 
 def test_retyped_endpoint_drops_incompatible_outer_edges():
@@ -299,7 +301,8 @@ def test_retyped_endpoint_drops_incompatible_outer_edges():
     # the endpoint is frame_sequence, the external producer is video
     dropped = prune_group_edges(graph, make_registry())
     assert dropped == 1
-    assert graph.edges == []
+    assert len(graph.edges) == 1
+    assert not graph.edges[0].enabled
 
 
 def test_scheduler_executes_a_group(tmp_path):

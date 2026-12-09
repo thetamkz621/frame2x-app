@@ -143,6 +143,7 @@ class NodeDefinition:
     validator: NodeValidator | None = None
     interfaces: tuple[NodeInterface, ...] = ()
     default_interface: str = ""
+    missing: bool = False
     # External binaries whose version affects the output; used by the cache
     # fingerprint so replacing a tool invalidates cached results.
     tools: tuple[str, ...] = ()
@@ -352,6 +353,19 @@ class NodeRegistry:
                 )
             )
         return definition
+
+    def missing_definition(
+        self, node_type: str, definition_version: int | None = None
+    ) -> NodeDefinition:
+        return NodeDefinition(
+            type=node_type,
+            label=tr("缺失节点: {}", node_type),
+            category=tr("缺失"),
+            description=tr("节点类型或版本不可用: {} v{}", node_type, definition_version or 1),
+            color="#a33f3f",
+            version=max(1, int(definition_version or 1)),
+            missing=True,
+        )
 
     def versions(self, node_type: str) -> tuple[int, ...]:
         return tuple(

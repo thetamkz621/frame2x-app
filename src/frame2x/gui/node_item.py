@@ -782,6 +782,7 @@ class NodeItem(QGraphicsObject):
                 "failed": self.tr("失败"),
                 "cancelled": self.tr("已取消"),
                 "blocked": self.tr("已阻断"),
+                "missing": self.tr("缺失"),
             }.get(self._status, "")
         )
         if self._status == "running" and self._progress_detail:

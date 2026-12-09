@@ -353,6 +353,9 @@ class WorkflowGraph:
         """Edges participating in the current graph execution/validation."""
         return tuple(edge for edge in self.edges if edge.enabled)
 
+    def inactive_edges(self) -> tuple[Edge, ...]:
+        return tuple(edge for edge in self.edges if not edge.enabled)
+
     def digest(self) -> str:
         """Stable digest of execution-relevant graph content."""
         payload = {

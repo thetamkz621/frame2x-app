@@ -1073,158 +1073,164 @@ Node-based video split / interpolation / upscaling / encoding workbench.</transl
         <translation>Delete endpoint</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="489"/>
+        <location filename="../canvas.py" line="474"/>
+        <location filename="../canvas.py" line="946"/>
+        <source>已隐藏 {} 条不兼容连接</source>
+        <translation>{} incompatible connection(s) hidden</translation>
+    </message>
+    <message>
+        <location filename="../canvas.py" line="520"/>
         <source>组输入</source>
         <translation>Group input</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="490"/>
-        <location filename="../canvas.py" line="499"/>
-        <location filename="../canvas.py" line="671"/>
+        <location filename="../canvas.py" line="521"/>
+        <location filename="../canvas.py" line="530"/>
+        <location filename="../canvas.py" line="702"/>
         <source>节点组</source>
         <translation>Node groups</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="491"/>
+        <location filename="../canvas.py" line="522"/>
         <source>组的外部输入；端点对应组外输入端口</source>
         <translation>External group input; endpoints map to input ports outside the group.</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="498"/>
+        <location filename="../canvas.py" line="529"/>
         <source>组输出</source>
         <translation>Group output</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="500"/>
+        <location filename="../canvas.py" line="531"/>
         <source>组的外部输出；端点对应组外输出端口</source>
         <translation>External group output; endpoints map to output ports outside the group.</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="510"/>
+        <location filename="../canvas.py" line="541"/>
         <source>未知的节点类型: {}</source>
         <translation>Unknown node type: {}</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="530"/>
+        <location filename="../canvas.py" line="561"/>
         <source>添加节点</source>
         <translation>Add node</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="552"/>
-        <location filename="../canvas.py" line="579"/>
+        <location filename="../canvas.py" line="583"/>
+        <location filename="../canvas.py" line="610"/>
         <source>删除节点</source>
         <translation>Delete node</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="579"/>
+        <location filename="../canvas.py" line="610"/>
         <source>删除</source>
         <translation>Delete</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="672"/>
+        <location filename="../canvas.py" line="703"/>
         <source>包含 {} 个节点</source>
         <translation>Contains {} nodes</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="700"/>
+        <location filename="../canvas.py" line="731"/>
         <source>创建节点组</source>
         <translation>Group nodes</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="722"/>
+        <location filename="../canvas.py" line="753"/>
         <source>添加节点组预设</source>
         <translation>Add node group preset</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="794"/>
+        <location filename="../canvas.py" line="825"/>
         <source>解散节点组</source>
         <translation>Ungroup nodes</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="818"/>
-        <location filename="../canvas.py" line="1128"/>
+        <location filename="../canvas.py" line="849"/>
+        <location filename="../canvas.py" line="1173"/>
         <source>断开连接</source>
         <translation>Disconnect</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="823"/>
-        <location filename="../canvas.py" line="1116"/>
+        <location filename="../canvas.py" line="854"/>
+        <location filename="../canvas.py" line="1161"/>
         <source>连接</source>
         <translation>Connect</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="829"/>
+        <location filename="../canvas.py" line="860"/>
         <source>参数已修改，需重新运行</source>
         <translation>Parameters changed; reruning required</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="837"/>
+        <location filename="../canvas.py" line="868"/>
         <source>修改参数</source>
         <translation>Change parameters</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="906"/>
+        <location filename="../canvas.py" line="941"/>
         <source>切换输入模式</source>
         <translation>Switch input mode</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="929"/>
-        <source>已断开 {} 条与组端口不兼容的连线</source>
-        <translation>Disconnected {} link(s) incompatible with group ports</translation>
+        <location filename="../canvas.py" line="970"/>
+        <source>已隐藏 {} 条与组端口不兼容的连线</source>
+        <translation>{} connection(s) hidden because they are incompatible with group ports</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="953"/>
+        <location filename="../canvas.py" line="994"/>
         <source>移动节点</source>
         <translation>Move node</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="1076"/>
+        <location filename="../canvas.py" line="1121"/>
         <source>松开以连接</source>
         <translation>Release to connect</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="1098"/>
+        <location filename="../canvas.py" line="1143"/>
         <source>请将输出端口与输入端口相连</source>
         <translation>Links must connect an output to an input.</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="1116"/>
+        <location filename="../canvas.py" line="1161"/>
         <source>改线</source>
         <translation>Reroute</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="1168"/>
+        <location filename="../canvas.py" line="1213"/>
         <source>该节点还没有可打开的输出</source>
         <translation>This node has no output to open yet</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="1173"/>
+        <location filename="../canvas.py" line="1218"/>
         <source>该节点的输出无法直接打开</source>
         <translation>Output of this node cannot be opened directly</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="1340"/>
+        <location filename="../canvas.py" line="1385"/>
         <source>退出节点组</source>
         <translation>Exit group</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="1346"/>
+        <location filename="../canvas.py" line="1391"/>
         <source>适应视图</source>
         <translation>Fit view</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="1360"/>
+        <location filename="../canvas.py" line="1405"/>
         <source>节点组预设</source>
         <translation>Node group presets</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="1362"/>
+        <location filename="../canvas.py" line="1407"/>
         <source>暂无节点组预设</source>
         <translation>No node group presets</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="1380"/>
-        <location filename="../canvas.py" line="1390"/>
+        <location filename="../canvas.py" line="1425"/>
+        <location filename="../canvas.py" line="1435"/>
         <source>删除连线</source>
         <translation>Delete link</translation>
     </message>
@@ -1232,139 +1238,144 @@ Node-based video split / interpolation / upscaling / encoding workbench.</transl
 <context>
     <name>NodeItem</name>
     <message>
-        <location filename="../node_item.py" line="409"/>
+        <location filename="../node_item.py" line="410"/>
         <source>浏览文件</source>
         <translation>Browse file</translation>
     </message>
     <message>
-        <location filename="../node_item.py" line="424"/>
-        <location filename="../node_item.py" line="432"/>
+        <location filename="../node_item.py" line="425"/>
+        <location filename="../node_item.py" line="433"/>
         <source>所有文件 (*)</source>
         <translation>All files (*)</translation>
     </message>
     <message>
-        <location filename="../node_item.py" line="769"/>
+        <location filename="../node_item.py" line="777"/>
         <source>就绪</source>
         <translation>Ready</translation>
     </message>
     <message>
-        <location filename="../node_item.py" line="770"/>
+        <location filename="../node_item.py" line="778"/>
         <source>等待执行</source>
         <translation>Queued</translation>
     </message>
     <message>
-        <location filename="../node_item.py" line="771"/>
-        <location filename="../node_item.py" line="780"/>
+        <location filename="../node_item.py" line="779"/>
+        <location filename="../node_item.py" line="789"/>
         <source>执行中…</source>
         <translation>Running…</translation>
     </message>
     <message>
-        <location filename="../node_item.py" line="772"/>
+        <location filename="../node_item.py" line="780"/>
         <source>完成</source>
         <translation>Done</translation>
     </message>
     <message>
-        <location filename="../node_item.py" line="773"/>
+        <location filename="../node_item.py" line="781"/>
         <source>缓存命中</source>
         <translation>Cache hit</translation>
     </message>
     <message>
-        <location filename="../node_item.py" line="774"/>
+        <location filename="../node_item.py" line="782"/>
         <source>失败</source>
         <translation>Failed</translation>
     </message>
     <message>
-        <location filename="../node_item.py" line="775"/>
+        <location filename="../node_item.py" line="783"/>
         <source>已取消</source>
         <translation>Cancelled</translation>
     </message>
     <message>
-        <location filename="../node_item.py" line="776"/>
+        <location filename="../node_item.py" line="784"/>
         <source>已阻断</source>
         <translation>Blocked</translation>
     </message>
     <message>
-        <location filename="../node_item.py" line="920"/>
+        <location filename="../node_item.py" line="785"/>
+        <source>缺失</source>
+        <translation>Missing</translation>
+    </message>
+    <message>
+        <location filename="../node_item.py" line="929"/>
         <source>上移端点</source>
         <translation>Move endpoint up</translation>
     </message>
     <message>
-        <location filename="../node_item.py" line="921"/>
+        <location filename="../node_item.py" line="930"/>
         <source>下移端点</source>
         <translation>Move endpoint down</translation>
     </message>
     <message>
-        <location filename="../node_item.py" line="923"/>
+        <location filename="../node_item.py" line="932"/>
         <source>重命名端点…</source>
         <translation>Rename endpoint…</translation>
     </message>
     <message>
-        <location filename="../node_item.py" line="924"/>
+        <location filename="../node_item.py" line="933"/>
         <source>删除端点</source>
         <translation>Delete endpoint</translation>
     </message>
     <message>
-        <location filename="../node_item.py" line="933"/>
+        <location filename="../node_item.py" line="942"/>
         <source>重命名端点</source>
         <translation>Rename endpoint</translation>
     </message>
     <message>
-        <location filename="../node_item.py" line="934"/>
+        <location filename="../node_item.py" line="943"/>
         <source>名称：</source>
         <translation>Name:</translation>
     </message>
     <message>
-        <location filename="../node_item.py" line="943"/>
+        <location filename="../node_item.py" line="952"/>
         <source>添加输入端点</source>
         <translation>Add input endpoint</translation>
     </message>
     <message>
-        <location filename="../node_item.py" line="945"/>
+        <location filename="../node_item.py" line="954"/>
         <source>添加输出端点</source>
         <translation>Add output endpoint</translation>
     </message>
     <message>
-        <location filename="../node_item.py" line="879"/>
+        <location filename="../node_item.py" line="888"/>
         <source>运行到此节点</source>
         <translation>Run to this node</translation>
     </message>
     <message>
-        <location filename="../node_item.py" line="286"/>
+        <location filename="../node_item.py" line="287"/>
         <source>输入模式</source>
         <translation>Input mode</translation>
     </message>
     <message>
-        <location filename="../node_item.py" line="881"/>
+        <location filename="../node_item.py" line="890"/>
         <source>重跑此节点（忽略缓存）</source>
         <translation>Rerun this node (ignore cache)</translation>
     </message>
     <message>
-        <location filename="../node_item.py" line="885"/>
+        <location filename="../node_item.py" line="894"/>
         <source>打开输出</source>
         <translation>Open output</translation>
     </message>
     <message>
-        <location filename="../node_item.py" line="888"/>
+        <location filename="../node_item.py" line="897"/>
         <source>进入节点组</source>
         <translation>Enter node group</translation>
     </message>
     <message>
-        <location filename="../node_item.py" line="891"/>
+        <location filename="../node_item.py" line="900"/>
         <source>解散节点组</source>
         <translation>Ungroup nodes</translation>
     </message>
     <message>
-        <location filename="../node_item.py" line="896"/>
+        <location filename="../node_item.py" line="905"/>
         <source>重试此分支</source>
         <translation>Retry this branch</translation>
     </message>
     <message>
-        <location filename="../node_item.py" line="900"/>
+        <location filename="../node_item.py" line="909"/>
         <source>清除失败状态</source>
         <translation>Clear failure state</translation>
     </message>
     <message>
-        <location filename="../node_item.py" line="905"/>
+        <location filename="../node_item.py" line="914"/>
         <source>删除节点</source>
         <translation>Delete node</translation>
     </message>

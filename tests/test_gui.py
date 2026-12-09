@@ -686,11 +686,18 @@ def test_delete_endpoint_drops_outer_connections(app):
         assert canvas.delete_endpoint(GROUP_OUTPUT_NODE, "out0")
         assert canvas.exit_group()
         assert canvas.root_graph.groups[group_id].outputs == ()
-        assert all(edge.source_node != group_node for edge in canvas.root_graph.edges)
+        retained = [
+            edge for edge in canvas.root_graph.edges if edge.source_node == group_node
+        ]
+        assert len(retained) == 1
+        assert not retained[0].enabled
 
         canvas.undo_stack.undo()
         assert canvas.root_graph.groups[group_id].outputs[0].id == "out0"
-        assert any(edge.source_node == group_node for edge in canvas.root_graph.edges)
+        assert any(
+            edge.source_node == group_node and edge.enabled
+            for edge in canvas.root_graph.edges
+        )
     finally:
         close_window(window)
 
@@ -1199,6 +1206,8 @@ def test_encode_variant_switch_preserves_inactive_connection(app):
         assert len(window.canvas.graph.edges) == 1
         assert not window.canvas.graph.edges[0].enabled
         assert window.canvas.graph.edges[0].variant == "video"
+        assert window.canvas.inactive_connection_count(encode.id) == 1
+        assert "已隐藏 1 条" in window.canvas.node_items[encode.id]._message
 
         window.canvas.set_node_variant(encode.id, "video")
         app.processEvents()
@@ -1255,6 +1264,26 @@ def test_default_variant_connection_restores_after_round_trip(app):
         active = window.canvas.graph.active_edges()
         assert len(active) == 1
         assert active[0].source_node == source.id
+    finally:
+        close_window(window)
+
+
+def test_unknown_node_is_rendered_as_missing_placeholder(app):
+    window = MainWindow()
+    try:
+        graph = WorkflowGraph()
+        encode = graph.add_node("encode_video", node_id="known")
+        graph.add_node("missing.plugin.node", node_id="missing")
+        graph.edges.append(Edge("missing", "out", encode.id, "video"))
+        window.canvas.set_graph(graph)
+        app.processEvents()
+
+        item = window.canvas.node_items["missing"]
+        assert item.definition.missing
+        assert window.canvas.node_states.get("missing", ("", ""))[0] == ""
+        assert item._status == "missing"
+        assert any("未知的节点类型" in error for error in graph.validate(REGISTRY))
+        assert window.canvas.edge_items == []
     finally:
         close_window(window)
 
