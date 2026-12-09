@@ -236,3 +236,61 @@ def test_gpu_nodes_declare_resource_requirements():
     assert REGISTRY.require("rife").resources.gpu_slots == 1
     assert REGISTRY.require("realcugan").resources.gpu_slots == 1
     assert NodeDefinition(type="cpu", label="CPU").resources == ResourceSpec()
+
+
+def test_disabled_edges_are_retained_but_excluded_from_execution_graph():
+    registry = NodeRegistry()
+    definition = NodeDefinition(
+        type="passthrough",
+        label="Passthrough",
+        inputs=(PortDef("in", "In", VIDEO, optional=True),),
+        outputs=(PortDef("out", "Out", VIDEO),),
+    )
+    registry.register(definition)
+    graph = WorkflowGraph()
+    a = graph.add_node("passthrough")
+    b = graph.add_node("passthrough")
+    disabled = Edge(a.id, "out", b.id, "in", enabled=False)
+    graph.edges.append(disabled)
+
+    assert graph.incoming(b.id) == {}
+    assert graph.outgoing(a.id) == []
+    assert graph.ancestors([b.id]) == {b.id}
+    assert graph.validate(registry) == []
+    assert disabled in graph.edges
+
+    active = graph.connect(a.id, "out", b.id, "in")
+    assert disabled in graph.edges
+    assert graph.incoming(b.id)["in"].id == active.id
+
+
+def test_definition_versions_resolve_exact_registered_contracts():
+    registry = NodeRegistry()
+    v1 = NodeDefinition(
+        type="versioned",
+        label="Versioned",
+        version=1,
+        outputs=(PortDef("out", "Out", VIDEO),),
+        params=(ParamDef("quality", "Quality", "int", 1),),
+    )
+    v2 = NodeDefinition(
+        type="versioned",
+        label="Versioned",
+        version=2,
+        outputs=(PortDef("out", "Out", VIDEO),),
+        params=(ParamDef("quality", "Quality", "int", 2),),
+    )
+    registry.register(v1)
+    registry.register(v2)
+
+    assert registry.require("versioned") is v2
+    assert registry.require("versioned", 1) is v1
+    assert registry.require("versioned", 2) is v2
+    assert registry.versions("versioned") == (1, 2)
+
+    graph = WorkflowGraph()
+    node = graph.add_node("versioned")
+    node.definition_version = 1
+    assert graph.definition_for("versioned", registry, node.definition_version) is v1
+    node.definition_version = 3
+    assert graph.validate(registry)

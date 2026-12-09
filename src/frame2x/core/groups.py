@@ -133,7 +133,7 @@ def _expand_group(
                     tr("节点组「{}」的输入端口未映射: {}", group.label, port_id)
                 ) from exc
 
-    for edge in group.edges:
+    for edge in group.active_edges():
         if edge.source_node == GROUP_INPUT_NODE or edge.target_node == GROUP_OUTPUT_NODE:
             continue
         source_node, source_port = output_of(edge.source_node, edge.source_port)
@@ -289,7 +289,9 @@ def prune_group_edges(graph: WorkflowGraph, registry) -> int:
         }
 
         def node_definition(node, defs=definitions):
-            return defs.get(node.type) or registry.get(node.type)
+            return defs.get(node.type) or registry.get(
+                node.type, node.definition_version
+            )
 
         def keep(edges, nodes, defs=definitions):
             nonlocal dropped
@@ -356,7 +358,7 @@ def expand_workflow(graph: WorkflowGraph) -> tuple[WorkflowGraph, dict[str, list
             top[node.id] = standalone.id
             targets[node.id] = [standalone.id]
 
-    for edge in graph.edges:
+    for edge in graph.active_edges():
         source = top.get(edge.source_node)
         target = top.get(edge.target_node)
         if source is None or target is None:

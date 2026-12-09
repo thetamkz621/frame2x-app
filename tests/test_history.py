@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
 
 from frame2x.core.data import AudioData, FrameSequence, VideoData
@@ -232,17 +233,17 @@ def build_registry(calls, fail=False) -> NodeRegistry:
         def __init__(self):
             super().__init__(calls, fail)
 
-    registry.register(
-        NodeDefinition(
-            type="task",
-            label="Task",
-            inputs=(PortDef("in", "In", VIDEO, optional=True),),
-            outputs=(PortDef("out", "Out", VIDEO),),
-            executor=Exec,
-            lifetime="temporary",
-            resources=ResourceSpec(gpu_slots=1),
-        )
+    definition = NodeDefinition(
+        type="task",
+        label="Task",
+        inputs=(PortDef("in", "In", VIDEO, optional=True),),
+        outputs=(PortDef("out", "Out", VIDEO),),
+        executor=Exec,
+        lifetime="temporary",
+        resources=ResourceSpec(gpu_slots=1),
     )
+    registry.register(definition)
+    registry.register(replace(definition, version=2))
     return registry
 
 

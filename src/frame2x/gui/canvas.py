@@ -444,7 +444,7 @@ class NodeCanvas(QGraphicsView):
         self.edge_items.clear()
         self._scene.clear()
         for node in self._graph.nodes.values():
-            definition = self.definition_for(node.type)
+            definition = self.definition_for_node(node)
             if definition is None:
                 continue
             item = NodeItem(node, definition, self)
@@ -457,10 +457,15 @@ class NodeCanvas(QGraphicsView):
         self._rebuild_edges()
         self._boundary_signature = self._endpoint_signature()
 
-    def definition_for(self, node_type: str):
+    def definition_for(self, node_type: str, definition_version: int | None = None):
         if node_type in (GROUP_INPUT_NODE, GROUP_OUTPUT_NODE):
             return self._group_io_definition(node_type)
-        return self._root.definition_for(node_type, self._registry)
+        return self._root.definition_for(
+            node_type, self._registry, definition_version
+        )
+
+    def definition_for_node(self, node: NodeInstance):
+        return self.definition_for(node.type, node.definition_version)
 
     def _group_io_definition(self, node_type: str) -> NodeDefinition:
         group = self._root.groups.get(self._path[-1]) if self._path else None
@@ -603,17 +608,17 @@ class NodeCanvas(QGraphicsView):
         )
         inner_edges = tuple(
             edge
-            for edge in graph.edges
+            for edge in graph.active_edges()
             if edge.source_node in selected and edge.target_node in selected
         )
         incoming = [
             edge
-            for edge in graph.edges
+            for edge in graph.active_edges()
             if edge.target_node in selected and edge.source_node not in selected
         ]
         outgoing = [
             edge
-            for edge in graph.edges
+            for edge in graph.active_edges()
             if edge.source_node in selected and edge.target_node not in selected
         ]
 
@@ -621,7 +626,7 @@ class NodeCanvas(QGraphicsView):
         input_edges: list[Edge] = []
         endpoint_edges: list[Edge] = list(inner_edges)
         for index, edge in enumerate(incoming):
-            definition = self.definition_for(graph.nodes[edge.target_node].type)
+            definition = self.definition_for_node(graph.nodes[edge.target_node])
             port = definition.input_port(edge.target_port) if definition else None
             if port is None:
                 continue
@@ -639,7 +644,7 @@ class NodeCanvas(QGraphicsView):
             if key in seen:
                 continue
             seen.add(key)
-            definition = self.definition_for(graph.nodes[edge.source_node].type)
+            definition = self.definition_for_node(graph.nodes[edge.source_node])
             port = definition.output_port(edge.source_port) if definition else None
             if port is None:
                 continue
@@ -879,7 +884,7 @@ class NodeCanvas(QGraphicsView):
         for item in self.edge_items:
             self._scene.removeItem(item)
         self.edge_items.clear()
-        for edge in self._graph.edges:
+        for edge in self._graph.active_edges():
             source_item = self.node_items.get(edge.source_node)
             target_item = self.node_items.get(edge.target_node)
             if source_item is None or target_item is None:
@@ -896,7 +901,7 @@ class NodeCanvas(QGraphicsView):
         node = self._graph.nodes.get(edge.source_node)
         if node is None:
             return theme.TEXT_MUTED
-        definition = self.definition_for(node.type)
+        definition = self.definition_for_node(node)
         if definition is None:
             return theme.TEXT_MUTED
         port = definition.output_port(edge.source_port)
@@ -926,7 +931,7 @@ class NodeCanvas(QGraphicsView):
             existing = next(
                 (
                     edge
-                    for edge in self._graph.edges
+                    for edge in self._graph.active_edges()
                     if edge.target_node == item.node.id and edge.target_port == port_id
                 ),
                 None,

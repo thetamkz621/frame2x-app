@@ -212,21 +212,59 @@ def choice_pairs(items: Iterable[Any]) -> tuple[tuple[str, str], ...]:
 class NodeRegistry:
     def __init__(self) -> None:
         self._definitions: dict[str, NodeDefinition] = {}
+        self._versions: dict[tuple[str, int], NodeDefinition] = {}
 
     def register(self, definition: NodeDefinition) -> NodeDefinition:
-        if definition.type in self._definitions:
-            raise ValueError(tr("节点类型重复注册: {}", definition.type))
-        self._definitions[definition.type] = definition
+        key = (definition.type, int(definition.version))
+        if key in self._versions:
+            raise ValueError(
+                tr(
+                    "节点类型重复注册: {} v{}",
+                    definition.type,
+                    definition.version,
+                )
+            )
+        self._versions[key] = definition
+        current = self._definitions.get(definition.type)
+        if current is None or int(definition.version) >= int(current.version):
+            self._definitions[definition.type] = definition
         return definition
 
-    def get(self, node_type: str) -> NodeDefinition | None:
-        return self._definitions.get(node_type)
+    def get(
+        self, node_type: str, definition_version: int | None = None
+    ) -> NodeDefinition | None:
+        if definition_version is None:
+            return self._definitions.get(node_type)
+        try:
+            version = int(definition_version)
+        except (TypeError, ValueError):
+            return None
+        return self._versions.get((node_type, version))
 
-    def require(self, node_type: str) -> NodeDefinition:
-        definition = self.get(node_type)
+    def require(
+        self, node_type: str, definition_version: int | None = None
+    ) -> NodeDefinition:
+        definition = self.get(node_type, definition_version)
         if definition is None:
-            raise KeyError(tr("未知的节点类型: {}", node_type))
+            if definition_version is None:
+                raise KeyError(tr("未知的节点类型: {}", node_type))
+            raise KeyError(
+                tr(
+                    "未知的节点类型或版本: {} v{}",
+                    node_type,
+                    definition_version,
+                )
+            )
         return definition
+
+    def versions(self, node_type: str) -> tuple[int, ...]:
+        return tuple(
+            sorted(
+                version
+                for (registered_type, version) in self._versions
+                if registered_type == node_type
+            )
+        )
 
     def all(self) -> list[NodeDefinition]:
         return sorted(self._definitions.values(), key=lambda d: (d.category, d.label))

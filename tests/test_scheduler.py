@@ -5,6 +5,7 @@ import time
 
 import pytest
 
+from frame2x.core.data import VideoData
 from frame2x.core.executor import (
     ExecutionContext,
     ExecutionError,
@@ -156,3 +157,34 @@ def test_scheduler_rejects_a_second_concurrent_run(tmp_path):
     with pytest.raises(GraphError, match="已在运行"):
         scheduler.run(graph)
     scheduler._active = False
+
+
+def test_scheduler_ignores_disabled_edges(tmp_path):
+    calls: list[str] = []
+
+    class Exec(NodeExecutor):
+        def run(self, node, parameters, inputs, ctx):
+            calls.append(node.id)
+            target = ctx.work_dir / "out.bin"
+            target.write_bytes(b"x")
+            return {"out": VideoData(path=target)}
+
+    registry = NodeRegistry()
+    registry.register(
+        NodeDefinition(
+            type="edge-task",
+            label="Task",
+            inputs=(PortDef("in", "In", VIDEO, optional=True),),
+            outputs=(PortDef("out", "Out", VIDEO),),
+            executor=Exec,
+        )
+    )
+    graph = WorkflowGraph()
+    graph.add_node("edge-task", node_id="a")
+    graph.add_node("edge-task", node_id="b")
+    graph.edges.append(Edge("a", "out", "b", "in", enabled=False))
+
+    report = Scheduler(registry=registry, workspace=tmp_path).run(graph, targets=["b"])
+
+    assert report.state == "succeeded"
+    assert calls == ["b"]

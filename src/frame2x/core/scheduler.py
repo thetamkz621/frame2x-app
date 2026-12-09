@@ -222,7 +222,7 @@ class Scheduler:
         for node_id in targets:
             if node_id not in graph.nodes:
                 raise GraphError(tr("运行目标不存在: {}", node_id))
-        for edge in graph.edges:
+        for edge in graph.active_edges():
             if edge.source_node not in graph.nodes or edge.target_node not in graph.nodes:
                 raise GraphError(tr("工作流包含指向不存在节点的连接"))
 
@@ -240,7 +240,7 @@ class Scheduler:
             nodes={node_id: graph.nodes[node_id] for node_id in selected},
             edges=[
                 edge
-                for edge in graph.edges
+                for edge in graph.active_edges()
                 if edge.source_node in selected and edge.target_node in selected
             ],
         )
@@ -269,7 +269,7 @@ class Scheduler:
         contexts: dict[str, dict] = {}
         for node_id in order:
             node = graph.nodes[node_id]
-            definition = self.registry.require(node.type)
+            definition = self.registry.require(node.type, node.definition_version)
             records[node_id] = NodeRecord(node_id=node_id, label=tr(definition.label))
             contexts[node_id] = {
                 "definition": definition,
