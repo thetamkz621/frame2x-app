@@ -1,0 +1,151 @@
+# -*- mode: python ; coding: utf-8 -*-
+"""PyInstaller onedir spec for frame2x-app (GUI + headless CLI)."""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+ROOT = Path(SPECPATH).resolve().parent
+SRC = ROOT / "src"
+ASSETS = SRC / "frame2x" / "gui" / "assets"
+I18N = SRC / "frame2x" / "gui" / "i18n"
+PRESETS = ROOT / "presets" / "groups"
+
+EXCLUDES = [
+    "PySide6.Qt3DAnimation",
+    "PySide6.Qt3DCore",
+    "PySide6.Qt3DExtras",
+    "PySide6.Qt3DInput",
+    "PySide6.Qt3DLogic",
+    "PySide6.Qt3DRender",
+    "PySide6.QtBluetooth",
+    "PySide6.QtCharts",
+    "PySide6.QtDataVisualization",
+    "PySide6.QtLocation",
+    "PySide6.QtMultimedia",
+    "PySide6.QtMultimediaWidgets",
+    "PySide6.QtNfc",
+    "PySide6.QtOpenGL",
+    "PySide6.QtOpenGLWidgets",
+    "PySide6.QtPdf",
+    "PySide6.QtPdfWidgets",
+    "PySide6.QtPositioning",
+    "PySide6.QtQml",
+    "PySide6.QtQuick",
+    "PySide6.QtQuick3D",
+    "PySide6.QtQuickControls2",
+    "PySide6.QtQuickWidgets",
+    "PySide6.QtRemoteObjects",
+    "PySide6.QtScxml",
+    "PySide6.QtSensors",
+    "PySide6.QtSerialPort",
+    "PySide6.QtSpatialAudio",
+    "PySide6.QtSql",
+    "PySide6.QtStateMachine",
+    "PySide6.QtSvg",
+    "PySide6.QtSvgWidgets",
+    "PySide6.QtTest",
+    "PySide6.QtUiTools",
+    "PySide6.QtWebChannel",
+    "PySide6.QtWebEngineCore",
+    "PySide6.QtWebEngineQuick",
+    "PySide6.QtWebEngineWidgets",
+    "PySide6.QtWebSockets",
+    "pytest",
+    "ruff",
+    "tkinter",
+]
+
+DATAS: list[tuple[str, str]] = []
+for qm_file in sorted(I18N.glob("*.qm")):
+    DATAS.append((str(qm_file), "frame2x/gui/i18n"))
+for asset_file in sorted(ASSETS.glob("*")):
+    if asset_file.is_file():
+        DATAS.append((str(asset_file), "frame2x/gui/assets"))
+for preset_file in sorted(PRESETS.glob("*.json")):
+    DATAS.append((str(preset_file), "presets/groups"))
+
+if sys.platform == "win32" and (ASSETS / "frame2x.ico").is_file():
+    ICON_ARG = str(ASSETS / "frame2x.ico")
+else:
+    ICON_ARG = None
+
+gui_a = Analysis(
+    [str(ROOT / "packaging" / "entry_gui.py")],
+    pathex=[str(SRC)],
+    binaries=[],
+    datas=DATAS,
+    hiddenimports=[],
+    hookspath=[],
+    hooksconfig={},
+    runtime_hooks=[],
+    excludes=EXCLUDES,
+    noarchive=False,
+    optimize=0,
+)
+
+cli_a = Analysis(
+    [str(ROOT / "packaging" / "entry_cli.py")],
+    pathex=[str(SRC)],
+    binaries=[],
+    datas=[],
+    hiddenimports=[],
+    hookspath=[],
+    hooksconfig={},
+    runtime_hooks=[],
+    excludes=EXCLUDES,
+    noarchive=False,
+    optimize=0,
+)
+
+MERGE(
+    (gui_a, "frame2x-app", "frame2x-app"),
+    (cli_a, "frame2x-run", "frame2x-run"),
+)
+
+gui_pyz = PYZ(gui_a.pure)
+cli_pyz = PYZ(cli_a.pure)
+
+gui_exe = EXE(
+    gui_pyz,
+    gui_a.scripts,
+    [],
+    exclude_binaries=True,
+    name="frame2x-app",
+    debug=False,
+    bootloader_ignore_signals=False,
+    strip=False,
+    upx=False,
+    console=False,
+    disable_windowed_traceback=False,
+    icon=ICON_ARG,
+)
+
+cli_exe = EXE(
+    cli_pyz,
+    cli_a.scripts,
+    [],
+    exclude_binaries=True,
+    name="frame2x-run",
+    debug=False,
+    bootloader_ignore_signals=False,
+    strip=False,
+    upx=False,
+    console=True,
+    disable_windowed_traceback=False,
+    icon=ICON_ARG,
+)
+
+coll = COLLECT(
+    gui_exe,
+    gui_a.binaries,
+    gui_a.datas,
+    cli_exe,
+    cli_a.binaries,
+    cli_a.datas,
+    strip=False,
+    upx=False,
+    upx_exclude=[],
+    name="frame2x-app",
+)

@@ -15,3 +15,6 @@ dist/
 # Default workspace when created inside the repo
 workspaces/
 outputs/
+
+# Temporary exclusion for icon assets
+src/frame2x/gui/assets/*

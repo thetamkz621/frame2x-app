@@ -28,7 +28,10 @@ def main(argv: list[str] | None = None) -> int:
 
         return probe_vulkan_main()
 
+    from pathlib import Path
+
     from PySide6.QtCore import Qt
+    from PySide6.QtGui import QIcon
     from PySide6.QtWidgets import QApplication
 
     from . import __version__, nodes  # noqa: F401  (registers built-in nodes)
@@ -53,6 +56,9 @@ def main(argv: list[str] | None = None) -> int:
     app.setApplicationName("frame2x-app")
     app.setApplicationVersion(__version__)
     app.setOrganizationName("frame2x")
+    icon_path = Path(__file__).resolve().parent / "gui" / "assets" / "frame2x.png"
+    if icon_path.is_file():
+        app.setWindowIcon(QIcon(str(icon_path)))
     window = MainWindow()
     window.show()
     code = app.exec()

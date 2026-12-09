@@ -20,6 +20,9 @@ dev = [
     "pytest-xdist==3.8.0",
     "ruff==0.17.6",
 ]
+package = [
+    "pyinstaller>=6.10",
+]
 
 [project.scripts]
 frame2x-app = "frame2x.app:main"
@@ -35,7 +38,7 @@ where = ["src"]
 include = ["frame2x*"]
 
 [tool.setuptools.package-data]
-"frame2x.gui" = ["i18n/*.ts", "i18n/*.qm"]
+"frame2x.gui" = ["i18n/*.ts", "i18n/*.qm", "assets/*.png", "assets/*.ico"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=frame2x-app
+GenericName=Video Interpolation & Upscaling Workbench
+Comment=Node-based video frame interpolation and upscaling workbench
+Exec=frame2x-app
+Icon=frame2x
+Terminal=false
+Categories=AudioVideo;Video;Qt;
+StartupWMClass=frame2x-app

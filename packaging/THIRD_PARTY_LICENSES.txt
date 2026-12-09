@@ -1,0 +1,34 @@
+frame2x-app 第三方组件与许可说明
+================================
+
+frame2x-app 本体基于 MIT License 发布，完整协议见同级目录 LICENSE。
+
+一、随发行包分发的组件
+----------------------
+
+1. PySide6 / shiboken6 / Qt（版本随构建环境）
+   - 许可：GNU Lesser General Public License v3.0 (LGPLv3)（上游亦提供 GPLv3 与商业许可）。
+   - 分发说明：frame2x-app 以动态链接方式使用 PySide6 / Qt 共享库；在 onedir 目录中保留
+     PySide6/Qt 动态库文件以便用户核查或替换。
+   - 项目主页：https://wiki.qt.io/Qt_for_Python
+
+2. Python 标准库与运行时
+   - 许可：Python Software Foundation License (PSFL)。
+   - 项目主页：https://www.python.org/
+
+二、未随发行包分发的外部工具与模型
+----------------------------------
+
+本发行包不包含下列任何可执行程序、动态库或模型权重；用户需自行准备并遵守其各自许可：
+
+1. FFmpeg / FFprobe
+   - 许可：LGPLv2.1+ 或 GPLv2+（取决于所选用的具体编译配置与启用编码器，如 libx264/libx265）。
+   - 项目主页：https://www.ffmpeg.org/
+
+2. rife-ncnn-vulkan 及模型权重
+   - 许可：MIT License（工具与上游代码）；各模型权重请核对对应发布页声明。
+   - 项目主页：https://github.com/nihui/rife-ncnn-vulkan
+
+3. realcugan-ncnn-vulkan 及模型权重
+   - 许可：MIT License（工具与上游代码）；模型权重请核对对应发布页声明。
+   - 项目主页：https://github.com/nihui/realcugan-ncnn-vulkan
