@@ -183,6 +183,8 @@ ENGLISH: dict[str, str] = {
     "通用": "General",
     "节点不能连接到自身": "A node cannot connect to itself",
     "节点类型未注册": "Node type is not registered",
+    "未注册的数据类型: {}": "Unregistered data type: {}",
+    "{}({}): {}": "{} ({}): {}",
     "连接会形成循环": "The connection would create a cycle",
     "提取音轨（copy, {}）→ {}": "Extracting audio (copy, {}) → {}",
     "FFmpeg 提取音轨失败（退出码 {}）\n{}": "FFmpeg audio extraction failed (exit code {})\n{}",

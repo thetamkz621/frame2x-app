@@ -614,6 +614,20 @@ class WorkflowGraph:
                             tr(port.label),
                         )
                     )
+            effective = (
+                registry.effective_parameters(definition, node.parameters)
+                if hasattr(registry, "effective_parameters")
+                else dict(node.parameters)
+            )
+            for message in definition.validation_errors(effective, incoming):
+                errors.append(
+                    tr(
+                        "{}({}): {}",
+                        tr(definition.label),
+                        node.id,
+                        message,
+                    )
+                )
         try:
             self.topological_order()
         except GraphError as exc:

@@ -21,6 +21,7 @@ from ..core.registry import (
     NodeDefinition,
     ParamDef,
     PortDef,
+    ResourceSpec,
     choice_pairs,
 )
 from ..core.threads import (
@@ -353,6 +354,7 @@ REGISTRY.register(
         executor=RealCuganExecutor,
         lifetime="temporary",
         tools=("realcugan", "ffprobe"),
+        resources=ResourceSpec(gpu_slots=1),
         color="#7a4f7f",
     )
 )

@@ -426,8 +426,11 @@ class Scheduler:
                             definition,
                             parameters,
                             input_keys,
-                            definition_version=node.definition_version,
+                            definition_version=max(
+                                node.definition_version, definition.version
+                            ),
                             variant=node.variant,
+                            interface_digest=definition.interface_digest(),
                         )
                         if cacheable and all(input_keys.values())
                         else ""
@@ -753,8 +756,11 @@ class Scheduler:
                     parameters,
                     input_keys,
                     result,
-                    definition_version=node.definition_version,
+                    definition_version=max(
+                        node.definition_version, definition.version
+                    ),
                     variant=node.variant,
+                    interface_digest=definition.interface_digest(),
                 )
             except (OSError, UncacheableError) as exc:
                 ctx.log(tr("缓存未写入: {}", exc))

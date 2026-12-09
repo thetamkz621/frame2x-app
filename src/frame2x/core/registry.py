@@ -7,10 +7,13 @@ canvas never mutates definitions.
 
 from __future__ import annotations
 
+import hashlib
+import json
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
+from .data_types import DATA_TYPES
 from .i18n import tr
 
 # Port types. Only exact matches are connectable in the first version.
@@ -29,6 +32,10 @@ class PortDef:
     type: str
     optional: bool = False
     section: str = ""
+
+    def __post_init__(self) -> None:
+        if self.type != ANY and DATA_TYPES.get(self.type) is None:
+            raise ValueError(tr("未注册的数据类型: {}", self.type))
 
 
 ChoicePairs = tuple[tuple[str, str], ...]
@@ -81,6 +88,29 @@ class ParamDef:
 
 
 @dataclass(frozen=True)
+class ResourceSpec:
+    """Scheduling requirements declared by a node definition."""
+
+    cpu_slots: int = 1
+    gpu_slots: int = 0
+    io_weight: int = 1
+    exclusive: bool = False
+    supports_chunking: bool = False
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "cpu_slots": self.cpu_slots,
+            "gpu_slots": self.gpu_slots,
+            "io_weight": self.io_weight,
+            "exclusive": self.exclusive,
+            "supports_chunking": self.supports_chunking,
+        }
+
+
+NodeValidator = Callable[[dict[str, Any], frozenset[str]], Iterable[str]]
+
+
+@dataclass(frozen=True)
 class NodeDefinition:
     type: str
     label: str
@@ -93,6 +123,10 @@ class NodeDefinition:
     executor: type | None = None
     lifetime: str = "temporary"  # temporary | persistent | manual
     color: str = "#3f6f8f"
+    namespace: str = "core"
+    version: int = 1
+    resources: ResourceSpec = field(default_factory=ResourceSpec)
+    validator: NodeValidator | None = None
     # External binaries whose version affects the output; used by the cache
     # fingerprint so replacing a tool invalidates cached results.
     tools: tuple[str, ...] = ()
@@ -113,6 +147,54 @@ class NodeDefinition:
 
     def param(self, param_id: str) -> ParamDef | None:
         return next((p for p in self.params if p.id == param_id), None)
+
+    def validation_errors(
+        self, parameters: dict[str, Any], connected_inputs: Iterable[str]
+    ) -> list[str]:
+        if self.validator is None:
+            return []
+        return [str(message) for message in self.validator(parameters, frozenset(connected_inputs))]
+
+    def interface_digest(self) -> str:
+        """Stable digest of the public interface and execution semantics."""
+        payload = {
+            "namespace": self.namespace,
+            "type": self.type,
+            "version": int(self.version),
+            "inputs": [
+                {
+                    "id": port.id,
+                    "type": port.type,
+                    "optional": port.optional,
+                    "section": port.section,
+                }
+                for port in self.inputs
+            ],
+            "outputs": [
+                {
+                    "id": port.id,
+                    "type": port.type,
+                    "section": port.section,
+                }
+                for port in self.outputs
+            ],
+            "params": [
+                {
+                    "id": param.id,
+                    "kind": param.kind,
+                    "default": param.default,
+                    "affects_cache": param.affects_cache,
+                    "depends_on": list(param.depends_on),
+                }
+                for param in self.params
+            ],
+            "sections": list(self.sections),
+            "resources": self.resources.to_dict(),
+        }
+        encoded = json.dumps(
+            payload, sort_keys=True, ensure_ascii=False, separators=(",", ":"), default=str
+        )
+        return hashlib.sha256(encoded.encode("utf-8")).hexdigest()[:32]
 
 
 def choice_pairs(items: Iterable[Any]) -> tuple[tuple[str, str], ...]:

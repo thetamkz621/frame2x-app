@@ -26,6 +26,7 @@ from typing import Any
 from .. import __version__ as APP_VERSION
 from .. import tools
 from .data import AudioData, FrameSequence, VideoData, scan_image_files
+from .data_types import DATA_TYPES
 from .i18n import tr
 from .registry import NodeDefinition
 from .settings import DEFAULT_CACHE_LIMIT_BYTES, load_quiet
@@ -47,9 +48,6 @@ def cache_limit_bytes() -> int:
         except ValueError:
             return DEFAULT_CACHE_LIMIT_BYTES
     return max(0, load_quiet().runtime.cache_max_bytes)
-
-_DATA_TYPES = {cls.__name__: cls for cls in (VideoData, AudioData, FrameSequence)}
-
 
 class UncacheableError(Exception):
     """An output value cannot be represented in a manifest."""
@@ -141,6 +139,7 @@ def fingerprint(
     *,
     definition_version: int = 1,
     variant: str = "",
+    interface_digest: str = "",
 ) -> str:
     """Stable key for one node result.
 
@@ -166,6 +165,8 @@ def fingerprint(
     # nodes while making future definition versions and variants explicit.
     if int(definition_version) != 1:
         payload["definition_version"] = int(definition_version)
+        if interface_digest:
+            payload["interface_digest"] = interface_digest
     if variant:
         payload["variant"] = variant
     encoded = json.dumps(
@@ -184,13 +185,14 @@ def _encode_value(value: Any) -> Any:
         return [_encode_value(item) for item in value]
     if isinstance(value, dict):
         return {str(key): _encode_value(item) for key, item in value.items()}
-    if dataclasses.is_dataclass(value) and type(value).__name__ in _DATA_TYPES:
+    spec = DATA_TYPES.for_value(value) if dataclasses.is_dataclass(value) else None
+    if spec is not None:
         fields = {}
         for field in dataclasses.fields(value):
             if field.name.startswith("_"):
                 continue  # FrameSequence._paths is a cache, rebuilt by rescanning
             fields[field.name] = _encode_value(getattr(value, field.name))
-        return {"$type": type(value).__name__, "fields": fields}
+        return {"$type": spec.serialization_id, "fields": fields}
     raise UncacheableError(
             tr("无法缓存的输出类型: {}", type(value).__name__)
         )
@@ -205,11 +207,11 @@ def _decode_value(payload: Any) -> Any:
         return Path(payload["$path"])
     if "$type" in payload:
         name = payload["$type"]
-        cls = _DATA_TYPES.get(name)
-        if cls is None:
+        spec = DATA_TYPES.by_serialization_id(name)
+        if spec is None:
             raise UncacheableError(tr("未知的数据类型: {}", name))
         fields = payload.get("fields", {})
-        return cls(**{key: _decode_value(value) for key, value in fields.items()})
+        return spec.data_class(**{key: _decode_value(value) for key, value in fields.items()})
     return {key: _decode_value(item) for key, item in payload.items()}
 
 
@@ -410,6 +412,7 @@ class OutputCache:
         *,
         definition_version: int = 1,
         variant: str = "",
+        interface_digest: str = "",
     ) -> str:
         return fingerprint(
             definition,
@@ -418,6 +421,7 @@ class OutputCache:
             self.workspace,
             definition_version=definition_version,
             variant=variant,
+            interface_digest=interface_digest,
         )
 
     def load(self, key: str) -> dict | None:
@@ -468,6 +472,7 @@ class OutputCache:
         *,
         definition_version: int = 1,
         variant: str = "",
+        interface_digest: str = "",
     ) -> None:
         if not self.enabled or not key:
             return
@@ -483,6 +488,7 @@ class OutputCache:
                 "label": definition.label,
                 "definition_version": int(definition_version),
                 "variant": variant,
+                "interface_digest": interface_digest,
             },
             "parameters": _json_value(parameters),
             "inputs": dict(input_keys),

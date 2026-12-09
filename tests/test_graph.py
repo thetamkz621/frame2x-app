@@ -5,7 +5,15 @@ import json
 from frame2x import nodes  # noqa: F401
 from frame2x.core.demo import demo_graph
 from frame2x.core.graph import Edge, WorkflowGraph, check_connection
-from frame2x.core.registry import REGISTRY
+from frame2x.core.registry import (
+    REGISTRY,
+    VIDEO,
+    NodeDefinition,
+    NodeRegistry,
+    ParamDef,
+    PortDef,
+    ResourceSpec,
+)
 
 
 def test_demo_graph_is_valid():
@@ -172,3 +180,59 @@ def test_graph_digest_is_stable_and_tracks_parameters():
 
     node.parameters["quality"] = 2
     assert graph.digest() != first
+
+
+def test_node_definition_validation_hook_runs_from_graph():
+    registry = NodeRegistry()
+    registry.register(
+        NodeDefinition(
+            type="validated",
+            label="Validated",
+            outputs=(PortDef("out", "Out", VIDEO),),
+            params=(ParamDef("quality", "Quality", "int", 0),),
+            validator=lambda parameters, _inputs: (
+                ["quality must be positive"] if parameters.get("quality", 0) <= 0 else []
+            ),
+        )
+    )
+    graph = WorkflowGraph()
+    node = graph.add_node("validated", parameters={"quality": 0})
+
+    assert any("quality must be positive" in error for error in graph.validate(registry))
+
+    node.parameters["quality"] = 1
+    assert graph.validate(registry) == []
+
+
+def test_node_definition_interface_digest_tracks_contract_changes():
+    base = NodeDefinition(
+        type="digest",
+        label="Digest",
+        inputs=(PortDef("in", "In", VIDEO),),
+        outputs=(PortDef("out", "Out", VIDEO),),
+        params=(ParamDef("quality", "Quality", "int", 1),),
+    )
+    same = NodeDefinition(
+        type="digest",
+        label="Digest",
+        inputs=(PortDef("in", "In", VIDEO),),
+        outputs=(PortDef("out", "Out", VIDEO),),
+        params=(ParamDef("quality", "Quality", "int", 1),),
+    )
+    changed = NodeDefinition(
+        type="digest",
+        label="Digest",
+        version=2,
+        inputs=(PortDef("in", "In", VIDEO),),
+        outputs=(PortDef("out", "Out", VIDEO),),
+        params=(ParamDef("quality", "Quality", "int", 1),),
+    )
+
+    assert base.interface_digest() == same.interface_digest()
+    assert base.interface_digest() != changed.interface_digest()
+
+
+def test_gpu_nodes_declare_resource_requirements():
+    assert REGISTRY.require("rife").resources.gpu_slots == 1
+    assert REGISTRY.require("realcugan").resources.gpu_slots == 1
+    assert NodeDefinition(type="cpu", label="CPU").resources == ResourceSpec()

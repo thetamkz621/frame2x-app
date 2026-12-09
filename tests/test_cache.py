@@ -407,7 +407,7 @@ def test_definition_version_and_variant_enter_fingerprint(tmp_path):
     definition = NodeDefinition(
         type="fingerprint-envelope",
         label="Envelope",
-        outputs=(PortDef("out", "Out", "value"),),
+        outputs=(PortDef("out", "Out", VIDEO),),
         params=(ParamDef("quality", "Quality", "int", 1),),
     )
     params = {"quality": 1}

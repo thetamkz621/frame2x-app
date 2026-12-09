@@ -21,6 +21,7 @@ from ..core.registry import (
     NodeDefinition,
     ParamDef,
     PortDef,
+    ResourceSpec,
     choice_pairs,
 )
 from ..core.threads import JOBS_INPUT_PATTERN, JobCountError, resolve_jobs
@@ -260,5 +261,6 @@ REGISTRY.register(
         lifetime="temporary",
         color="#8a5f3f",
         tools=("rife", "ffprobe"),
+        resources=ResourceSpec(gpu_slots=1),
     )
 )
