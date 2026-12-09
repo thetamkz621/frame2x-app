@@ -12,6 +12,7 @@ from .core.graph import GraphError, WorkflowGraph
 from .core.history import HistoryStore
 from .core.i18n import set_language, tr
 from .core.logging import LOGGER, install_excepthooks, setup_logging
+from .core.plugins import load_configured_plugins
 from .core.registry import REGISTRY
 from .core.scheduler import Scheduler, SchedulerHooks
 from .core.session import SessionStore
@@ -80,6 +81,9 @@ def main(argv: list[str] | None = None) -> int:
 
     setup_logging()
     install_excepthooks()
+    plugin_report = load_configured_plugins()
+    for problem in plugin_report.errors:
+        LOGGER.warning("plugin: %s", problem)
     args = build_parser().parse_args(argv)
     if args.check_env:
         set_language(load_quiet().ui.language)

@@ -80,6 +80,9 @@ Nodes（不依赖 Qt）            内置节点的定义与执行器
 `core/data_types.py` 的统一注册表维护。工作流 v4 还保存稳定 workflow ID、Edge ID、
 node definition version/variant 以及 namespaced metadata/extensions；默认值保持省略。
 
+外部节点通过 `FRAME2X_NODE_PLUGINS` 指向的 JSON 清单发现。清单定义端口、参数和命令，
+节点类型自动加插件命名空间；不导入第三方 Python。详见 `docs/plugins.md`。
+
 音频是独立数据流：
 
 - 「视频拆分」输出 `FrameSequence` 和 `AudioData` 两个产物；无音轨时音频输出为 `None`。

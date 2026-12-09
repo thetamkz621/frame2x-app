@@ -36,6 +36,7 @@ def main(argv: list[str] | None = None) -> int:
 
     from . import __version__, nodes  # noqa: F401  (registers built-in nodes)
     from .core.logging import LOGGER, install_excepthooks, setup_logging
+    from .core.plugins import load_configured_plugins
     from .core.settings import load_quiet
     from .gui import theme
     from .gui.main_window import MainWindow
@@ -44,6 +45,9 @@ def main(argv: list[str] | None = None) -> int:
 
     setup_logging()
     install_excepthooks()
+    plugin_report = load_configured_plugins()
+    for problem in plugin_report.errors:
+        LOGGER.warning("plugin: %s", problem)
     _set_windows_app_id()
     # The custom dark theme cannot style native file dialogs, so use Qt's own
     # dialog implementation everywhere instead of mixing light and dark windows.
