@@ -78,7 +78,7 @@ Nodes（不依赖 Qt）            内置节点的定义与执行器
 
 节点之间传递数据对象，不传递裸路径。端口类型、缓存 payload 名和预览类别由
 `core/data_types.py` 的统一注册表维护。工作流 v4 还保存稳定 workflow ID、Edge ID、
-node definition version/variant 以及 namespaced metadata/extensions；默认值保持省略。
+node definition version/variant 以及 namespaced metadata/extensions；默认值保持省略。保存时按执行图摘要递增 revision。
 
 外部节点通过 `FRAME2X_NODE_PLUGINS` 指向的 JSON 清单发现。清单定义端口、参数和命令，
 节点类型自动加插件命名空间；不导入第三方 Python。详见 `docs/plugins.md`。
