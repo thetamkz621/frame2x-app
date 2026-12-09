@@ -5,12 +5,16 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import os
+import platform
 import shutil
 import subprocess
 import sys
 import tarfile
 import zipfile
+from datetime import datetime, timezone
+from importlib.metadata import PackageNotFoundError, version
 from importlib.util import find_spec
 from pathlib import Path
 
@@ -18,6 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src"
 SPEC_PATH = ROOT / "packaging" / "frame2x.spec"
 I18N_DIR = SRC / "frame2x" / "gui" / "i18n"
+RELEASE_PYTHON = (3, 12)
 
 sys.path.insert(0, str(SRC))
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -26,6 +31,97 @@ import package_guard
 
 from frame2x import __version__
 from frame2x.gui.translations import _lrelease_command
+
+
+def distribution_version(distribution: str) -> str:
+    """Return an installed distribution version or a diagnostic placeholder."""
+    try:
+        return version(distribution)
+    except PackageNotFoundError:
+        return "not-installed"
+
+
+def archive_platform_tag() -> str:
+    return "win64" if os.name == "nt" else f"{sys.platform}-x86_64"
+
+
+def archive_suffix() -> str:
+    return ".zip" if os.name == "nt" else ".tar.gz"
+
+
+def archive_path(dist_dir: Path, app_version: str | None = None) -> Path:
+    version_text = app_version or __version__
+    return dist_dir / (
+        f"frame2x-app-{version_text}-{archive_platform_tag()}{archive_suffix()}"
+    )
+
+
+def clean_previous_archives(dist_dir: Path) -> list[Path]:
+    """Remove archives and checksums for the current platform before rebuilding."""
+    if not dist_dir.is_dir():
+        return []
+    platform_tag = archive_platform_tag()
+    suffix = archive_suffix()
+    removed: list[Path] = []
+    for archive in sorted(dist_dir.glob(f"frame2x-app-*-{platform_tag}{suffix}")):
+        for path in (archive, archive.with_name(archive.name + ".sha256")):
+            if path.is_file():
+                path.unlink()
+                removed.append(path)
+    return removed
+
+
+def release_python_error(version_info=None) -> str | None:
+    """Return a release-build error when Python does not match the CI version."""
+    current = tuple((version_info or sys.version_info)[:2])
+    expected = RELEASE_PYTHON
+    if current == expected:
+        return None
+    current_text = ".".join(str(part) for part in current)
+    expected_text = ".".join(str(part) for part in expected)
+    return (
+        f"发布构建要求 Python {expected_text}，当前为 {current_text}；"
+        "本地开发可省略 --strict-python"
+    )
+
+
+def _git_output(*args: str) -> str:
+    result = subprocess.run(
+        ["git", *args],
+        cwd=ROOT,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    return result.stdout.strip() if result.returncode == 0 else "unknown"
+
+
+def create_build_info() -> dict[str, object]:
+    """Collect the release toolchain and source revision for auditing."""
+    source_dirty = _git_output("status", "--porcelain", "--untracked-files=no")
+    return {
+        "app": "frame2x-app",
+        "version": __version__,
+        "platform": platform.platform(),
+        "platform_tag": archive_platform_tag(),
+        "python": platform.python_version(),
+        "release_python": ".".join(str(part) for part in RELEASE_PYTHON),
+        "pyinstaller": distribution_version("PyInstaller"),
+        "pyside6": distribution_version("PySide6"),
+        "source_commit": _git_output("rev-parse", "HEAD"),
+        "source_dirty": bool(source_dirty and source_dirty != "unknown"),
+        "built_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+    }
+
+
+def write_build_info(bundle_dir: Path) -> Path:
+    path = bundle_dir / "build-info.json"
+    path.write_text(
+        json.dumps(create_build_info(), ensure_ascii=False, indent=2, sort_keys=True)
+        + "\n",
+        encoding="utf-8",
+    )
+    return path
 
 
 def compile_translations(i18n_dir: Path = I18N_DIR) -> list[Path]:
@@ -90,17 +186,15 @@ def copy_distribution_docs(bundle_dir: Path) -> None:
 
 
 def create_archive(bundle_dir: Path, dist_dir: Path) -> Path:
-    """Archive *bundle_dir* as .zip on Windows or .tar.gz on POSIX."""
-    platform_tag = "win64" if os.name == "nt" else f"{sys.platform}-x86_64"
-    base_name = f"frame2x-app-{__version__}-{platform_tag}"
+    """Archive *bundle_dir* as ZIP on Windows or tar.gz on POSIX."""
+    dist_dir.mkdir(parents=True, exist_ok=True)
+    archive = archive_path(dist_dir)
     if os.name == "nt":
-        archive = dist_dir / f"{base_name}.zip"
         with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as zf:
             for item in sorted(bundle_dir.rglob("*")):
                 arcname = Path("frame2x-app") / item.relative_to(bundle_dir)
                 zf.write(item, arcname=str(arcname))
     else:
-        archive = dist_dir / f"{base_name}.tar.gz"
         with tarfile.open(archive, "w:gz") as tf:
             tf.add(bundle_dir, arcname="frame2x-app")
     digest = hashlib.sha256(archive.read_bytes()).hexdigest()
@@ -149,11 +243,31 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="create a .zip / .tar.gz archive and .sha256 checksum",
     )
+    parser.add_argument(
+        "--strict-python",
+        action="store_true",
+        help="require the release Python version (3.12)",
+    )
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    if args.strict_python:
+        error = release_python_error()
+        if error is not None:
+            print(error, file=sys.stderr)
+            return 2
+
+    dist_dir = args.dist_dir.resolve()
+    work_dir = args.work_dir.resolve()
+    bundle_dir = dist_dir / "frame2x-app"
+    if args.clean and not args.prepare_only:
+        for path in clean_previous_archives(dist_dir):
+            print(f"已清理旧归档: {path}")
+        shutil.rmtree(bundle_dir, ignore_errors=True)
+        shutil.rmtree(work_dir, ignore_errors=True)
+
     if not args.skip_translations_check:
         verify_translations()
     compiled = compile_translations()
@@ -167,13 +281,6 @@ def main(argv: list[str] | None = None) -> int:
             file=sys.stderr,
         )
         return 2
-
-    dist_dir = args.dist_dir.resolve()
-    work_dir = args.work_dir.resolve()
-    bundle_dir = dist_dir / "frame2x-app"
-    if args.clean:
-        shutil.rmtree(bundle_dir, ignore_errors=True)
-        shutil.rmtree(work_dir, ignore_errors=True)
 
     cmd = [
         sys.executable,
@@ -194,6 +301,8 @@ def main(argv: list[str] | None = None) -> int:
         return result.returncode
 
     copy_distribution_docs(bundle_dir)
+    build_info = write_build_info(bundle_dir)
+    print(f"已写入构建信息: {build_info}")
     if not args.no_guard:
         problems = package_guard.verify_bundle(bundle_dir)
         if problems:

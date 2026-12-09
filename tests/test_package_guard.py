@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import os
 import sys
 from pathlib import Path
 
@@ -12,13 +14,35 @@ import build_package
 import package_guard
 
 
+def _write_build_info(root: Path) -> None:
+    payload = {
+        "app": "frame2x-app",
+        "version": build_package.__version__,
+        "platform": "test",
+        "platform_tag": build_package.archive_platform_tag(),
+        "python": "3.12.0",
+        "release_python": "3.12",
+        "pyinstaller": "6.22.3",
+        "pyside6": "6.12.0",
+        "source_commit": "test",
+        "source_dirty": False,
+        "built_at": "2026-12-10T00:00:00+00:00",
+    }
+    (root / "build-info.json").write_text(
+        json.dumps(payload, indent=2) + "\n", encoding="utf-8"
+    )
+
+
 def _create_valid_bundle(root: Path, *, windows: bool = False) -> Path:
     suffix = ".exe" if windows else ""
     root.mkdir(parents=True, exist_ok=True)
     for exe in ("frame2x-app", "frame2x-run"):
         (root / f"{exe}{suffix}").write_text("bin", encoding="utf-8")
-    for doc in ("LICENSE", "THIRD_PARTY_LICENSES.txt", "TOOLS_README.txt"):
+    for doc in ("LICENSE", "README.md", "THIRD_PARTY_LICENSES.txt", "TOOLS_README.txt"):
         (root / doc).write_text("doc", encoding="utf-8")
+    if not windows:
+        (root / "frame2x-app.desktop").write_text("desktop", encoding="utf-8")
+    _write_build_info(root)
 
     internal = root / "_internal"
     for relative in (
@@ -48,6 +72,7 @@ def test_package_guard_rejects_external_tools_and_models(tmp_path):
     tools_dir.mkdir(parents=True)
     (tools_dir / "rife-ncnn-vulkan").write_text("bin", encoding="utf-8")
     (tools_dir / "flow.param").write_text("param", encoding="utf-8")
+    (bundle / "_internal" / "weights.bin").write_text("bin", encoding="utf-8")
     (bundle / "_internal" / "ffmpeg.exe").write_text("exe", encoding="utf-8")
 
     problems = package_guard.verify_bundle(bundle)
@@ -55,6 +80,7 @@ def test_package_guard_rejects_external_tools_and_models(tmp_path):
     assert "tools" in joined
     assert "rife-ncnn-vulkan" in joined
     assert "flow.param" in joined
+    assert "weights.bin" in joined
     assert "ffmpeg.exe" in joined
     assert package_guard.main([str(bundle)]) == 1
 
@@ -63,16 +89,31 @@ def test_package_guard_rejects_bloated_qt_and_missing_assets(tmp_path):
     bundle = _create_valid_bundle(tmp_path / "dist")
     (bundle / "_internal" / "frame2x" / "gui" / "i18n" / "frame2x_en.qm").unlink()
     (bundle / "_internal" / "Qt6WebEngineCore.dll").write_text("dll", encoding="utf-8")
+    qpdf = bundle / "_internal" / "PySide6" / "plugins" / "imageformats" / "qpdf.dll"
+    qpdf.parent.mkdir(parents=True)
+    qpdf.write_text("dll", encoding="utf-8")
     (bundle / ".docs").mkdir()
 
     problems = package_guard.verify_bundle(bundle)
     joined = "\n".join(problems)
     assert "frame2x_en.qm" in joined
     assert "Qt6WebEngineCore.dll" in joined
+    assert "qpdf.dll" in joined
     assert ".docs" in joined
 
 
-def test_build_package_prepare_only_compiles_qm(tmp_path, monkeypatch):
+def test_package_guard_requires_linux_desktop_and_build_info(tmp_path):
+    bundle = _create_valid_bundle(tmp_path / "dist")
+    (bundle / "frame2x-app.desktop").unlink()
+    (bundle / "build-info.json").write_text("{}\n", encoding="utf-8")
+
+    problems = package_guard.verify_bundle(bundle)
+    joined = "\n".join(problems)
+    assert "frame2x-app.desktop" in joined
+    assert "构建信息缺少字段" in joined
+
+
+def test_build_package_prepare_only_compiles_qm(tmp_path):
     qm_copy = tmp_path / "frame2x_en.qm"
     ts_src = ROOT / "src" / "frame2x" / "gui" / "i18n" / "frame2x_en.ts"
     tmp_ts = tmp_path / "frame2x_en.ts"
@@ -85,10 +126,53 @@ def test_build_package_prepare_only_compiles_qm(tmp_path, monkeypatch):
 
 
 def test_copy_distribution_docs_satisfies_guard_with_staged_bundle(tmp_path):
-    bundle = _create_valid_bundle(tmp_path / "bundle")
-    for doc in ("LICENSE", "THIRD_PARTY_LICENSES.txt", "TOOLS_README.txt"):
+    bundle = _create_valid_bundle(tmp_path / "bundle", windows=os.name == "nt")
+    docs = ["LICENSE", "README.md", "THIRD_PARTY_LICENSES.txt", "TOOLS_README.txt"]
+    if (bundle / "frame2x-app.desktop").is_file():
+        docs.append("frame2x-app.desktop")
+    for doc in docs:
         (bundle / doc).unlink()
 
     build_package.copy_distribution_docs(bundle)
 
     assert package_guard.verify_bundle(bundle) == []
+
+
+def test_clean_previous_archives_removes_current_platform_archives(tmp_path):
+    dist_dir = tmp_path / "dist"
+    dist_dir.mkdir()
+    archive = build_package.archive_path(dist_dir, "0.0.1")
+    checksum = archive.with_name(archive.name + ".sha256")
+    archive.write_text("old", encoding="utf-8")
+    checksum.write_text("old", encoding="utf-8")
+    keep = dist_dir / "keep.txt"
+    keep.write_text("keep", encoding="utf-8")
+
+    removed = build_package.clean_previous_archives(dist_dir)
+
+    assert set(removed) == {archive, checksum}
+    assert not archive.exists()
+    assert not checksum.exists()
+    assert keep.is_file()
+
+
+def test_write_build_info_records_release_toolchain(tmp_path):
+    bundle = tmp_path / "bundle"
+    bundle.mkdir()
+
+    path = build_package.write_build_info(bundle)
+    payload = json.loads(path.read_text(encoding="utf-8"))
+
+    assert payload["app"] == "frame2x-app"
+    assert payload["version"] == build_package.__version__
+    assert payload["release_python"] == "3.12"
+    assert payload["platform_tag"] == build_package.archive_platform_tag()
+    assert set(package_guard.REQUIRED_BUILD_INFO_KEYS) <= payload.keys()
+
+
+def test_release_python_check_is_explicit():
+    assert build_package.release_python_error((3, 12, 10)) is None
+    error = build_package.release_python_error((3, 14, 4))
+    assert error is not None
+    assert "3.12" in error
+    assert "3.14" in error

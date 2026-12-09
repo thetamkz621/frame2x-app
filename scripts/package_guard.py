@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from pathlib import Path
 
@@ -45,10 +46,36 @@ FORBIDDEN_QT_PREFIXES = (
     "qt6pdf",
     "qtpdf",
     "libqt6pdf",
+    "qpdf",
+    "libqpdf",
 )
 
-REQUIRED_DOCS = ("LICENSE", "THIRD_PARTY_LICENSES.txt", "TOOLS_README.txt")
+FORBIDDEN_MODEL_SUFFIXES = (".param", ".bin")
+
+REQUIRED_DOCS = (
+    "LICENSE",
+    "README.md",
+    "THIRD_PARTY_LICENSES.txt",
+    "TOOLS_README.txt",
+    "build-info.json",
+)
+REQUIRED_LINUX_DOCS = ("frame2x-app.desktop",)
 REQUIRED_EXECUTABLES = ("frame2x-app", "frame2x-run")
+REQUIRED_BUILD_INFO_KEYS = frozenset(
+    {
+        "app",
+        "version",
+        "platform",
+        "platform_tag",
+        "python",
+        "release_python",
+        "pyinstaller",
+        "pyside6",
+        "source_commit",
+        "source_dirty",
+        "built_at",
+    }
+)
 SOURCE_ICON_PATH = (
     Path(__file__).resolve().parents[1]
     / "src"
@@ -73,6 +100,28 @@ def _has_bundled_file(bundle_dir: Path, relative: Path) -> bool:
     return any(path.is_file() for path in candidates)
 
 
+def _is_windows_bundle(bundle_dir: Path) -> bool:
+    return any(
+        (bundle_dir / f"{name}.exe").is_file() for name in REQUIRED_EXECUTABLES
+    )
+
+
+def _verify_build_info(bundle_dir: Path) -> list[str]:
+    path = bundle_dir / "build-info.json"
+    if not path.is_file():
+        return ["缺少构建信息: build-info.json"]
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        return [f"构建信息不可读取: build-info.json ({exc})"]
+    if not isinstance(payload, dict):
+        return ["构建信息格式无效: build-info.json 必须是对象"]
+    missing = sorted(REQUIRED_BUILD_INFO_KEYS - payload.keys())
+    if missing:
+        return [f"构建信息缺少字段: {', '.join(missing)}"]
+    return []
+
+
 def verify_bundle(bundle_dir: str | Path) -> list[str]:
     """Return a list of packaging policy violations for *bundle_dir*."""
     root = Path(bundle_dir)
@@ -88,6 +137,11 @@ def verify_bundle(bundle_dir: str | Path) -> list[str]:
     for doc_name in REQUIRED_DOCS:
         if not (root / doc_name).is_file():
             problems.append(f"缺少分发文档: {doc_name}")
+    if not _is_windows_bundle(root):
+        for doc_name in REQUIRED_LINUX_DOCS:
+            if not (root / doc_name).is_file():
+                problems.append(f"缺少 Linux 分发文件: {doc_name}")
+    problems.extend(_verify_build_info(root))
 
     required_files = list(REQUIRED_INTERNAL_FILES)
     if SOURCE_ICON_PATH.is_file():
@@ -113,8 +167,8 @@ def verify_bundle(bundle_dir: str | Path) -> list[str]:
 
         if name_lower in FORBIDDEN_TOOL_NAMES:
             problems.append(f"禁止随包分发外部二进制工具: {rel}")
-        elif name_lower.endswith(".param"):
-            problems.append(f"禁止随包分发 ncnn 模型文件: {rel}")
+        elif name_lower.endswith(FORBIDDEN_MODEL_SUFFIXES):
+            problems.append(f"禁止随包分发模型文件: {rel}")
         elif name_lower.startswith(FORBIDDEN_QT_PREFIXES):
             problems.append(f"未排除冗余 Qt 模块: {rel}")
 
