@@ -404,7 +404,7 @@ Duration {:.1f}s</translation>
     </message>
     <message>
         <location filename="../main_window.py" line="391"/>
-        <location filename="../main_window.py" line="1396"/>
+        <location filename="../main_window.py" line="1397"/>
         <source>关于 frame2x-app</source>
         <translation>About frame2x-app</translation>
     </message>
@@ -852,12 +852,12 @@ Duration {:.1f}s</translation>
         <translation>frame2x-app workflow (*.json)</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="1254"/>
+        <location filename="../main_window.py" line="1255"/>
         <source>工作区更改在重启后生效</source>
         <translation>Workspace changes take effect after restart</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="1256"/>
+        <location filename="../main_window.py" line="1257"/>
         <source>外部工具仍未配置完整</source>
         <translation>External tools are still not fully configured</translation>
     </message>
@@ -868,6 +868,11 @@ Duration {:.1f}s</translation>
     </message>
     <message>
         <location filename="../main_window.py" line="1259"/>
+        <source>设置已应用；</source>
+        <translation>Settings applied; </translation>
+    </message>
+    <message>
+        <location filename="../main_window.py" line="1260"/>
         <source>；</source>
         <translation>; </translation>
     </message>
@@ -877,28 +882,33 @@ Duration {:.1f}s</translation>
         <translation>Settings saved</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="1273"/>
+        <location filename="../main_window.py" line="1262"/>
+        <source>设置已应用</source>
+        <translation>Settings applied</translation>
+    </message>
+    <message>
         <location filename="../main_window.py" line="1274"/>
+        <location filename="../main_window.py" line="1275"/>
         <source>已载入示例工作流</source>
         <translation>Example workflow loaded</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="1278"/>
+        <location filename="../main_window.py" line="1279"/>
         <source>运行期间不能清理中间产物</source>
         <translation>Cannot clean intermediate files during a run</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="1283"/>
+        <location filename="../main_window.py" line="1284"/>
         <source>仅保留最近一次运行，没有可清理的中间产物</source>
         <translation>Only the latest run is kept; there are no intermediate files to clean</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="1289"/>
+        <location filename="../main_window.py" line="1290"/>
         <source>清理旧的中间产物</source>
         <translation>Clean old intermediate files</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="1291"/>
+        <location filename="../main_window.py" line="1292"/>
         <source>将删除 {} 个较旧的运行目录（约 {:.1f} MB）：
 {}
 
@@ -909,37 +919,37 @@ Duration {:.1f}s</translation>
 The latest run is kept for preview and troubleshooting; final outputs and the output cache are not affected. Continue?</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="1300"/>
+        <location filename="../main_window.py" line="1301"/>
         <source>没有可清理的中间产物</source>
         <translation>No intermediate files to clean</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="1302"/>
+        <location filename="../main_window.py" line="1303"/>
         <source>已清理 {} 个旧运行目录（释放 {:.1f} MB）</source>
         <translation>Cleared {} old run directories (freed {:.1f} MB)</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="1306"/>
+        <location filename="../main_window.py" line="1307"/>
         <source>，{} 个未能删除</source>
         <translation>, {} could not be deleted</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="1312"/>
+        <location filename="../main_window.py" line="1313"/>
         <source>运行期间不能清理输出缓存</source>
         <translation>Cannot clean the output cache during a run</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="1316"/>
+        <location filename="../main_window.py" line="1317"/>
         <source>没有需要清理的缓存</source>
         <translation>No cache to clean</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="1320"/>
+        <location filename="../main_window.py" line="1321"/>
         <source>清理输出缓存</source>
         <translation>Clean output cache</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="1322"/>
+        <location filename="../main_window.py" line="1323"/>
         <source>以下目录中的全部缓存结果将被删除：
 {}
 
@@ -950,48 +960,48 @@ The latest run is kept for preview and troubleshooting; final outputs and the ou
 The next run will re-execute every node; final videos that were already exported are not affected. Continue?</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="1336"/>
+        <location filename="../main_window.py" line="1337"/>
         <source>已清理输出缓存</source>
         <translation>Output cache cleaned</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="1338"/>
+        <location filename="../main_window.py" line="1339"/>
         <source>（{} 项失败）</source>
         <translation> ({} failures)</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="1340"/>
+        <location filename="../main_window.py" line="1341"/>
         <source>输出缓存已清理</source>
         <translation>Output cache cleaned</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="1365"/>
-        <location filename="../main_window.py" line="1373"/>
+        <location filename="../main_window.py" line="1366"/>
+        <location filename="../main_window.py" line="1374"/>
         <source>发生严重错误</source>
         <translation>Fatal error</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="1365"/>
+        <location filename="../main_window.py" line="1366"/>
         <source>frame2x-app 遇到无法恢复的错误，即将关闭。崩溃日志无法写入。</source>
         <translation>An unhandled error occurred and frame2x-app will exit. Crash log could not be written.</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="1374"/>
+        <location filename="../main_window.py" line="1375"/>
         <source>frame2x-app 遇到无法恢复的错误，即将关闭。崩溃日志已写入。</source>
         <translation>An unhandled error occurred and frame2x-app will exit. Crash log was written.</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="1377"/>
+        <location filename="../main_window.py" line="1378"/>
         <source>打开日志目录</source>
         <translation>Open log directory</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="1380"/>
+        <location filename="../main_window.py" line="1381"/>
         <source>复制诊断信息</source>
         <translation>Copy diagnostics</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="1398"/>
+        <location filename="../main_window.py" line="1399"/>
         <source>frame2x-app {}
 
 节点式视频拆分 / 插帧 / 超分 / 编码工作台</source>
@@ -1000,12 +1010,12 @@ The next run will re-execute every node; final videos that were already exported
 Node-based video split / interpolation / upscaling / encoding workbench.</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="1406"/>
+        <location filename="../main_window.py" line="1407"/>
         <source>运行中</source>
         <translation>Running</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="1407"/>
+        <location filename="../main_window.py" line="1408"/>
         <source>任务仍在运行，退出将取消当前任务。确定退出？</source>
         <translation>A task is still running; quitting will cancel it. Quit anyway?</translation>
     </message>
@@ -1838,222 +1848,243 @@ Common variables: {video} {frames_pattern} {audio} {ffmpeg}</translation>
 <context>
     <name>SettingsDialog</name>
     <message>
-        <location filename="../settings_dialog.py" line="52"/>
+        <location filename="../settings_dialog.py" line="91"/>
         <source>设置</source>
         <translation>Settings</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="59"/>
+        <location filename="../settings_dialog.py" line="98"/>
         <source>常规</source>
         <translation>General</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="60"/>
+        <location filename="../settings_dialog.py" line="99"/>
         <source>工具</source>
         <translation>Tools</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="61"/>
+        <location filename="../settings_dialog.py" line="100"/>
         <source>运行</source>
         <translation>Runtime</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="62"/>
+        <location filename="../settings_dialog.py" line="101"/>
         <source>关于</source>
         <translation>About</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="66"/>
+        <location filename="../settings_dialog.py" line="108"/>
         <source>取消</source>
         <translation>Cancel</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="68"/>
-        <source>保存</source>
-        <translation>Save</translation>
+        <location filename="../settings_dialog.py" line="127"/>
+        <source>*重启后生效；旧工作区文件不会被自动迁移</source>
+        <translation>*Restart required; old files won&apos;t be migrated.</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="84"/>
+        <location filename="../settings_dialog.py" line="131"/>
         <source>工作区</source>
         <translation>Workspace</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="88"/>
+        <location filename="../settings_dialog.py" line="136"/>
         <source>选择工作区</source>
         <translation>Choose workspace</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="95"/>
+        <location filename="../settings_dialog.py" line="145"/>
         <source>跟随系统</source>
         <translation>Follow system</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="99"/>
+        <location filename="../settings_dialog.py" line="149"/>
+        <source>*重启后生效</source>
+        <translation>*Restart required</translation>
+    </message>
+    <message>
+        <location filename="../settings_dialog.py" line="152"/>
         <source>界面语言</source>
         <translation>Interface language</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="103"/>
-        <source>留空使用平台默认目录。工作区、界面语言更改会在下次启动时生效；旧工作区的运行目录不会被自动迁移。</source>
-        <translation>Leave empty to use the platform default. Workspace and interface language changes take effect on the next start; old run directories are not migrated.</translation>
-    </message>
-    <message>
-        <location filename="../settings_dialog.py" line="111"/>
+        <location filename="../settings_dialog.py" line="160"/>
         <source>设置文件</source>
         <translation>Settings file</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="121"/>
+        <location filename="../settings_dialog.py" line="190"/>
         <source>工具根目录</source>
         <translation>Tool root</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="125"/>
+        <location filename="../settings_dialog.py" line="194"/>
         <source>选择工具根目录</source>
         <translation>Choose tool root</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="133"/>
+        <location filename="../settings_dialog.py" line="203"/>
         <source>选择 FFmpeg</source>
         <translation>Choose FFmpeg</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="140"/>
+        <location filename="../settings_dialog.py" line="211"/>
         <source>选择 FFprobe</source>
         <translation>Choose FFprobe</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="147"/>
+        <location filename="../settings_dialog.py" line="219"/>
         <source>选择 RIFE</source>
         <translation>Choose RIFE</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="156"/>
+        <location filename="../settings_dialog.py" line="229"/>
         <source>选择 Real-CUGAN</source>
         <translation>Choose Real-CUGAN</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="161"/>
-        <source>RIFE 模型目录</source>
-        <translation>RIFE model directory</translation>
+        <location filename="../settings_dialog.py" line="188"/>
+        <source>可选的额外搜索目录</source>
+        <translation>Optional extra search directory</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="165"/>
-        <source>选择 RIFE 模型目录</source>
-        <translation>Choose RIFE model directory</translation>
+        <location filename="../settings_dialog.py" line="105"/>
+        <source>确定</source>
+        <translation>OK</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="170"/>
-        <source>Real-CUGAN 模型目录</source>
-        <translation>Real-CUGAN model directory</translation>
+        <location filename="../settings_dialog.py" line="110"/>
+        <source>应用</source>
+        <translation>Apply</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="174"/>
-        <source>选择 Real-CUGAN 模型目录</source>
-        <translation>Choose Real-CUGAN model directory</translation>
-    </message>
-    <message>
-        <location filename="../settings_dialog.py" line="186"/>
-        <source>留空表示自动搜索：环境变量、设置路径、工具根目录、应用/用户数据/当前目录下的 tools/，最后是 PATH。工具和模型不随应用分发。</source>
-        <translation>Leave empty to search automatically: environment variables, settings paths, the tool root, tools/ under the application, user data and current directory, then PATH. Tools and models are not bundled with the application.</translation>
-    </message>
-    <message>
+        <location filename="../settings_dialog.py" line="199"/>
+        <location filename="../settings_dialog.py" line="207"/>
         <location filename="../settings_dialog.py" line="215"/>
-        <source>并发节点数</source>
-        <translation>Concurrent nodes</translation>
-    </message>
-    <message>
-        <location filename="../settings_dialog.py" line="221"/>
-        <source>缓存上限</source>
-        <translation>Cache limit</translation>
-    </message>
-    <message>
-        <location filename="../settings_dialog.py" line="226"/>
-        <source>历史保留次数</source>
-        <translation>History runs kept</translation>
-    </message>
-    <message>
-        <location filename="../settings_dialog.py" line="231"/>
-        <source>运行目录保留数</source>
-        <translation>Run directories kept</translation>
-    </message>
-    <message>
-        <location filename="../settings_dialog.py" line="236"/>
-        <source>失败标记上限</source>
-        <translation>Failure marker limit</translation>
-    </message>
-    <message>
-        <location filename="../settings_dialog.py" line="240"/>
-        <source>缓存上限 0 表示关闭自动淘汰；历史保留 0 表示不按次数清理。</source>
-        <translation>A cache limit of 0 disables automatic eviction; a history limit of 0 keeps all runs.</translation>
-    </message>
-    <message>
-        <location filename="../settings_dialog.py" line="253"/>
-        <source>设置文件：{}</source>
-        <translation>Settings file: {}</translation>
-    </message>
-    <message>
-        <location filename="../settings_dialog.py" line="254"/>
-        <source>当前工作区：{}</source>
-        <translation>Current workspace: {}</translation>
-    </message>
-    <message>
-        <location filename="../settings_dialog.py" line="256"/>
-        <source>外部工具与模型需单独安装，不随应用分发。</source>
-        <translation>External tools and models must be installed separately and are not bundled.</translation>
-    </message>
-    <message>
-        <location filename="../settings_dialog.py" line="257"/>
-        <source>命令行可用 frame2x-run --check-env 检查解析结果。</source>
-        <translation>Use frame2x-run --check-env to inspect the resolved paths.</translation>
-    </message>
-    <message>
-        <location filename="../settings_dialog.py" line="270"/>
-        <source>浏览…</source>
-        <translation>Browse…</translation>
-    </message>
-    <message>
-        <location filename="../settings_dialog.py" line="290"/>
+        <location filename="../settings_dialog.py" line="223"/>
+        <location filename="../settings_dialog.py" line="233"/>
+        <location filename="../settings_dialog.py" line="243"/>
         <source>自动搜索</source>
         <translation>Automatic search</translation>
     </message>
     <message>
+        <location filename="../settings_dialog.py" line="235"/>
+        <source>RIFE 模型目录</source>
+        <translation>RIFE model directory</translation>
+    </message>
+    <message>
+        <location filename="../settings_dialog.py" line="239"/>
+        <source>选择 RIFE 模型目录</source>
+        <translation>Choose RIFE model directory</translation>
+    </message>
+    <message>
+        <location filename="../settings_dialog.py" line="245"/>
+        <source>Real-CUGAN 模型目录</source>
+        <translation>Real-CUGAN model directory</translation>
+    </message>
+    <message>
+        <location filename="../settings_dialog.py" line="249"/>
+        <source>选择 Real-CUGAN 模型目录</source>
+        <translation>Choose Real-CUGAN model directory</translation>
+    </message>
+    <message>
+        <location filename="../settings_dialog.py" line="284"/>
+        <source>并发节点数</source>
+        <translation>Concurrent nodes</translation>
+    </message>
+    <message>
         <location filename="../settings_dialog.py" line="291"/>
+        <source>默认 {}（0 不淘汰）</source>
+        <translation>Default {} (0 disables eviction)</translation>
+    </message>
+    <message>
+        <location filename="../settings_dialog.py" line="301"/>
+        <source>缓存上限</source>
+        <translation>Cache limit</translation>
+    </message>
+    <message>
+        <location filename="../settings_dialog.py" line="307"/>
+        <source>默认 {}（0 保留全部）</source>
+        <translation>Default {} (0 keeps all)</translation>
+    </message>
+    <message>
+        <location filename="../settings_dialog.py" line="312"/>
+        <source>历史保留次数</source>
+        <translation>History runs kept</translation>
+    </message>
+    <message>
+        <location filename="../settings_dialog.py" line="318"/>
+        <source>默认 {}（0 不保留）</source>
+        <translation>Default {} (0 keeps none)</translation>
+    </message>
+    <message>
+        <location filename="../settings_dialog.py" line="321"/>
+        <source>运行目录保留数</source>
+        <translation>Run directories kept</translation>
+    </message>
+    <message>
+        <location filename="../settings_dialog.py" line="281"/>
+        <location filename="../settings_dialog.py" line="327"/>
+        <source>默认 {}</source>
+        <translation>Default {}</translation>
+    </message>
+    <message>
+        <location filename="../settings_dialog.py" line="332"/>
+        <source>失败标记上限</source>
+        <translation>Failure marker limit</translation>
+    </message>
+    <message>
+        <location filename="../settings_dialog.py" line="340"/>
+        <source>设置文件：{}</source>
+        <translation>Settings file: {}</translation>
+    </message>
+    <message>
+        <location filename="../settings_dialog.py" line="341"/>
+        <source>当前工作区：{}</source>
+        <translation>Current workspace: {}</translation>
+    </message>
+    <message>
+        <location filename="../settings_dialog.py" line="354"/>
+        <source>浏览…</source>
+        <translation>Browse…</translation>
+    </message>
+    <message>
+        <location filename="../settings_dialog.py" line="374"/>
         <source>已找到</source>
         <translation>Found</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="292"/>
+        <location filename="../settings_dialog.py" line="375"/>
         <source>未找到</source>
         <translation>Not found</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="293"/>
+        <location filename="../settings_dialog.py" line="376"/>
         <source>个候选目录</source>
         <translation>candidate directories</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="294"/>
+        <location filename="../settings_dialog.py" line="377"/>
         <source>未找到 .param 模型</source>
         <translation>No .param models found</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="311"/>
+        <location filename="../settings_dialog.py" line="393"/>
         <source>RIFE 模型</source>
         <translation>RIFE model</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="312"/>
+        <location filename="../settings_dialog.py" line="394"/>
         <source>Real-CUGAN 模型</source>
         <translation>Real-CUGAN model</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="324"/>
+        <location filename="../settings_dialog.py" line="405"/>
         <source>；</source>
         <translation>; </translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="375"/>
+        <location filename="../settings_dialog.py" line="457"/>
         <source>保存设置失败</source>
         <translation>Failed to save settings</translation>
     </message>

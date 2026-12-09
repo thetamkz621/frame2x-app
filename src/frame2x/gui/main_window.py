@@ -1240,7 +1240,8 @@ class MainWindow(QMainWindow):
         dialog = SettingsDialog(
             self.settings_store, self.settings, self.workspace, self
         )
-        if not dialog.exec():
+        accepted = bool(dialog.exec())
+        if not dialog.saved:
             return
         old_workspace = self.workspace
         self.settings = dialog.settings
@@ -1255,11 +1256,11 @@ class MainWindow(QMainWindow):
         if not self._environment_report.ok:
             messages.append(self.tr("外部工具仍未配置完整"))
         if messages:
-            self._show_hint(
-                self.tr("设置已保存；") + self.tr("；").join(messages), "warning"
-            )
+            lead = self.tr("设置已保存；") if accepted else self.tr("设置已应用；")
+            self._show_hint(lead + self.tr("；").join(messages), "warning")
         else:
-            self._show_hint(self.tr("设置已保存"), "success")
+            message = self.tr("设置已保存") if accepted else self.tr("设置已应用")
+            self._show_hint(message, "success")
 
     def load_demo(self) -> None:
         if not self._maybe_save():

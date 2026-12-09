@@ -11,6 +11,11 @@ from PySide6.QtWidgets import QApplication
 
 from frame2x import tools
 from frame2x.core.settings import (
+    DEFAULT_CACHE_LIMIT_BYTES,
+    DEFAULT_CPU_WORKERS,
+    DEFAULT_KEEP_RUNS,
+    DEFAULT_MAX_ENTRIES,
+    DEFAULT_MAX_RUNS,
     PerformanceSettings,
     Settings,
     SettingsStore,
@@ -56,6 +61,158 @@ def test_dialog_saves_all_runtime_fields(app, tmp_path, monkeypatch):
     assert loaded.runtime.history_max_runs == 12
     assert loaded.runtime.keep_runs == 2
     assert loaded.runtime.failure_max_entries == 9
+
+
+def test_workspace_placeholder_shows_the_platform_default(app, tmp_path, monkeypatch):
+    default = tmp_path / "default-workspace"
+    monkeypatch.setenv("FRAME2X_WORKSPACE", str(default))
+    dialog = SettingsDialog(
+        SettingsStore(tmp_path / "settings.json"), Settings(), tmp_path / "custom"
+    )
+
+    assert dialog.workspace_edit.placeholderText() == str(default.resolve())
+    assert dialog.workspace_edit.placeholderText() != str(tmp_path / "custom")
+
+
+def test_tools_page_uses_auto_search_placeholders(app, tmp_path):
+    dialog = SettingsDialog(
+        SettingsStore(tmp_path / "settings.json"), Settings(), tmp_path
+    )
+
+    assert dialog.tool_root_edit.placeholderText() == "可选的额外搜索目录"
+    for edit in (
+        dialog.ffmpeg_edit,
+        dialog.ffprobe_edit,
+        dialog.rife_edit,
+        dialog.realcugan_edit,
+        dialog.rife_models_edit,
+        dialog.realcugan_models_edit,
+    ):
+        assert edit.placeholderText() == "自动搜索"
+
+
+def test_tool_status_only_reports_explicit_paths(app, tmp_path):
+    dialog = SettingsDialog(
+        SettingsStore(tmp_path / "settings.json"), Settings(), tmp_path
+    )
+    assert dialog.status_label.isHidden()
+
+    dialog.ffmpeg_edit.setText(str(tmp_path / "missing-ffmpeg"))
+    assert not dialog.status_label.isHidden()
+    assert "FFmpeg" in dialog.status_label.text()
+
+    dialog.ffmpeg_edit.clear()
+    assert dialog.status_label.isHidden()
+
+
+def test_runtime_defaults_show_as_placeholders(app, tmp_path):
+    store = SettingsStore(tmp_path / "settings.json")
+    dialog = SettingsDialog(store, Settings(), tmp_path)
+
+    assert dialog.cpu_spin.value() == DEFAULT_CPU_WORKERS
+    assert dialog.cpu_spin.lineEdit().text() == ""
+    assert dialog.cpu_spin.lineEdit().placeholderText() == "默认 3"
+    assert dialog.cache_spin.value() == DEFAULT_CACHE_LIMIT_BYTES // (1024**2)
+    assert dialog.cache_spin.lineEdit().text() == ""
+    assert dialog.cache_spin.lineEdit().placeholderText() == "默认 8192（0 不淘汰）"
+    assert dialog.history_spin.value() == DEFAULT_MAX_RUNS
+    assert dialog.history_spin.lineEdit().text() == ""
+    assert (
+        dialog.history_spin.lineEdit().placeholderText()
+        == "默认 100（0 保留全部）"
+    )
+    assert dialog.keep_spin.value() == DEFAULT_KEEP_RUNS
+    assert dialog.keep_spin.lineEdit().text() == ""
+    assert dialog.keep_spin.lineEdit().placeholderText() == "默认 1（0 不保留）"
+    assert dialog.failure_spin.value() == DEFAULT_MAX_ENTRIES
+    assert dialog.failure_spin.lineEdit().text() == ""
+    assert dialog.failure_spin.lineEdit().placeholderText() == "默认 500"
+
+    dialog.cpu_spin.setValue(8)
+    assert dialog.cpu_spin.lineEdit().text() == "8"
+    dialog.cpu_spin.lineEdit().clear()
+    assert dialog.cpu_spin.value() == DEFAULT_CPU_WORKERS
+    assert dialog.cpu_spin.lineEdit().text() == ""
+
+    dialog._save()
+    loaded = store.load()
+    assert loaded.runtime.cpu_workers == DEFAULT_CPU_WORKERS
+    assert loaded.runtime.cache_max_bytes == DEFAULT_CACHE_LIMIT_BYTES
+
+    dialog.cache_spin.setValue(0)
+    assert dialog.cache_spin.lineEdit().text() == "0"
+    assert dialog.cache_spin.value() == 0
+
+    dialog.history_spin.setValue(0)
+    assert dialog.history_spin.lineEdit().text() == "0"
+    assert dialog.history_spin.value() == 0
+
+    dialog.keep_spin.setValue(0)
+    assert dialog.keep_spin.lineEdit().text() == "0"
+    assert dialog.keep_spin.value() == 0
+
+
+def test_general_note_only_appears_after_a_change(app, tmp_path, monkeypatch):
+    monkeypatch.setenv("FRAME2X_WORKSPACE", str(tmp_path / "default"))
+    original = Settings(
+        workspace=str(tmp_path / "workspace"), ui=UiSettings(language="en")
+    )
+    dialog = SettingsDialog(
+        SettingsStore(tmp_path / "settings.json"), original, tmp_path
+    )
+
+    assert dialog.workspace_note.isHidden()
+    assert dialog.language_note.isHidden()
+
+    dialog.workspace_edit.setText(str(tmp_path / "other"))
+    assert not dialog.workspace_note.isHidden()
+    assert dialog.language_note.isHidden()
+    assert dialog.workspace_note.text()
+
+    dialog.workspace_edit.setText(str(tmp_path / "workspace"))
+    assert dialog.workspace_note.isHidden()
+
+    dialog.language_combo.setCurrentIndex(dialog.language_combo.findData("system"))
+    assert not dialog.language_note.isHidden()
+    assert dialog.workspace_note.isHidden()
+    assert dialog.language_note.text()
+
+    dialog.workspace_edit.clear()
+    assert not dialog.workspace_note.isHidden()
+    assert not dialog.language_note.isHidden()
+
+
+def test_dialog_buttons_are_ok_cancel_apply(app, tmp_path):
+    dialog = SettingsDialog(
+        SettingsStore(tmp_path / "settings.json"), Settings(), tmp_path
+    )
+
+    assert dialog.ok_button.text() == "确定"
+    assert dialog.cancel_button.text() == "取消"
+    assert dialog.apply_button.text() == "应用"
+
+
+def test_apply_saves_without_closing_and_updates_the_baseline(app, tmp_path):
+    store = SettingsStore(tmp_path / "settings.json")
+    original = Settings(
+        workspace=str(tmp_path / "old"), ui=UiSettings(language="en")
+    )
+    dialog = SettingsDialog(store, original, tmp_path)
+
+    dialog.workspace_edit.setText(str(tmp_path / "new"))
+    assert not dialog.workspace_note.isHidden()
+
+    dialog.apply_button.click()
+
+    assert dialog.saved
+    assert store.load().workspace == str(tmp_path / "new")
+    assert dialog.settings.workspace == str(tmp_path / "new")
+    # The running app still uses the old workspace, so the restart note stays.
+    assert not dialog.workspace_note.isHidden()
+
+    dialog.reject()
+    assert dialog.saved
+    assert store.load().workspace == str(tmp_path / "new")
 
 
 def test_dialog_saves_language(app, tmp_path, monkeypatch):

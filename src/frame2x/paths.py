@@ -55,8 +55,13 @@ def ensure_workspace(root: str | Path) -> Path:
     return path
 
 
-def default_workspace() -> Path:
-    """Root for run directories and default outputs."""
+def default_workspace_root() -> Path:
+    """Platform default workspace root, without creating it."""
     override = os.environ.get("FRAME2X_WORKSPACE")
     root = Path(override).expanduser() if override else user_data_root()
-    return ensure_workspace(root)
+    return root.resolve()
+
+
+def default_workspace() -> Path:
+    """Root for run directories and default outputs."""
+    return ensure_workspace(default_workspace_root())

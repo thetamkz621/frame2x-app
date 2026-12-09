@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from PySide6.QtGui import QValidator
 from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
@@ -22,6 +23,11 @@ from PySide6.QtWidgets import (
 
 from .. import __version__
 from ..core.settings import (
+    DEFAULT_CACHE_LIMIT_BYTES,
+    DEFAULT_CPU_WORKERS,
+    DEFAULT_KEEP_RUNS,
+    DEFAULT_MAX_ENTRIES,
+    DEFAULT_MAX_RUNS,
     ModelSettings,
     RuntimeSettings,
     Settings,
@@ -29,7 +35,40 @@ from ..core.settings import (
     ToolSettings,
     UiSettings,
 )
+from ..paths import default_workspace_root
 from .translations import LANGUAGES
+
+
+class DefaultSpinBox(QSpinBox):
+    """Spin box that shows a placeholder while its value is the default."""
+
+    def __init__(self, default, minimum, maximum, placeholder, parent=None):
+        super().__init__(parent)
+        self._default = default
+        self.setRange(minimum, maximum)
+        self.lineEdit().setPlaceholderText(placeholder)
+        self.setValue(default)
+
+    def textFromValue(self, value):
+        if value == self._default:
+            return ""
+        return super().textFromValue(value)
+
+    def valueFromText(self, text):
+        if not text.strip():
+            return self._default
+        return super().valueFromText(text)
+
+    def validate(self, text, pos):
+        if not text.strip():
+            return (QValidator.Acceptable, text, pos)
+        return super().validate(text, pos)
+
+    def fixup(self, text):
+        if not text.strip():
+            self.setValue(self._default)
+            return ""
+        return super().fixup(text)
 
 
 class SettingsDialog(QDialog):
@@ -63,13 +102,16 @@ class SettingsDialog(QDialog):
 
         buttons = QHBoxLayout()
         buttons.addStretch(1)
-        cancel = QPushButton(self.tr("取消"))
-        cancel.clicked.connect(self.reject)
-        save = QPushButton(self.tr("保存"))
-        save.setDefault(True)
-        save.clicked.connect(self._save)
-        buttons.addWidget(cancel)
-        buttons.addWidget(save)
+        self.ok_button = QPushButton(self.tr("确定"))
+        self.ok_button.setDefault(True)
+        self.ok_button.clicked.connect(self._save)
+        self.cancel_button = QPushButton(self.tr("取消"))
+        self.cancel_button.clicked.connect(self.reject)
+        self.apply_button = QPushButton(self.tr("应用"))
+        self.apply_button.clicked.connect(self._apply)
+        buttons.addWidget(self.ok_button)
+        buttons.addWidget(self.cancel_button)
+        buttons.addWidget(self.apply_button)
         layout.addLayout(buttons)
 
         self._refresh_status()
@@ -78,14 +120,22 @@ class SettingsDialog(QDialog):
     def _build_general_tab(self) -> QWidget:
         page = QWidget()
         form = QFormLayout(page)
+        form.setVerticalSpacing(10)
         self.workspace_edit = QLineEdit(self._original.workspace or "")
-        self.workspace_edit.setPlaceholderText(str(self.current_workspace))
+        self.workspace_edit.setPlaceholderText(str(default_workspace_root()))
+        self.workspace_note = QLabel(
+            self.tr("*重启后生效；旧工作区文件不会被自动迁移")
+        )
+        self.workspace_note.setObjectName("hintLabel")
         form.addRow(
             self.tr("工作区"),
-            self._path_row(
-                self.workspace_edit,
-                directory=True,
-                caption=self.tr("选择工作区"),
+            self._setting_block(
+                self._path_row(
+                    self.workspace_edit,
+                    directory=True,
+                    caption=self.tr("选择工作区"),
+                ),
+                self.workspace_note,
             ),
         )
 
@@ -96,20 +146,38 @@ class SettingsDialog(QDialog):
             self.language_combo.addItem(label, code)
         index = self.language_combo.findData(self._original.ui.language)
         self.language_combo.setCurrentIndex(max(0, index))
-        form.addRow(self.tr("界面语言"), self.language_combo)
-
-        note = QLabel(
-            self.tr(
-                "留空使用平台默认目录。工作区、界面语言更改会在下次启动时生效；"
-                "旧工作区的运行目录不会被自动迁移。"
-            )
+        self.language_note = QLabel(self.tr("*重启后生效"))
+        self.language_note.setObjectName("hintLabel")
+        form.addRow(
+            self.tr("界面语言"),
+            self._setting_block(self.language_combo, self.language_note),
         )
-        note.setWordWrap(True)
-        note.setObjectName("hintLabel")
-        form.addRow("", note)
+
+        self.workspace_edit.textChanged.connect(self._refresh_general_notes)
+        self.language_combo.currentIndexChanged.connect(self._refresh_general_notes)
+        self._refresh_general_notes()
 
         form.addRow(self.tr("设置文件"), QLabel(str(self.store.path)))
         return page
+
+    @staticmethod
+    def _setting_block(field: QWidget, note: QWidget) -> QWidget:
+        """Keep a field and its hint at group spacing, not row spacing."""
+        block = QWidget()
+        layout = QVBoxLayout(block)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(2)
+        layout.addWidget(field)
+        layout.addWidget(note)
+        return block
+
+    def _refresh_general_notes(self) -> None:
+        workspace = self.workspace_edit.text().strip()
+        self.workspace_note.setVisible(
+            workspace != (self._original.workspace or "").strip()
+        )
+        language = self.language_combo.currentData() or "system"
+        self.language_note.setVisible(language != self._original.ui.language)
 
     def _build_tools_tab(self) -> QWidget:
         page = QWidget()
@@ -117,6 +185,7 @@ class SettingsDialog(QDialog):
         form = QFormLayout()
 
         self.tool_root_edit = QLineEdit(self._original.tool_root)
+        self.tool_root_edit.setPlaceholderText(self.tr("可选的额外搜索目录"))
         form.addRow(
             self.tr("工具根目录"),
             self._path_row(
@@ -127,6 +196,7 @@ class SettingsDialog(QDialog):
         )
 
         self.ffmpeg_edit = QLineEdit(self._original.tools.ffmpeg)
+        self.ffmpeg_edit.setPlaceholderText(self.tr("自动搜索"))
         form.addRow(
             "FFmpeg",
             self._path_row(
@@ -134,6 +204,7 @@ class SettingsDialog(QDialog):
             ),
         )
         self.ffprobe_edit = QLineEdit(self._original.tools.ffprobe)
+        self.ffprobe_edit.setPlaceholderText(self.tr("自动搜索"))
         form.addRow(
             "FFprobe",
             self._path_row(
@@ -141,6 +212,7 @@ class SettingsDialog(QDialog):
             ),
         )
         self.rife_edit = QLineEdit(self._original.tools.rife)
+        self.rife_edit.setPlaceholderText(self.tr("自动搜索"))
         form.addRow(
             "RIFE",
             self._path_row(
@@ -148,6 +220,7 @@ class SettingsDialog(QDialog):
             ),
         )
         self.realcugan_edit = QLineEdit(self._original.tools.realcugan)
+        self.realcugan_edit.setPlaceholderText(self.tr("自动搜索"))
         form.addRow(
             "Real-CUGAN",
             self._path_row(
@@ -157,6 +230,7 @@ class SettingsDialog(QDialog):
             ),
         )
         self.rife_models_edit = QLineEdit(self._original.models.rife)
+        self.rife_models_edit.setPlaceholderText(self.tr("自动搜索"))
         form.addRow(
             self.tr("RIFE 模型目录"),
             self._path_row(
@@ -166,6 +240,7 @@ class SettingsDialog(QDialog):
             ),
         )
         self.realcugan_models_edit = QLineEdit(self._original.models.realcugan)
+        self.realcugan_models_edit.setPlaceholderText(self.tr("自动搜索"))
         form.addRow(
             self.tr("Real-CUGAN 模型目录"),
             self._path_row(
@@ -181,16 +256,6 @@ class SettingsDialog(QDialog):
         self.status_label.setObjectName("hintLabel")
         layout.addWidget(self.status_label)
 
-        note = QLabel(
-            self.tr(
-                "留空表示自动搜索：环境变量、设置路径、工具根目录、"
-                "应用/用户数据/当前目录下的 tools/，最后是 PATH。"
-                "工具和模型不随应用分发。"
-            )
-        )
-        note.setWordWrap(True)
-        note.setObjectName("hintLabel")
-        layout.addWidget(note)
         layout.addStretch(1)
 
         for edit in (
@@ -209,40 +274,62 @@ class SettingsDialog(QDialog):
         page = QWidget()
         form = QFormLayout(page)
 
-        self.cpu_spin = QSpinBox()
-        self.cpu_spin.setRange(1, 64)
+        self.cpu_spin = DefaultSpinBox(
+            DEFAULT_CPU_WORKERS,
+            1,
+            64,
+            self.tr("默认 {}").format(DEFAULT_CPU_WORKERS),
+        )
         self.cpu_spin.setValue(max(1, self._original.runtime.cpu_workers))
         form.addRow(self.tr("并发节点数"), self.cpu_spin)
 
-        self.cache_spin = QSpinBox()
-        self.cache_spin.setRange(0, 1_048_576)
-        self.cache_spin.setSuffix(" MiB")
-        self.cache_spin.setValue(max(0, self._original.runtime.cache_max_bytes // (1024**2)))
-        form.addRow(self.tr("缓存上限"), self.cache_spin)
+        cache_default = DEFAULT_CACHE_LIMIT_BYTES // (1024**2)
+        self.cache_spin = DefaultSpinBox(
+            cache_default,
+            0,
+            1_048_576,
+            self.tr("默认 {}（0 不淘汰）").format(cache_default),
+        )
+        self.cache_spin.setValue(
+            max(0, self._original.runtime.cache_max_bytes // (1024**2))
+        )
+        cache_row = QWidget()
+        cache_layout = QHBoxLayout(cache_row)
+        cache_layout.setContentsMargins(0, 0, 0, 0)
+        cache_layout.addWidget(self.cache_spin, 1)
+        cache_layout.addWidget(QLabel("MiB"))
+        form.addRow(self.tr("缓存上限"), cache_row)
 
-        self.history_spin = QSpinBox()
-        self.history_spin.setRange(0, 100_000)
-        self.history_spin.setValue(max(0, self._original.runtime.history_max_runs))
+        self.history_spin = DefaultSpinBox(
+            DEFAULT_MAX_RUNS,
+            0,
+            100_000,
+            self.tr("默认 {}（0 保留全部）").format(DEFAULT_MAX_RUNS),
+        )
+        self.history_spin.setValue(
+            max(0, self._original.runtime.history_max_runs)
+        )
         form.addRow(self.tr("历史保留次数"), self.history_spin)
 
-        self.keep_spin = QSpinBox()
-        self.keep_spin.setRange(0, 10_000)
+        self.keep_spin = DefaultSpinBox(
+            DEFAULT_KEEP_RUNS,
+            0,
+            10_000,
+            self.tr("默认 {}（0 不保留）").format(DEFAULT_KEEP_RUNS),
+        )
         self.keep_spin.setValue(max(0, self._original.runtime.keep_runs))
         form.addRow(self.tr("运行目录保留数"), self.keep_spin)
 
-        self.failure_spin = QSpinBox()
-        self.failure_spin.setRange(1, 1_000_000)
-        self.failure_spin.setValue(max(1, self._original.runtime.failure_max_entries))
-        form.addRow(self.tr("失败标记上限"), self.failure_spin)
-
-        note = QLabel(
-            self.tr(
-                "缓存上限 0 表示关闭自动淘汰；历史保留 0 表示不按次数清理。"
-            )
+        self.failure_spin = DefaultSpinBox(
+            DEFAULT_MAX_ENTRIES,
+            1,
+            1_000_000,
+            self.tr("默认 {}").format(DEFAULT_MAX_ENTRIES),
         )
-        note.setWordWrap(True)
-        note.setObjectName("hintLabel")
-        form.addRow("", note)
+        self.failure_spin.setValue(
+            max(1, self._original.runtime.failure_max_entries)
+        )
+        form.addRow(self.tr("失败标记上限"), self.failure_spin)
         return page
 
     def _build_about_tab(self) -> QWidget:
@@ -252,9 +339,6 @@ class SettingsDialog(QDialog):
             f"frame2x-app {__version__}",
             self.tr("设置文件：{}").format(self.store.path),
             self.tr("当前工作区：{}").format(self.current_workspace),
-            "",
-            self.tr("外部工具与模型需单独安装，不随应用分发。"),
-            self.tr("命令行可用 frame2x-run --check-env 检查解析结果。"),
         ):
             label = QLabel(text)
             label.setWordWrap(True)
@@ -287,7 +371,6 @@ class SettingsDialog(QDialog):
         if not hasattr(self, "status_label"):
             return
         lines: list[str] = []
-        auto = self.tr("自动搜索")
         found = self.tr("已找到")
         missing = self.tr("未找到")
         candidates = self.tr("个候选目录")
@@ -300,7 +383,6 @@ class SettingsDialog(QDialog):
         ):
             text = edit.text().strip()
             if not text:
-                lines.append(f"{label}: {auto}")
                 continue
             path = Path(text).expanduser()
             if path.is_file():
@@ -313,7 +395,6 @@ class SettingsDialog(QDialog):
         ):
             text = edit.text().strip()
             if not text:
-                lines.append(f"{label}: {auto}")
                 continue
             path = Path(text).expanduser()
             count = self._model_count(path)
@@ -322,6 +403,7 @@ class SettingsDialog(QDialog):
             else:
                 lines.append(f"{label}: {no_model}")
         self.status_label.setText(self.tr("；").join(lines))
+        self.status_label.setVisible(bool(lines))
 
     @staticmethod
     def _model_count(path: Path) -> int:
@@ -367,13 +449,20 @@ class SettingsDialog(QDialog):
             performance=self._original.performance,
         )
 
-    def _save(self) -> None:
+    def _store(self) -> bool:
         settings = self.collect()
         try:
             self.store.save(settings)
         except OSError as exc:
             QMessageBox.critical(self, self.tr("保存设置失败"), str(exc))
-            return
+            return False
         self.settings = settings
         self.saved = True
-        self.accept()
+        return True
+
+    def _save(self) -> None:
+        if self._store():
+            self.accept()
+
+    def _apply(self) -> None:
+        self._store()
