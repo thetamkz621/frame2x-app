@@ -216,8 +216,8 @@ tile 留 0 时默认 256（接缝精确模式用 400），显存不足再按 256
 加载:处理:保存，格式非法会在执行前拒绝。
 
 「运行设备」可以多选；多卡时 ncnn 的加载/保存线程仍为全局，仅处理线程和 tile 按每张卡分别推导，
-命令形如 RIFE 的 <code>-g 0,1 -j 2:2,2:10</code> 或 Real-CUGAN 的
-<code>-g 0,1 -j 1:8,8:16 -t 256,256</code>。软件渲染设备（llvmpipe）不会出现在显卡列表中。
+命令形如 RIFE 的 `-g 0,1 -j 2:2,2:10` 或 Real-CUGAN 的
+`-g 0,1 -j 1:8,8:16 -t 256,256`。软件渲染设备（llvmpipe）不会出现在显卡列表中。
 
 编码节点支持 libx265/libx264、preset、CRF、8/10-bit 像素格式、帧率覆盖和额外参数。
 libx264 与 10-bit 组合会在执行前拒绝。MP4/MOV 输出且音轨编码不能直接复制时会提示
@@ -289,14 +289,9 @@ libx264 与 10-bit 组合会在执行前拒绝。MP4/MOV 输出且音轨编码�
 
 ## 8. 外部工具与 Vulkan
 
-工具发现顺序：
-
-1. `FRAME2X_FFMPEG`、`FRAME2X_FFPROBE`、`FRAME2X_RIFE`、`FRAME2X_REALCUGAN`
-2. 仓库或当前目录下的 `tools/`、`.tools/`
-3. 系统 `PATH`
-
-模型目录从工具同级目录扫描：RIFE 查找包含 `*.param` 的 `rife-*` 目录，
-Real-CUGAN 查找 `models-*`。
+工具与模型的查找顺序、目录规则见 [外部工具与模型](tools.md)；实现位于
+`tools.py` 的 `_search_roots()`、`_resolve_binary()`
+和 `_model_dirs()`。
 
 Vulkan 设备由 `vulkan.py` 通过系统 loader 枚举，返回设备下标、名称、类型、
 vendor/device ID。枚举顺序与 ncnn 的 `-g` 下标一致。

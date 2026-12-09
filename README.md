@@ -70,37 +70,9 @@ frame2x-run      # 无界面运行工作流
 ## 外部工具
 
 应用不随安装包分发 FFmpeg、RIFE、Real-CUGAN 或模型文件；需要自行准备。
+查找顺序、推荐目录结构和模型发现规则见 [外部工具与模型](docs/tools.md)。
 
-查找顺序：
-
-1. 环境变量 `FRAME2X_FFMPEG`、`FRAME2X_FFPROBE`、`FRAME2X_RIFE`、`FRAME2X_REALCUGAN`
-2. 设置文件中的显式路径（默认 `<用户数据目录>/settings.json`，可用 `FRAME2X_SETTINGS` 指定其他文件）
-3. 设置文件中的 `tool_root`、应用目录/用户数据目录/当前目录下的 `tools/`
-4. 系统 `PATH`
-
-推荐目录结构：
-
-```text
-tools/
-  ffmpeg-*/bin/ffmpeg
-  ffmpeg-*/bin/ffprobe
-  rife-ncnn-vulkan-*/
-    rife-ncnn-vulkan
-    rife-v4.6/
-  realcugan-ncnn-vulkan-*/
-    realcugan-ncnn-vulkan
-    models-se/
-    models-pro/
-```
-
-模型目录默认从可执行文件同级目录扫描，也可在设置文件的 `models` 中指定。
-工具或模型缺失时，节点会给出明确错误。
-
-```bash
-frame2x-run --check-env
-```
-
-`--check-env` 会打印设置文件位置、解析到的工具路径、来源和模型数量；缺失时以非零状态退出。
+可用 `frame2x-run --check-env` 检查解析结果。
 
 ## 日志
 
@@ -225,13 +197,14 @@ src/frame2x/
   tools.py  外部程序与模型发现
   vulkan.py Vulkan 设备枚举
 tests/      单元测试、GUI offscreen 测试、端到端测试
-docs/       架构与开发文档
+docs/       架构、开发与工具文档
 ```
 
 ## 文档
 
 - [架构](docs/architecture.md)
 - [开发](docs/development.md)
+- [外部工具与模型](docs/tools.md)
 
 ## 许可与第三方工具
 

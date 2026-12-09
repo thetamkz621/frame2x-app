@@ -5,8 +5,12 @@ Binaries are resolved with the following precedence:
 1. explicit environment variables (FRAME2X_FFMPEG, FRAME2X_FFPROBE,
    FRAME2X_RIFE, FRAME2X_REALCUGAN);
 2. explicit paths in the user settings file;
-3. the settings tool_root and the portable tools/ directories;
+3. FRAME2X_TOOLS, the settings tool_root, then tools/ under the application,
+   the user data directory and the current directory;
 4. PATH.
+
+A configured environment variable or settings path that does not exist stops
+the lookup instead of falling through.  The .tools/ directory is not searched.
 
 The settings file is read without importing Qt so the headless runner and the
 GUI share exactly the same discovery rules. Every lookup is cached for the
