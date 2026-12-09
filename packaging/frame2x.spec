@@ -99,6 +99,22 @@ cli_a = Analysis(
     optimize=0,
 )
 
+
+def _without_qt_pdf(entries):
+    """Drop QtPdf libraries and the qpdf image-format plugin."""
+
+    markers = ("qt6pdf", "qtpdf", "qpdf")
+    return [
+        entry
+        for entry in entries
+        if not any(marker in Path(entry[0]).name.lower() for marker in markers)
+    ]
+
+
+for _analysis in (gui_a, cli_a):
+    _analysis.binaries = _without_qt_pdf(_analysis.binaries)
+    _analysis.datas = _without_qt_pdf(_analysis.datas)
+
 MERGE(
     (gui_a, "frame2x-app", "frame2x-app"),
     (cli_a, "frame2x-run", "frame2x-run"),

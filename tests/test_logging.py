@@ -90,15 +90,19 @@ def test_log_environment_writes_tool_status(tmp_path, monkeypatch):
 
 
 def test_setup_logging_replaces_handler(tmp_path, monkeypatch):
-    monkeypatch.setenv("FRAME2X_LOG_DIR", str(tmp_path / "logs"))
+    monkeypatch.setenv("FRAME2X_LOG_DIR", str(tmp_path / "logs-first"))
     first = setup_logging()
     assert first is not None
     LOGGER.info("first")
     _flush()
-    first.unlink()
 
+    monkeypatch.setenv("FRAME2X_LOG_DIR", str(tmp_path / "logs-second"))
     second = setup_logging()
     assert second is not None
+    assert second.parent.name == "logs-second"
+
+    # Replacing the handler must release the old file even on Windows.
+    first.unlink()
     LOGGER.info("second")
     _flush()
     assert "second" in second.read_text(encoding="utf-8")

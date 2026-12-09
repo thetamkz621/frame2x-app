@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
 
 from frame2x import (
     nodes,  # noqa: F401
+    tools,
     vulkan,
 )
 from frame2x.core.cache import OutputCache
@@ -84,6 +85,21 @@ def reset_theme(app):
     theme.apply(app, "dark")
     yield
     theme.apply(app, "dark")
+
+
+@pytest.fixture(autouse=True)
+def ready_environment(monkeypatch, tmp_path):
+    """Keep window tests independent from locally installed external tools."""
+    report = tools.EnvironmentReport(
+        settings_path=tmp_path / "settings.json",
+        settings_error="",
+        tools=(),
+    )
+
+    def check_environment(refresh=False):
+        return report
+
+    monkeypatch.setattr(tools, "check_environment", check_environment)
 
 
 def test_window_builds_demo(app):
