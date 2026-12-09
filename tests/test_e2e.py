@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 from itertools import pairwise
@@ -10,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from frame2x import nodes, tools  # noqa: F401 - import registers built-in nodes
-from frame2x.core.data import AudioData
+from frame2x.core.data import AudioData, FrameSequence
 from frame2x.core.graph import Edge, WorkflowGraph
 from frame2x.core.registry import REGISTRY
 from frame2x.core.scheduler import NodeState, Scheduler
@@ -100,6 +101,100 @@ def _make_source(ffmpeg, source: Path, with_audio: bool = True) -> None:
     subprocess.run(cmd, check=True)
 
 
+def _make_vfr_source(ffmpeg, source: Path) -> None:
+    """Create a 3 s clip whose 10/30/15 fps sections retain variable timestamps."""
+    command = [
+        str(ffmpeg),
+        "-y",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        "testsrc2=size=160x90:rate=10:duration=1",
+        "-f",
+        "lavfi",
+        "-i",
+        "testsrc2=size=160x90:rate=30:duration=1",
+        "-f",
+        "lavfi",
+        "-i",
+        "testsrc2=size=160x90:rate=15:duration=1",
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=frequency=440:sample_rate=48000:duration=3",
+        "-filter_complex",
+        "[0:v][1:v][2:v]concat=n=3:v=1:a=0[v]",
+        "-map",
+        "[v]",
+        "-map",
+        "3:a:0",
+        "-c:v",
+        "libx264",
+        "-pix_fmt",
+        "yuv420p",
+        "-fps_mode",
+        "vfr",
+        "-c:a",
+        "aac",
+        "-shortest",
+        str(source),
+    ]
+    subprocess.run(command, check=True)
+
+
+def _frame_durations(ffprobe, path: Path) -> list[float]:
+    result = subprocess.run(
+        [
+            str(ffprobe),
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "frame=duration_time",
+            "-of",
+            "csv=p=0",
+            str(path),
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    return [
+        float(line)
+        for line in result.stdout.splitlines()
+        if line.strip() and line.strip() != "N/A"
+    ]
+
+
+def _stream_durations(ffprobe, path: Path) -> dict[str, float]:
+    result = subprocess.run(
+        [
+            str(ffprobe),
+            "-v",
+            "error",
+            "-print_format",
+            "json",
+            "-show_streams",
+            str(path),
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    streams = json.loads(result.stdout).get("streams", [])
+    durations = {}
+    for stream in streams:
+        try:
+            durations[str(stream["codec_type"])] = float(stream["duration"])
+        except (KeyError, TypeError, ValueError):
+            continue
+    return durations
+
+
 def _split_encode_workflow(source: Path, output: Path):
     graph = WorkflowGraph()
     types = ["video_source", "frame_extract", "encode_video"]
@@ -120,6 +215,66 @@ def _split_encode_workflow(source: Path, output: Path):
             Edge(source_id, source_def.outputs[0].id, target_id, target_def.inputs[0].id)
         )
     return graph, ids
+
+
+def test_vfr_is_converted_to_nominal_cfr_without_duration_drift(tmp_path):
+    for key, label in (("ffmpeg", "FFmpeg"), ("ffprobe", "FFprobe")):
+        if tools.binary_path(key) is None:
+            pytest.skip(f"{label} not available")
+    ffmpeg = tools.require_binary("ffmpeg", "FFmpeg")
+    ffprobe = tools.require_binary("ffprobe", "FFprobe")
+    source = tmp_path / "vfr-source.mp4"
+    _make_vfr_source(ffmpeg, source)
+
+    source_info = tools.probe_video(source)
+    assert source_info["is_vfr"] is True
+    assert source_info["frame_count"] == 55
+    assert source_info["fps"] == pytest.approx(55000000 / 3066667)
+    assert source_info["nominal_fps"] == pytest.approx(30.0)
+    source_durations = _frame_durations(ffprobe, source)
+    assert max(source_durations) / min(source_durations) > 2
+
+    output = tmp_path / "vfr-cfr-output.mp4"
+    graph, ids = _split_encode_workflow(source, output)
+    graph.edges.append(Edge(ids[1], "audio", ids[2], "audio"))
+    report = Scheduler(registry=REGISTRY, workspace=tmp_path / "ws-vfr").run(graph)
+    assert report.state == "succeeded", report.error
+
+    frames = report.records[ids[1]].outputs["frames"]
+    assert isinstance(frames, FrameSequence)
+    assert frames.frame_count == 90
+    assert frames.fps == pytest.approx(30.0)
+
+    output_info = tools.probe_video(output)
+    assert output_info["is_vfr"] is False
+    assert output_info["frame_count"] == 90
+    assert output_info["fps"] == pytest.approx(30.0)
+    assert output_info["nominal_fps"] == pytest.approx(30.0)
+    assert output_info["duration"] == pytest.approx(3.0, abs=0.05)
+    output_durations = _frame_durations(ffprobe, output)
+    assert max(output_durations) - min(output_durations) < 0.002
+    stream_durations = _stream_durations(ffprobe, output)
+    assert stream_durations["video"] == pytest.approx(3.0, abs=0.05)
+    assert stream_durations["audio"] == pytest.approx(3.0, abs=0.05)
+
+
+def test_vfr_reject_policy_reports_a_clear_error(tmp_path):
+    if tools.binary_path("ffmpeg") is None:
+        pytest.skip("FFmpeg not available")
+    ffmpeg = tools.require_binary("ffmpeg", "FFmpeg")
+    source = tmp_path / "vfr-reject.mp4"
+    _make_vfr_source(ffmpeg, source)
+    output = tmp_path / "unused.mp4"
+    graph, ids = _split_encode_workflow(source, output)
+    graph.nodes[ids[1]].parameters["vfr_policy"] = "reject"
+
+    report = Scheduler(registry=REGISTRY, workspace=tmp_path / "ws-vfr-reject").run(
+        graph
+    )
+
+    assert report.state == "failed"
+    assert "检测到 VFR" in report.records[ids[1]].message
+    assert not output.exists()
 
 
 def test_split_exposes_audio_and_encode_copies_it(tmp_path):

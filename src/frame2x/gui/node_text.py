@@ -105,6 +105,11 @@ CATALOG = (
     QT_TRANSLATE_NOOP("NodeText", "粗略 (2)"),
     QT_TRANSLATE_NOOP("NodeText", "精确 (1)"),
     QT_TRANSLATE_NOOP("NodeText", "tile 之间接缝的修正强度：0 关闭最快，1 精确（画质最好），2 粗略，3 最粗略；部分显卡上 3 反而更慢。"),
+    QT_TRANSLATE_NOOP("NodeText", "VFR 处理"),
+    QT_TRANSLATE_NOOP("NodeText", "保留平均帧率"),
+    QT_TRANSLATE_NOOP("NodeText", "拒绝 VFR"),
+    QT_TRANSLATE_NOOP("NodeText", "结构化模式自动处理 VFR；命令模板模式由模板自行处理时间戳。"),
+    QT_TRANSLATE_NOOP("NodeText", "转为 CFR（标称帧率）"),
 )
 
 

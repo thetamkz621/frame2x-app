@@ -1177,6 +1177,33 @@ def test_status_and_progress_rendering(app):
         close_window(window)
 
 
+def test_choice_popup_stays_above_sibling_proxies(app):
+    window = MainWindow()
+    try:
+        window.show()
+        app.processEvents()
+        split = next(
+            node for node in window.canvas.graph.nodes.values() if node.type == "frame_extract"
+        )
+        combo = window.canvas.node_items[split.id].param_editor("vfr_policy")
+        assert combo is not None
+
+        proxy = window.canvas.node_items[split.id]._section_layout["main"]["proxy"]
+        combo.showPopup()
+        assert proxy.zValue() > max(
+            (
+                item.zValue()
+                for item in window.canvas.scene().items()
+                if item is not proxy
+            ),
+            default=0.0,
+        )
+        combo.hidePopup()
+        assert proxy.zValue() == 0.0
+    finally:
+        close_window(window)
+
+
 def test_toast_notices_coalesce_and_limit(app):
     window = MainWindow()
     try:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -253,3 +254,61 @@ def test_cli_check_env_reports_missing(tmp_path):
 
 def test_cli_requires_workflow_without_check_env():
     assert cli.main([]) == 2
+
+
+def test_probe_video_detects_vfr_and_exposes_nominal_rate(tmp_path, monkeypatch):
+    payload = {
+        "streams": [
+            {
+                "codec_type": "video",
+                "width": 160,
+                "height": 90,
+                "avg_frame_rate": "55000000/3066667",
+                "r_frame_rate": "30/1",
+                "duration": "3.0",
+                "nb_frames": "55",
+                "codec_name": "h264",
+            },
+            {"codec_type": "audio", "codec_name": "aac"},
+        ],
+        "format": {"duration": "3.0"},
+    }
+    monkeypatch.setattr(tools, "require_binary", lambda *args: tmp_path / "ffprobe")
+    monkeypatch.setattr(
+        tools, "_run_capture", lambda command: json.dumps(payload), raising=False
+    )
+
+    info = tools.probe_video(tmp_path / "vfr.mp4")
+
+    assert info["fps"] == pytest.approx(55000000 / 3066667)
+    assert info["avg_fps"] == pytest.approx(55000000 / 3066667)
+    assert info["nominal_fps"] == 30.0
+    assert info["is_vfr"] is True
+    assert info["frame_count"] == 55
+    assert info["duration"] == 3.0
+
+
+def test_probe_video_does_not_flag_matching_cfr_rates(tmp_path, monkeypatch):
+    payload = {
+        "streams": [
+            {
+                "codec_type": "video",
+                "width": 96,
+                "height": 64,
+                "avg_frame_rate": "30000/1001",
+                "r_frame_rate": "30000/1001",
+                "duration": "1.0",
+                "nb_frames": "30",
+            }
+        ],
+        "format": {"duration": "1.0"},
+    }
+    monkeypatch.setattr(tools, "require_binary", lambda *args: tmp_path / "ffprobe")
+    monkeypatch.setattr(
+        tools, "_run_capture", lambda command: json.dumps(payload), raising=False
+    )
+
+    info = tools.probe_video(tmp_path / "cfr.mp4")
+
+    assert info["is_vfr"] is False
+    assert info["nominal_fps"] == pytest.approx(30000 / 1001)

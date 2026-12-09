@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+
 from .. import tools
 from ..core.data import AudioData, VideoData, scan_frames
 from ..core.executor import (
@@ -28,6 +30,31 @@ from .template import TemplateError, render_commands
 # Containers that can hold the source audio codec without re-encoding and are
 # also usable as an input for common output containers.
 _MP4_AUDIO_CODECS = {"aac", "alac", "mp3"}
+_VFR_POLICIES = {"cfr", "passthrough", "reject"}
+
+
+def _frame_rate_policy(video: VideoData, policy: str) -> tuple[float, str]:
+    """Return the extraction FPS and FFmpeg fps_mode for the VFR policy."""
+    if policy not in _VFR_POLICIES:
+        raise ExecutionError(tr("未知的 VFR 处理方式: {}", policy))
+    average = video.fps or 24.0
+    if not video.is_vfr:
+        return average, "passthrough"
+    if policy == "reject":
+        raise ExecutionError(
+            tr(
+                "检测到 VFR 视频；当前「VFR 处理」设置为拒绝。"
+                "请先转为 CFR，或选择“转为 CFR（标称帧率）”。"
+            )
+        )
+    if policy == "passthrough":
+        return average, "passthrough"
+    nominal = video.nominal_fps
+    reasonable = (
+        0 < nominal <= 240 and nominal <= max(60.0, average * 4)
+    )
+    target = nominal if reasonable else float(math.ceil(average))
+    return max(average, target), "cfr"
 
 
 def _audio_extension(video: VideoData) -> str:
@@ -96,11 +123,31 @@ class VideoSplitExecutor(NodeExecutor):
         image_format = as_str(parameters.get("format"), "png").lower()
         start = max(0.0, as_float(parameters.get("start"), 0.0))
         duration = max(0.0, as_float(parameters.get("duration"), 0.0))
-        fps = video.fps or 24.0
         if parameters.get("template_mode"):
+            fps = video.fps or 24.0
             return self._run_template(
                 video, parameters, ctx, ffmpeg, image_format, start, duration, fps
             )
+        requested_policy = as_str(parameters.get("vfr_policy"), "cfr").lower()
+        fps, fps_mode = _frame_rate_policy(video, requested_policy)
+        if video.is_vfr:
+            if fps_mode == "cfr":
+                ctx.log(
+                    tr(
+                        "检测到 VFR：平均 {:.3g} fps / 标称 {:.3g} fps；"
+                        "按 {:.3g} fps 转为 CFR",
+                        video.fps,
+                        video.nominal_fps or video.fps,
+                        fps,
+                    )
+                )
+            else:
+                ctx.log(
+                    tr(
+                        "警告: VFR 输入使用 passthrough 拆分；"
+                        "逐帧时间戳和音画同步可能改变"
+                    )
+                )
 
         output_dir = ctx.fresh_dir("frames")
         pattern = f"frame_%08d.{image_format}"
@@ -115,7 +162,10 @@ class VideoSplitExecutor(NodeExecutor):
         ]
         if duration > 0:
             cmd += ["-t", f"{duration:.6f}"]
-        cmd += ["-fps_mode", "passthrough", "-start_number", "1"]
+        cmd += ["-fps_mode", fps_mode]
+        if fps_mode == "cfr":
+            cmd += ["-r", f"{fps:.8f}"]
+        cmd += ["-start_number", "1"]
         if image_format in {"jpg", "jpeg"}:
             cmd += ["-q:v", "2"]
         cmd += [str(output_dir / pattern)]
@@ -299,6 +349,20 @@ REGISTRY.register(
             ParamDef(id="format", label="图像格式", kind="choice", default="png", choices=choice_pairs(["png", "jpg"])),
             ParamDef(id="start", label="起始时间 (秒)", kind="float", default=0.0, minimum=0.0, step=0.1),
             ParamDef(id="duration", label="时长 (秒，0=全部)", kind="float", default=0.0, minimum=0.0, step=0.1),
+            ParamDef(
+                id="vfr_policy",
+                label="VFR 处理",
+                kind="choice",
+                default="cfr",
+                choices=choice_pairs(
+                    [
+                        ("转为 CFR（标称帧率）", "cfr"),
+                        ("保留平均帧率", "passthrough"),
+                        ("拒绝 VFR", "reject"),
+                    ]
+                ),
+                help="结构化模式自动处理 VFR；命令模板模式由模板自行处理时间戳。",
+            ),
             ParamDef(
                 id="template_mode",
                 label="使用命令模板",

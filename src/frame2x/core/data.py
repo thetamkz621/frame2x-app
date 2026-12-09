@@ -54,6 +54,8 @@ class VideoData:
     has_audio: bool = False
     audio_codec: str = ""
     codec: str = ""
+    nominal_fps: float = 0.0
+    is_vfr: bool = False
 
     @classmethod
     def from_path(cls, path: str | Path) -> VideoData:
@@ -71,13 +73,23 @@ class VideoData:
             has_audio=info["has_audio"],
             audio_codec=info.get("audio_codec", ""),
             codec=info.get("codec", ""),
+            nominal_fps=info.get("nominal_fps", 0.0),
+            is_vfr=bool(info.get("is_vfr", False)),
         )
 
     def summary(self) -> str:
         parts = [self.path.name]
         if self.width and self.height:
             parts.append(f"{self.width}x{self.height}")
-        if self.fps:
+        if self.is_vfr:
+            parts.append(
+                tr(
+                    "VFR · 平均 {:.3g} fps · 标称 {:.3g} fps",
+                    self.fps,
+                    self.nominal_fps or self.fps,
+                )
+            )
+        elif self.fps:
             parts.append(f"{self.fps:.3g} fps")
         if self.duration:
             parts.append(format_duration(self.duration))

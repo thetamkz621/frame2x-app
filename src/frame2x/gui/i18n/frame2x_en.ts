@@ -1607,6 +1607,31 @@ Node-based video split / interpolation / upscaling / encoding workbench.</transl
         <translation>Seam correction strength between tiles: 0 disables it (fastest), 1 is exact (best quality), 2 is rough, 3 is very rough; 3 can be slower on some GPUs.</translation>
     </message>
     <message>
+        <location filename="../node_text.py" line="108"/>
+        <source>VFR 处理</source>
+        <translation>VFR handling</translation>
+    </message>
+    <message>
+        <location filename="../node_text.py" line="109"/>
+        <source>保留平均帧率</source>
+        <translation>Preserve average frame rate</translation>
+    </message>
+    <message>
+        <location filename="../node_text.py" line="110"/>
+        <source>拒绝 VFR</source>
+        <translation>Reject VFR</translation>
+    </message>
+    <message>
+        <location filename="../node_text.py" line="111"/>
+        <source>结构化模式自动处理 VFR；命令模板模式由模板自行处理时间戳。</source>
+        <translation>Structured mode handles VFR automatically; command-template mode must handle timestamps itself.</translation>
+    </message>
+    <message>
+        <location filename="../node_text.py" line="112"/>
+        <source>转为 CFR（标称帧率）</source>
+        <translation>Convert to CFR (nominal frame rate)</translation>
+    </message>
+    <message>
         <location filename="../node_text.py" line="102"/>
         <source>关闭（最快） (0)</source>
         <translation>Off (fastest) (0)</translation>

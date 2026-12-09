@@ -367,3 +367,55 @@ def test_rife_progress_weights_the_two_passes(tmp_path, monkeypatch):
     assert pytest.approx(1 / 3) in [round(value, 6) for value in values]
     assert max(values[:-1]) <= 0.99
     assert values[-1] == 1.0
+
+
+def test_rife_scales_converted_vfr_rate_by_actual_output_ratio(tmp_path, monkeypatch):
+    class Result:
+        returncode = 0
+        tail = ""
+
+    def fake_scan(directory, fps):
+        return FrameSequence(
+            directory=directory,
+            fps=fps,
+            width=160,
+            height=90,
+            frame_count=180,
+        )
+
+    monkeypatch.setattr(rife.tools, "require_binary", lambda *args: tmp_path / "rife")
+    monkeypatch.setattr(rife, "require_directory", lambda *args: tmp_path)
+    monkeypatch.setattr(rife, "gpu_memories", lambda _value: [8192])
+    monkeypatch.setattr(rife, "scan_frames", fake_scan)
+    monkeypatch.setattr(rife, "run_process", lambda *args, **kwargs: Result())
+
+    nominal_cfr_fps = 30.0
+    frames = FrameSequence(
+        directory=tmp_path / "frames",
+        fps=nominal_cfr_fps,
+        width=160,
+        height=90,
+        frame_count=90,
+    )
+    ctx = ExecutionContext(
+        node_id="rife",
+        label="RIFE",
+        work_dir=tmp_path / "work",
+        workspace=tmp_path,
+        cancel_event=threading.Event(),
+        log=lambda _message: None,
+        progress=lambda _value: None,
+    )
+
+    result = rife.RifeExecutor().run(
+        None,
+        {
+            "model": str(tmp_path / "model"),
+            "multiplier": 2,
+            "gpu": "auto",
+        },
+        {"frames": frames},
+        ctx,
+    )
+
+    assert result["frames"].fps == pytest.approx(nominal_cfr_fps * 2)

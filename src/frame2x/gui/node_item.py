@@ -42,6 +42,52 @@ from .gpu_selector import GpuSelector
 from .node_info import NodeInfoPanel, create_node_info
 
 
+class NodeComboBox(QComboBox):
+    """Combo box whose proxy popup stays above sibling node widgets."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._raised_proxy = None
+        self._previous_z = 0.0
+
+    def _owner_proxy(self):
+        widget = self.parentWidget()
+        while widget is not None:
+            proxy = widget.graphicsProxyWidget()
+            if proxy is not None:
+                return proxy
+            widget = widget.parentWidget()
+        return None
+
+    def _restore_proxy(self) -> None:
+        if self._raised_proxy is not None:
+            try:
+                self._raised_proxy.setZValue(self._previous_z)
+            except RuntimeError:
+                pass
+            self._raised_proxy = None
+
+    def showPopup(self) -> None:
+        self._restore_proxy()
+        proxy = self._owner_proxy()
+        scene = proxy.scene() if proxy is not None else None
+        if proxy is not None and scene is not None:
+            highest = max(
+                (item.zValue() for item in scene.items() if item is not proxy),
+                default=0.0,
+            )
+            self._raised_proxy = proxy
+            self._previous_z = proxy.zValue()
+            proxy.setZValue(highest + 1.0)
+        super().showPopup()
+
+    def hidePopup(self) -> None:
+        try:
+            super().hidePopup()
+        finally:
+            self._restore_proxy()
+
+
 class NodeItem(QGraphicsObject):
     WIDTH = 264.0
     HEADER_H = 30.0
@@ -260,7 +306,7 @@ class NodeItem(QGraphicsObject):
 
     def _make_editor(self, param: ParamDef, value) -> QWidget | None:
         if param.kind == "choice":
-            combo = QComboBox()
+            combo = NodeComboBox()
             choices = param.resolved_choices(self._param_values())
             for index, (label, stored) in enumerate(choices):
                 display = node_text.translate(label)

@@ -428,7 +428,14 @@ def probe_video(path: str | Path) -> dict:
     if video is None:
         raise RuntimeError(tr("文件中没有视频流: {}", path))
     fmt = data.get("format", {})
-    fps = _fraction_to_float(video.get("avg_frame_rate")) or _fraction_to_float(video.get("r_frame_rate"))
+    avg_fps = _fraction_to_float(video.get("avg_frame_rate")) or 0.0
+    nominal_fps = _fraction_to_float(video.get("r_frame_rate")) or 0.0
+    fps = avg_fps or nominal_fps
+    is_vfr = bool(
+        avg_fps
+        and nominal_fps
+        and abs(avg_fps - nominal_fps) > max(0.01, nominal_fps * 0.005)
+    )
     duration = None
     for raw in (video.get("duration"), fmt.get("duration")):
         try:
@@ -450,6 +457,9 @@ def probe_video(path: str | Path) -> dict:
         "width": int(video.get("width") or 0),
         "height": int(video.get("height") or 0),
         "fps": fps or 0.0,
+        "avg_fps": avg_fps,
+        "nominal_fps": nominal_fps,
+        "is_vfr": is_vfr,
         "duration": duration or 0.0,
         "frame_count": frame_count or 0,
         "has_audio": audio is not None,

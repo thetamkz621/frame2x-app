@@ -72,7 +72,7 @@ Nodes（不依赖 Qt）            内置节点的定义与执行器
 
 | 对象 | 内容 |
 |---|---|
-| `VideoData` | 路径、宽高、帧率、帧数、时长、是否有音轨、视频/音频编码 |
+| `VideoData` | 路径、宽高、平均/标称帧率、VFR 标记、帧数、时长、是否有音轨、视频/音频编码 |
 | `FrameSequence` | 帧目录、帧率、宽高、帧数、编号规则、是否连续 |
 | `AudioData` | 音频路径、时长、编码、采样率、声道数 |
 
@@ -198,7 +198,7 @@ persistent / manual 输出与 `cache/` 不受影响；「文件 → 清理旧的
 | 节点 | 输入 | 输出 | 说明 |
 |---|---|---|---|
 | 视频输入 | 无 | Video | ffprobe 读取元信息，不复制文件 |
-| 视频拆分 | Video | FrameSequence + Audio | FFmpeg 解码帧序列并复制音轨 |
+| 视频拆分 | Video | FrameSequence + Audio | FFmpeg 解码帧序列并复制音轨；VFR 默认按标称帧率转 CFR |
 | RIFE 插帧 | FrameSequence | FrameSequence | 2x/4x；4x 为两遍 2x（中间遍固定 PNG）；输出图片格式、线程分配默认自动 |
 | Real-CUGAN 超分 | FrameSequence | FrameSequence | 倍率和降噪选项按模型目录实际文件动态列出；输出图片格式、tile、接缝修正、TTA、线程分配 |
 | 视频编码 | FrameSequence + 可选 Audio | Video | image2 或 concat；音频默认 copy |
@@ -219,6 +219,10 @@ tile 留 0 时默认 256（接缝精确模式用 400），显存不足再按 256
 「运行设备」可以多选；多卡时 ncnn 的加载/保存线程仍为全局，仅处理线程和 tile 按每张卡分别推导，
 命令形如 RIFE 的 `-g 0,1 -j 2:2,2:10` 或 Real-CUGAN 的
 `-g 0,1 -j 1:8,8:16 -t 256,256`。软件渲染设备（llvmpipe）不会出现在显卡列表中。
+
+VFR 检测比较 `avg_frame_rate` 与 `r_frame_rate`。默认把 VFR 按标称帧率转成 CFR，
+保持源总时长和音轨时长；也可保留平均帧率 passthrough 或拒绝 VFR。当前不保留原生
+逐帧时间戳，命令模板模式由模板自行处理时间线。
 
 编码节点支持 libx265/libx264、preset、CRF、8/10-bit 像素格式、帧率覆盖和额外参数。
 libx264 与 10-bit 组合会在执行前拒绝。MP4/MOV 输出且音轨编码不能直接复制时会提示
@@ -331,5 +335,5 @@ vendor/device ID。枚举顺序与 ncnn 的 `-g` 下标一致。
 - 失败只阻断下游，独立分支继续。
 - 取消应终止外部进程树。
 
-当前未实现：Fork、自定义命令节点、音频处理节点、VFR 专门处理、分块流水线、
+当前未实现：Fork、自定义命令节点、音频处理节点、VFR 原生时间戳保留、分块流水线、
 按设备区分的并发调度。
