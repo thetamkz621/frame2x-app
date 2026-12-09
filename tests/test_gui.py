@@ -36,6 +36,7 @@ from frame2x.core.graph import (
     WorkflowGraph,
 )
 from frame2x.core.groups import GroupPreset, load_group_preset, save_group_preset
+from frame2x.core.registry import REGISTRY
 from frame2x.core.scheduler import NodeRecord, NodeState, RunReport
 from frame2x.gui import node_info, theme
 from frame2x.gui.history import HistoryDialog
@@ -1173,6 +1174,59 @@ def test_status_and_progress_rendering(app):
         app.processEvents()
         assert window.canvas.node_states[node_id][0] == "cached"
         assert theme.STATUS_COLORS["cached"] != theme.STATUS_COLORS["succeeded"]
+    finally:
+        close_window(window)
+
+
+def test_encode_variant_switch_preserves_inactive_connection(app):
+    window = MainWindow()
+    try:
+        graph = WorkflowGraph()
+        source = graph.add_node("video_source", node_id="source")
+        encode = graph.add_node("encode_video", node_id="encode")
+        encode.variant = "video"
+        graph.connect(source.id, "video", encode.id, "video", REGISTRY)
+        window.canvas.set_graph(graph)
+        app.processEvents()
+
+        item = window.canvas.node_items[encode.id]
+        assert item._variant_combo is not None
+        assert len(window.canvas.graph.active_edges()) == 1
+
+        window.canvas.set_node_variant(encode.id, "frames")
+        app.processEvents()
+        assert window.canvas.graph.active_edges() == ()
+        assert len(window.canvas.graph.edges) == 1
+        assert not window.canvas.graph.edges[0].enabled
+        assert window.canvas.graph.edges[0].variant == "video"
+
+        window.canvas.set_node_variant(encode.id, "video")
+        app.processEvents()
+        active = window.canvas.graph.active_edges()
+        assert len(active) == 1
+        assert active[0].source_node == source.id
+    finally:
+        close_window(window)
+
+
+def test_default_variant_connection_restores_after_round_trip(app):
+    window = MainWindow()
+    try:
+        graph = WorkflowGraph()
+        source = graph.add_node("frame_extract", node_id="frames-source")
+        encode = graph.add_node("encode_video", node_id="encode-default")
+        graph.connect(source.id, "frames", encode.id, "frames", REGISTRY)
+        window.canvas.set_graph(graph)
+        app.processEvents()
+
+        window.canvas.set_node_variant(encode.id, "video")
+        assert window.canvas.graph.active_edges() == ()
+        assert window.canvas.graph.edges[0].variant == "frames"
+
+        window.canvas.set_node_variant(encode.id, "frames")
+        active = window.canvas.graph.active_edges()
+        assert len(active) == 1
+        assert active[0].source_node == source.id
     finally:
         close_window(window)
 

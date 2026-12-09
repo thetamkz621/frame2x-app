@@ -313,3 +313,17 @@ def test_save_increments_revision_only_when_execution_graph_changes(tmp_path):
 
     loaded = WorkflowGraph.load(path)
     assert loaded.revision == 2
+
+
+def test_encode_variants_validate_their_own_ports():
+    graph = WorkflowGraph()
+    source = graph.add_node("video_source")
+    encode = graph.add_node("encode_video")
+    encode.variant = "video"
+    graph.connect(source.id, "video", encode.id, "video", REGISTRY)
+
+    assert graph.validate(REGISTRY) == []
+
+    encode.variant = "frames"
+    errors = graph.validate(REGISTRY)
+    assert any("不存在的输入端口 video" in error for error in errors)

@@ -269,7 +269,7 @@ Duration {:.1f}s</translation>
     </message>
     <message>
         <location filename="../main_window.py" line="269"/>
-        <location filename="../main_window.py" line="689"/>
+        <location filename="../main_window.py" line="696"/>
         <source>另存为节点组预设…</source>
         <translation>Save node group preset…</translation>
     </message>
@@ -366,13 +366,13 @@ Duration {:.1f}s</translation>
     </message>
     <message>
         <location filename="../main_window.py" line="339"/>
-        <location filename="../main_window.py" line="573"/>
+        <location filename="../main_window.py" line="580"/>
         <source>文件</source>
         <translation>File</translation>
     </message>
     <message>
         <location filename="../main_window.py" line="353"/>
-        <location filename="../main_window.py" line="572"/>
+        <location filename="../main_window.py" line="579"/>
         <source>编辑</source>
         <translation>Edit</translation>
     </message>
@@ -393,7 +393,7 @@ Duration {:.1f}s</translation>
     </message>
     <message>
         <location filename="../main_window.py" line="379"/>
-        <location filename="../main_window.py" line="575"/>
+        <location filename="../main_window.py" line="582"/>
         <source>运行</source>
         <translation>Run</translation>
     </message>
@@ -404,7 +404,7 @@ Duration {:.1f}s</translation>
     </message>
     <message>
         <location filename="../main_window.py" line="391"/>
-        <location filename="../main_window.py" line="1406"/>
+        <location filename="../main_window.py" line="1413"/>
         <source>关于 frame2x-app</source>
         <translation>About frame2x-app</translation>
     </message>
@@ -442,473 +442,473 @@ Duration {:.1f}s</translation>
     </message>
     <message>
         <location filename="../main_window.py" line="491"/>
-        <location filename="../main_window.py" line="924"/>
+        <location filename="../main_window.py" line="931"/>
         <source>已取消</source>
         <translation>Cancelled</translation>
     </message>
     <message>
         <location filename="../main_window.py" line="494"/>
-        <location filename="../main_window.py" line="1116"/>
+        <location filename="../main_window.py" line="1123"/>
         <source>上游失败，已阻断</source>
         <translation>Upstream failed; blocked</translation>
     </message>
     <message>
         <location filename="../main_window.py" line="497"/>
-        <location filename="../main_window.py" line="860"/>
+        <location filename="../main_window.py" line="867"/>
         <source>执行中</source>
         <translation>Running</translation>
     </message>
     <message>
         <location filename="../main_window.py" line="500"/>
-        <location filename="../main_window.py" line="1120"/>
+        <location filename="../main_window.py" line="1127"/>
         <source>{} 个内部节点完成</source>
         <translation>{} inner nodes completed</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="534"/>
+        <location filename="../main_window.py" line="541"/>
         <source>该节点暂不支持预览</source>
         <translation>Preview not supported on this node</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="535"/>
+        <location filename="../main_window.py" line="542"/>
         <source>运行该节点以显示首帧预览</source>
         <translation>Run to show the first frame preview</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="549"/>
+        <location filename="../main_window.py" line="556"/>
         <source>就绪</source>
         <translation>Ready</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="557"/>
-        <location filename="../main_window.py" line="640"/>
+        <location filename="../main_window.py" line="564"/>
+        <location filename="../main_window.py" line="647"/>
         <source>工作区: {}</source>
         <translation>Workspace: {}</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="570"/>
+        <location filename="../main_window.py" line="577"/>
         <source>界面</source>
         <translation>Interface</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="571"/>
+        <location filename="../main_window.py" line="578"/>
         <source>环境</source>
         <translation>Environment</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="574"/>
+        <location filename="../main_window.py" line="581"/>
         <source>工作区</source>
         <translation>Workspace</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="597"/>
+        <location filename="../main_window.py" line="604"/>
         <source>[左键] 选择 · [中键] 平移视图 · [右键] 选项 · [Alt+Up] 退出节点组</source>
         <translation>[Left-click] Select · [Middle-drag] Pan view · [Right-click] Options · [Alt+Up] Exit group</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="600"/>
+        <location filename="../main_window.py" line="607"/>
         <source>[左键] 选择 · [中键] 平移视图 · [右键] 选项</source>
         <translation>[Left-click] Select · [Middle-drag] Pan view · [Right-click] Options</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="622"/>
+        <location filename="../main_window.py" line="629"/>
         <source>设置文件错误: {}</source>
         <translation>Settings file error: {}</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="628"/>
+        <location filename="../main_window.py" line="635"/>
         <source>，模型 {} 个</source>
         <translation>, {} models</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="633"/>
+        <location filename="../main_window.py" line="640"/>
         <source>警告: {} 不可用：{} [{}]</source>
         <translation>Warning: {} unavailable: {} [{}]</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="638"/>
+        <location filename="../main_window.py" line="645"/>
         <source>设置文件: {}</source>
         <translation>Settings file: {}</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="655"/>
-        <location filename="../main_window.py" line="739"/>
+        <location filename="../main_window.py" line="662"/>
+        <location filename="../main_window.py" line="746"/>
         <source>没有选中的节点</source>
         <translation>No node selected</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="662"/>
+        <location filename="../main_window.py" line="669"/>
         <source>先选择要分组的节点</source>
         <translation>Select nodes to group first</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="665"/>
+        <location filename="../main_window.py" line="672"/>
         <source>创建节点组</source>
         <translation>Group nodes</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="665"/>
+        <location filename="../main_window.py" line="672"/>
         <source>节点组名称：</source>
         <translation>Node group name:</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="665"/>
-        <location filename="../main_window.py" line="669"/>
+        <location filename="../main_window.py" line="672"/>
+        <location filename="../main_window.py" line="676"/>
         <source>节点组</source>
         <translation>Node group</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="672"/>
-        <location filename="../main_window.py" line="673"/>
+        <location filename="../main_window.py" line="679"/>
+        <location filename="../main_window.py" line="680"/>
         <source>已创建节点组「{}」</source>
         <translation>Created node group &quot;{}&quot;</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="683"/>
+        <location filename="../main_window.py" line="690"/>
         <source>先选择一个节点组</source>
         <translation>Select a node group first</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="691"/>
+        <location filename="../main_window.py" line="698"/>
         <source>节点组预设 (*.json)</source>
         <translation>Node group presets (*.json)</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="698"/>
+        <location filename="../main_window.py" line="705"/>
         <source>无法保存预设</source>
         <translation>Cannot save preset</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="700"/>
+        <location filename="../main_window.py" line="707"/>
         <source>已保存节点组预设: {}</source>
         <translation>Saved node group preset: {}</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="701"/>
+        <location filename="../main_window.py" line="708"/>
         <source>节点组预设已保存</source>
         <translation>Node group preset saved</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="706"/>
+        <location filename="../main_window.py" line="713"/>
         <source>添加节点组预设</source>
         <translation>Add node group preset</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="708"/>
+        <location filename="../main_window.py" line="715"/>
         <source>节点组预设 (*.json);;所有文件 (*)</source>
         <translation>Node group presets (*.json);;All files (*)</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="715"/>
+        <location filename="../main_window.py" line="722"/>
         <source>无法读取预设</source>
         <translation>Cannot read preset</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="720"/>
-        <location filename="../main_window.py" line="722"/>
+        <location filename="../main_window.py" line="727"/>
+        <location filename="../main_window.py" line="729"/>
         <source>已添加节点组预设「{}」</source>
         <translation>Added node group preset &quot;{}&quot;</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="727"/>
+        <location filename="../main_window.py" line="734"/>
         <source>已解散 {} 个节点组</source>
         <translation>Ungrouped {} node groups</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="728"/>
+        <location filename="../main_window.py" line="735"/>
         <source>节点组已解散</source>
         <translation>Ungrouped</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="730"/>
+        <location filename="../main_window.py" line="737"/>
         <source>请选择要解散的节点组</source>
         <translation>Select node groups to ungroup</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="764"/>
+        <location filename="../main_window.py" line="771"/>
         <source>已有运行在进行中</source>
         <translation>A run is already in progress</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="769"/>
+        <location filename="../main_window.py" line="776"/>
         <source>工作流中没有可运行的节点</source>
         <translation>No runnable nodes in the workflow</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="805"/>
-        <location filename="../main_window.py" line="875"/>
+        <location filename="../main_window.py" line="812"/>
+        <location filename="../main_window.py" line="882"/>
         <source>运行中 {}/{}</source>
         <translation>Running {}/{}</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="807"/>
+        <location filename="../main_window.py" line="814"/>
         <source>DAG</source>
         <translation>DAG</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="807"/>
+        <location filename="../main_window.py" line="814"/>
         <source>单节点</source>
         <translation>Single node</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="808"/>
+        <location filename="../main_window.py" line="815"/>
         <source>；强制重跑 {} 个</source>
         <translation>; force rerun of {}</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="811"/>
+        <location filename="../main_window.py" line="818"/>
         <source>开始运行 {} 个节点（{}{}）</source>
         <translation>Running {} nodes ({}{})</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="844"/>
+        <location filename="../main_window.py" line="851"/>
         <source>运行失败: {}</source>
         <translation>Run failed: {}</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="852"/>
+        <location filename="../main_window.py" line="859"/>
         <source>正在取消…</source>
         <translation>Cancelling…</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="853"/>
+        <location filename="../main_window.py" line="860"/>
         <source>已请求取消</source>
         <translation>Cancellation requested</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="913"/>
+        <location filename="../main_window.py" line="920"/>
         <source> · {} 个命中缓存</source>
         <translation> · {} cache hits</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="915"/>
+        <location filename="../main_window.py" line="922"/>
         <source>运行成功 · {:.1f}s{}</source>
         <translation>Run succeeded · {:.1f}s{}</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="918"/>
+        <location filename="../main_window.py" line="925"/>
         <source>运行完成 · {:.1f}s{}</source>
         <translation>Run completed · {:.1f}s{}</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="921"/>
+        <location filename="../main_window.py" line="928"/>
         <source>完成，用时 {:.1f}s{}</source>
         <translation>Completed in {:.1f}s{}</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="925"/>
-        <location filename="../main_window.py" line="926"/>
+        <location filename="../main_window.py" line="932"/>
+        <location filename="../main_window.py" line="933"/>
         <source>运行已取消</source>
         <translation>Run cancelled</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="929"/>
+        <location filename="../main_window.py" line="936"/>
         <source>运行失败 · {:.1f}s</source>
         <translation>Run failed · {:.1f}s</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="932"/>
+        <location filename="../main_window.py" line="939"/>
         <source>运行失败：{}</source>
         <translation>Run failed: {}</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="932"/>
+        <location filename="../main_window.py" line="939"/>
         <source>运行失败</source>
         <translation>Run failed</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="935"/>
+        <location filename="../main_window.py" line="942"/>
         <source>失败: {}</source>
         <translation>Failed: {}</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="938"/>
+        <location filename="../main_window.py" line="945"/>
         <source>执行历史: {}</source>
         <translation>Execution history: {}</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="1006"/>
+        <location filename="../main_window.py" line="1013"/>
         <source>运行期间不能重试失败分支</source>
         <translation>Cannot retry a failed branch during a run</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="1011"/>
+        <location filename="../main_window.py" line="1018"/>
         <source>只有被阻断的节点，没有可重试的失败节点</source>
         <translation>Only blocked nodes; there are no failed nodes to retry</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="1013"/>
-        <location filename="../main_window.py" line="1024"/>
+        <location filename="../main_window.py" line="1020"/>
+        <location filename="../main_window.py" line="1031"/>
         <source>没有可重试的失败节点</source>
         <translation>No failed nodes to retry</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="1032"/>
+        <location filename="../main_window.py" line="1039"/>
         <source>该分支没有可重试的失败节点</source>
         <translation>This branch has no failed nodes to retry</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="1046"/>
+        <location filename="../main_window.py" line="1053"/>
         <source>重试 {} 个失败节点（运行 {} 个目标）</source>
         <translation>Retrying {} failed nodes ({} targets)</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="1050"/>
+        <location filename="../main_window.py" line="1057"/>
         <source>重试 {} 个失败节点</source>
         <translation>Retry {} failed nodes</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="1059"/>
-        <location filename="../main_window.py" line="1072"/>
+        <location filename="../main_window.py" line="1066"/>
+        <location filename="../main_window.py" line="1079"/>
         <source>该节点没有失败状态</source>
         <translation>This node has no failure state</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="1062"/>
+        <location filename="../main_window.py" line="1069"/>
         <source>没有可清除的失败状态</source>
         <translation>No failure state to clear</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="1093"/>
+        <location filename="../main_window.py" line="1100"/>
         <source>已清除 {} 个失败/阻断状态</source>
         <translation>Cleared {} failed/blocked states</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="1095"/>
+        <location filename="../main_window.py" line="1102"/>
         <source>，以及 {} 个持久化失败标记</source>
         <translation>, and {} persisted failure markers</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="1097"/>
+        <location filename="../main_window.py" line="1104"/>
         <source>已清除 {} 个持久化失败标记</source>
         <translation>Cleared {} persisted failure markers</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="1146"/>
+        <location filename="../main_window.py" line="1153"/>
         <source>未命名工作流</source>
         <translation>Untitled workflow</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="1155"/>
+        <location filename="../main_window.py" line="1162"/>
         <source>未保存的更改</source>
         <translation>Unsaved changes</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="1156"/>
+        <location filename="../main_window.py" line="1163"/>
         <source>当前工作流有未保存的更改，是否保存？</source>
         <translation>The current workflow has unsaved changes. Save them?</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="1174"/>
+        <location filename="../main_window.py" line="1181"/>
         <source>已新建空白工作流</source>
         <translation>Created a blank workflow</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="1181"/>
+        <location filename="../main_window.py" line="1188"/>
         <source>打开工作流</source>
         <translation>Open workflow</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="1183"/>
+        <location filename="../main_window.py" line="1190"/>
         <source>frame2x-app 工作流 (*.json);;所有文件 (*)</source>
         <translation>frame2x-app workflow (*.json);;All files (*)</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="1191"/>
+        <location filename="../main_window.py" line="1198"/>
         <source>无法打开</source>
         <translation>Cannot open</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="1199"/>
-        <location filename="../main_window.py" line="1200"/>
+        <location filename="../main_window.py" line="1206"/>
+        <location filename="../main_window.py" line="1207"/>
         <source>已打开 {}</source>
         <translation>Opened {}</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="1208"/>
-        <location filename="../main_window.py" line="1234"/>
+        <location filename="../main_window.py" line="1215"/>
+        <location filename="../main_window.py" line="1241"/>
         <source>保存失败</source>
         <translation>Save failed</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="1213"/>
-        <location filename="../main_window.py" line="1239"/>
+        <location filename="../main_window.py" line="1220"/>
+        <location filename="../main_window.py" line="1246"/>
         <source>已保存 {}</source>
         <translation>Saved {}</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="1215"/>
+        <location filename="../main_window.py" line="1222"/>
         <source>已保存</source>
         <translation>Saved</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="1221"/>
+        <location filename="../main_window.py" line="1228"/>
         <source>另存为</source>
         <translation>Save As</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="1223"/>
+        <location filename="../main_window.py" line="1230"/>
         <source>frame2x-app 工作流 (*.json)</source>
         <translation>frame2x-app workflow (*.json)</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="1264"/>
+        <location filename="../main_window.py" line="1271"/>
         <source>工作区更改在重启后生效</source>
         <translation>Workspace changes take effect after restart</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="1266"/>
+        <location filename="../main_window.py" line="1273"/>
         <source>外部工具仍未配置完整</source>
         <translation>External tools are still not fully configured</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="1268"/>
+        <location filename="../main_window.py" line="1275"/>
         <source>设置已保存；</source>
         <translation>Settings saved; </translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="1268"/>
+        <location filename="../main_window.py" line="1275"/>
         <source>设置已应用；</source>
         <translation>Settings applied; </translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="1269"/>
+        <location filename="../main_window.py" line="1276"/>
         <source>；</source>
         <translation>; </translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="1271"/>
+        <location filename="../main_window.py" line="1278"/>
         <source>设置已保存</source>
         <translation>Settings saved</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="1271"/>
+        <location filename="../main_window.py" line="1278"/>
         <source>设置已应用</source>
         <translation>Settings applied</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="1283"/>
-        <location filename="../main_window.py" line="1284"/>
+        <location filename="../main_window.py" line="1290"/>
+        <location filename="../main_window.py" line="1291"/>
         <source>已载入示例工作流</source>
         <translation>Example workflow loaded</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="1288"/>
+        <location filename="../main_window.py" line="1295"/>
         <source>运行期间不能清理中间产物</source>
         <translation>Cannot clean intermediate files during a run</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="1293"/>
+        <location filename="../main_window.py" line="1300"/>
         <source>仅保留最近一次运行，没有可清理的中间产物</source>
         <translation>Only the latest run is kept; there are no intermediate files to clean</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="1299"/>
+        <location filename="../main_window.py" line="1306"/>
         <source>清理旧的中间产物</source>
         <translation>Clean old intermediate files</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="1301"/>
+        <location filename="../main_window.py" line="1308"/>
         <source>将删除 {} 个较旧的运行目录（约 {:.1f} MB）：
 {}
 
@@ -919,37 +919,37 @@ Duration {:.1f}s</translation>
 The latest run is kept for preview and troubleshooting; final outputs and the output cache are not affected. Continue?</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="1310"/>
+        <location filename="../main_window.py" line="1317"/>
         <source>没有可清理的中间产物</source>
         <translation>No intermediate files to clean</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="1312"/>
+        <location filename="../main_window.py" line="1319"/>
         <source>已清理 {} 个旧运行目录（释放 {:.1f} MB）</source>
         <translation>Cleared {} old run directories (freed {:.1f} MB)</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="1316"/>
+        <location filename="../main_window.py" line="1323"/>
         <source>，{} 个未能删除</source>
         <translation>, {} could not be deleted</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="1322"/>
+        <location filename="../main_window.py" line="1329"/>
         <source>运行期间不能清理输出缓存</source>
         <translation>Cannot clean the output cache during a run</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="1326"/>
+        <location filename="../main_window.py" line="1333"/>
         <source>没有需要清理的缓存</source>
         <translation>No cache to clean</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="1330"/>
+        <location filename="../main_window.py" line="1337"/>
         <source>清理输出缓存</source>
         <translation>Clean output cache</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="1332"/>
+        <location filename="../main_window.py" line="1339"/>
         <source>以下目录中的全部缓存结果将被删除：
 {}
 
@@ -960,48 +960,48 @@ The latest run is kept for preview and troubleshooting; final outputs and the ou
 The next run will re-execute every node; final videos that were already exported are not affected. Continue?</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="1346"/>
+        <location filename="../main_window.py" line="1353"/>
         <source>已清理输出缓存</source>
         <translation>Output cache cleaned</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="1348"/>
+        <location filename="../main_window.py" line="1355"/>
         <source>（{} 项失败）</source>
         <translation> ({} failures)</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="1350"/>
+        <location filename="../main_window.py" line="1357"/>
         <source>输出缓存已清理</source>
         <translation>Output cache cleaned</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="1375"/>
-        <location filename="../main_window.py" line="1383"/>
+        <location filename="../main_window.py" line="1382"/>
+        <location filename="../main_window.py" line="1390"/>
         <source>发生严重错误</source>
         <translation>Fatal error</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="1375"/>
+        <location filename="../main_window.py" line="1382"/>
         <source>frame2x-app 遇到无法恢复的错误，即将关闭。崩溃日志无法写入。</source>
         <translation>An unhandled error occurred and frame2x-app will exit. Crash log could not be written.</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="1384"/>
+        <location filename="../main_window.py" line="1391"/>
         <source>frame2x-app 遇到无法恢复的错误，即将关闭。崩溃日志已写入。</source>
         <translation>An unhandled error occurred and frame2x-app will exit. Crash log was written.</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="1387"/>
+        <location filename="../main_window.py" line="1394"/>
         <source>打开日志目录</source>
         <translation>Open log directory</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="1390"/>
+        <location filename="../main_window.py" line="1397"/>
         <source>复制诊断信息</source>
         <translation>Copy diagnostics</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="1408"/>
+        <location filename="../main_window.py" line="1415"/>
         <source>frame2x-app {}
 
 节点式视频拆分 / 插帧 / 超分 / 编码工作台</source>
@@ -1010,12 +1010,12 @@ The next run will re-execute every node; final videos that were already exported
 Node-based video split / interpolation / upscaling / encoding workbench.</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="1416"/>
+        <location filename="../main_window.py" line="1423"/>
         <source>运行中</source>
         <translation>Running</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="1417"/>
+        <location filename="../main_window.py" line="1424"/>
         <source>任务仍在运行，退出将取消当前任务。确定退出？</source>
         <translation>A task is still running; quitting will cancel it. Quit anyway?</translation>
     </message>
@@ -1073,153 +1073,158 @@ Node-based video split / interpolation / upscaling / encoding workbench.</transl
         <translation>Delete endpoint</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="484"/>
+        <location filename="../canvas.py" line="489"/>
         <source>组输入</source>
         <translation>Group input</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="485"/>
-        <location filename="../canvas.py" line="494"/>
-        <location filename="../canvas.py" line="658"/>
+        <location filename="../canvas.py" line="490"/>
+        <location filename="../canvas.py" line="499"/>
+        <location filename="../canvas.py" line="671"/>
         <source>节点组</source>
         <translation>Node groups</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="486"/>
+        <location filename="../canvas.py" line="491"/>
         <source>组的外部输入；端点对应组外输入端口</source>
         <translation>External group input; endpoints map to input ports outside the group.</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="493"/>
+        <location filename="../canvas.py" line="498"/>
         <source>组输出</source>
         <translation>Group output</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="495"/>
+        <location filename="../canvas.py" line="500"/>
         <source>组的外部输出；端点对应组外输出端口</source>
         <translation>External group output; endpoints map to output ports outside the group.</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="505"/>
+        <location filename="../canvas.py" line="510"/>
         <source>未知的节点类型: {}</source>
         <translation>Unknown node type: {}</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="525"/>
+        <location filename="../canvas.py" line="530"/>
         <source>添加节点</source>
         <translation>Add node</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="547"/>
-        <location filename="../canvas.py" line="574"/>
+        <location filename="../canvas.py" line="552"/>
+        <location filename="../canvas.py" line="579"/>
         <source>删除节点</source>
         <translation>Delete node</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="574"/>
+        <location filename="../canvas.py" line="579"/>
         <source>删除</source>
         <translation>Delete</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="659"/>
+        <location filename="../canvas.py" line="672"/>
         <source>包含 {} 个节点</source>
         <translation>Contains {} nodes</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="687"/>
+        <location filename="../canvas.py" line="700"/>
         <source>创建节点组</source>
         <translation>Group nodes</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="709"/>
+        <location filename="../canvas.py" line="722"/>
         <source>添加节点组预设</source>
         <translation>Add node group preset</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="781"/>
+        <location filename="../canvas.py" line="794"/>
         <source>解散节点组</source>
         <translation>Ungroup nodes</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="805"/>
-        <location filename="../canvas.py" line="1035"/>
+        <location filename="../canvas.py" line="818"/>
+        <location filename="../canvas.py" line="1128"/>
         <source>断开连接</source>
         <translation>Disconnect</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="810"/>
-        <location filename="../canvas.py" line="1023"/>
+        <location filename="../canvas.py" line="823"/>
+        <location filename="../canvas.py" line="1116"/>
         <source>连接</source>
         <translation>Connect</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="816"/>
+        <location filename="../canvas.py" line="829"/>
         <source>参数已修改，需重新运行</source>
         <translation>Parameters changed; reruning required</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="824"/>
+        <location filename="../canvas.py" line="837"/>
         <source>修改参数</source>
         <translation>Change parameters</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="848"/>
+        <location filename="../canvas.py" line="906"/>
+        <source>切换输入模式</source>
+        <translation>Switch input mode</translation>
+    </message>
+    <message>
+        <location filename="../canvas.py" line="929"/>
         <source>已断开 {} 条与组端口不兼容的连线</source>
         <translation>Disconnected {} link(s) incompatible with group ports</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="872"/>
+        <location filename="../canvas.py" line="953"/>
         <source>移动节点</source>
         <translation>Move node</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="983"/>
+        <location filename="../canvas.py" line="1076"/>
         <source>松开以连接</source>
         <translation>Release to connect</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="1005"/>
+        <location filename="../canvas.py" line="1098"/>
         <source>请将输出端口与输入端口相连</source>
         <translation>Links must connect an output to an input.</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="1023"/>
+        <location filename="../canvas.py" line="1116"/>
         <source>改线</source>
         <translation>Reroute</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="1075"/>
+        <location filename="../canvas.py" line="1168"/>
         <source>该节点还没有可打开的输出</source>
         <translation>This node has no output to open yet</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="1080"/>
+        <location filename="../canvas.py" line="1173"/>
         <source>该节点的输出无法直接打开</source>
         <translation>Output of this node cannot be opened directly</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="1251"/>
+        <location filename="../canvas.py" line="1340"/>
         <source>退出节点组</source>
         <translation>Exit group</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="1257"/>
+        <location filename="../canvas.py" line="1346"/>
         <source>适应视图</source>
         <translation>Fit view</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="1271"/>
+        <location filename="../canvas.py" line="1360"/>
         <source>节点组预设</source>
         <translation>Node group presets</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="1273"/>
+        <location filename="../canvas.py" line="1362"/>
         <source>暂无节点组预设</source>
         <translation>No node group presets</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="1291"/>
-        <location filename="../canvas.py" line="1301"/>
+        <location filename="../canvas.py" line="1380"/>
+        <location filename="../canvas.py" line="1390"/>
         <source>删除连线</source>
         <translation>Delete link</translation>
     </message>
@@ -1227,134 +1232,139 @@ Node-based video split / interpolation / upscaling / encoding workbench.</transl
 <context>
     <name>NodeItem</name>
     <message>
-        <location filename="../node_item.py" line="328"/>
+        <location filename="../node_item.py" line="409"/>
         <source>浏览文件</source>
         <translation>Browse file</translation>
     </message>
     <message>
-        <location filename="../node_item.py" line="343"/>
-        <location filename="../node_item.py" line="351"/>
+        <location filename="../node_item.py" line="424"/>
+        <location filename="../node_item.py" line="432"/>
         <source>所有文件 (*)</source>
         <translation>All files (*)</translation>
     </message>
     <message>
-        <location filename="../node_item.py" line="686"/>
+        <location filename="../node_item.py" line="769"/>
         <source>就绪</source>
         <translation>Ready</translation>
     </message>
     <message>
-        <location filename="../node_item.py" line="687"/>
+        <location filename="../node_item.py" line="770"/>
         <source>等待执行</source>
         <translation>Queued</translation>
     </message>
     <message>
-        <location filename="../node_item.py" line="688"/>
-        <location filename="../node_item.py" line="697"/>
+        <location filename="../node_item.py" line="771"/>
+        <location filename="../node_item.py" line="780"/>
         <source>执行中…</source>
         <translation>Running…</translation>
     </message>
     <message>
-        <location filename="../node_item.py" line="689"/>
+        <location filename="../node_item.py" line="772"/>
         <source>完成</source>
         <translation>Done</translation>
     </message>
     <message>
-        <location filename="../node_item.py" line="690"/>
+        <location filename="../node_item.py" line="773"/>
         <source>缓存命中</source>
         <translation>Cache hit</translation>
     </message>
     <message>
-        <location filename="../node_item.py" line="691"/>
+        <location filename="../node_item.py" line="774"/>
         <source>失败</source>
         <translation>Failed</translation>
     </message>
     <message>
-        <location filename="../node_item.py" line="692"/>
+        <location filename="../node_item.py" line="775"/>
         <source>已取消</source>
         <translation>Cancelled</translation>
     </message>
     <message>
-        <location filename="../node_item.py" line="693"/>
+        <location filename="../node_item.py" line="776"/>
         <source>已阻断</source>
         <translation>Blocked</translation>
     </message>
     <message>
-        <location filename="../node_item.py" line="837"/>
+        <location filename="../node_item.py" line="920"/>
         <source>上移端点</source>
         <translation>Move endpoint up</translation>
     </message>
     <message>
-        <location filename="../node_item.py" line="838"/>
+        <location filename="../node_item.py" line="921"/>
         <source>下移端点</source>
         <translation>Move endpoint down</translation>
     </message>
     <message>
-        <location filename="../node_item.py" line="840"/>
+        <location filename="../node_item.py" line="923"/>
         <source>重命名端点…</source>
         <translation>Rename endpoint…</translation>
     </message>
     <message>
-        <location filename="../node_item.py" line="841"/>
+        <location filename="../node_item.py" line="924"/>
         <source>删除端点</source>
         <translation>Delete endpoint</translation>
     </message>
     <message>
-        <location filename="../node_item.py" line="850"/>
+        <location filename="../node_item.py" line="933"/>
         <source>重命名端点</source>
         <translation>Rename endpoint</translation>
     </message>
     <message>
-        <location filename="../node_item.py" line="851"/>
+        <location filename="../node_item.py" line="934"/>
         <source>名称：</source>
         <translation>Name:</translation>
     </message>
     <message>
-        <location filename="../node_item.py" line="860"/>
+        <location filename="../node_item.py" line="943"/>
         <source>添加输入端点</source>
         <translation>Add input endpoint</translation>
     </message>
     <message>
-        <location filename="../node_item.py" line="862"/>
+        <location filename="../node_item.py" line="945"/>
         <source>添加输出端点</source>
         <translation>Add output endpoint</translation>
     </message>
     <message>
-        <location filename="../node_item.py" line="796"/>
+        <location filename="../node_item.py" line="879"/>
         <source>运行到此节点</source>
         <translation>Run to this node</translation>
     </message>
     <message>
-        <location filename="../node_item.py" line="798"/>
+        <location filename="../node_item.py" line="286"/>
+        <source>输入模式</source>
+        <translation>Input mode</translation>
+    </message>
+    <message>
+        <location filename="../node_item.py" line="881"/>
         <source>重跑此节点（忽略缓存）</source>
         <translation>Rerun this node (ignore cache)</translation>
     </message>
     <message>
-        <location filename="../node_item.py" line="802"/>
+        <location filename="../node_item.py" line="885"/>
         <source>打开输出</source>
         <translation>Open output</translation>
     </message>
     <message>
-        <location filename="../node_item.py" line="805"/>
+        <location filename="../node_item.py" line="888"/>
         <source>进入节点组</source>
         <translation>Enter node group</translation>
     </message>
     <message>
-        <location filename="../node_item.py" line="808"/>
+        <location filename="../node_item.py" line="891"/>
         <source>解散节点组</source>
         <translation>Ungroup nodes</translation>
     </message>
     <message>
-        <location filename="../node_item.py" line="813"/>
+        <location filename="../node_item.py" line="896"/>
         <source>重试此分支</source>
         <translation>Retry this branch</translation>
     </message>
     <message>
-        <location filename="../node_item.py" line="817"/>
+        <location filename="../node_item.py" line="900"/>
         <source>清除失败状态</source>
         <translation>Clear failure state</translation>
     </message>
     <message>
-        <location filename="../node_item.py" line="822"/>
+        <location filename="../node_item.py" line="905"/>
         <source>删除节点</source>
         <translation>Delete node</translation>
     </message>

@@ -21,6 +21,7 @@ from ..core.registry import (
     REGISTRY,
     VIDEO,
     NodeDefinition,
+    NodeInterface,
     ParamDef,
     PortDef,
     choice_pairs,
@@ -105,15 +106,23 @@ def default_template(parameters: dict, connected: set[str]) -> str:
 
 class EncodeExecutor(NodeExecutor):
     def run(self, node, parameters: dict, inputs: dict, ctx: ExecutionContext) -> dict:
-        frames: FrameSequence = inputs["frames"]
+        frames: FrameSequence | None = inputs.get("frames")
+        video_input: VideoData | None = inputs.get("video")
         audio: AudioData | None = inputs.get("audio")
         audio_path = audio.path if audio is not None else None
         if audio_path is not None and not Path(audio_path).is_file():
             raise ExecutionError(tr("音频文件不存在: {}", audio_path))
+        if frames is None and video_input is None:
+            raise ExecutionError(tr("视频编码缺少帧序列或视频输入"))
         ffmpeg = tools.require_binary("ffmpeg", "FFmpeg")
         output_value = as_str(parameters.get("output"))
         output = ctx.resolve(output_value) if output_value else ctx.workspace / "outputs" / f"{node.id}.mp4"
         ensure_parent(output)
+        if video_input is not None and frames is None:
+            return self._run_video_input(
+                parameters, ctx, ffmpeg, video_input, audio_path, output
+            )
+        assert frames is not None
         fps = as_float(parameters.get("fps"), 0.0) or frames.fps or 24.0
 
         if parameters.get("template_mode"):
@@ -232,6 +241,78 @@ class EncodeExecutor(NodeExecutor):
         ctx.log(tr("编码完成: {}", video.summary()))
         return {"video": video}
 
+    def _run_video_input(
+        self,
+        parameters: dict,
+        ctx: ExecutionContext,
+        ffmpeg,
+        video: VideoData,
+        audio_path,
+        output: Path,
+    ) -> dict:
+        codec = as_str(parameters.get("codec"), "libx265")
+        preset = as_str(parameters.get("preset"), "medium")
+        crf = max(0, min(51, as_int(parameters.get("crf"), 18)))
+        pix_fmt = as_str(parameters.get("pixel_format"), "yuv420p")
+        audio_mode = as_str(parameters.get("audio_mode"), "copy").lower()
+        if audio_mode not in {"copy", "aac"}:
+            raise ExecutionError(tr("未知的音频处理方式: {}", audio_mode))
+        fps = max(0.0, as_float(parameters.get("fps"), 0.0))
+
+        cmd = [str(ffmpeg), *ffmpeg_common(ctx), "-y", "-i", str(video.path)]
+        if audio_path is not None:
+            cmd += ["-i", str(audio_path), "-map", "0:v:0", "-map", "1:a:0"]
+        else:
+            cmd += ["-map", "0:v:0"]
+            if video.has_audio:
+                cmd += ["-map", "0:a:0?"]
+        if fps > 0:
+            cmd += ["-fps_mode", "cfr", "-r", f"{fps:.8f}"]
+        cmd += ["-c:v", codec]
+        if codec in {"libx265", "libx264"}:
+            cmd += ["-preset", preset, "-crf", str(crf)]
+        cmd += ["-pix_fmt", pix_fmt]
+        if audio_path is not None or video.has_audio:
+            cmd += (
+                ["-c:a", "aac", "-b:a", "192k"]
+                if audio_mode == "aac"
+                else ["-c:a", "copy"]
+            )
+        extra = as_str(parameters.get("extra_args"))
+        if extra:
+            cmd += shlex.split(extra)
+        if output.suffix.lower() in {".mp4", ".mov", ".m4v"}:
+            cmd += ["-movflags", "+faststart"]
+        cmd += [str(output)]
+
+        ctx.log(
+            tr(
+                "直接编码视频: {} → {}（{}, CRF {}, {}）",
+                video.path.name,
+                output,
+                codec,
+                crf,
+                tr("保留源帧率") if fps <= 0 else f"{fps:.4g} fps",
+            )
+        )
+        ctx.progress(0.0)
+        result = run_process(
+            cmd,
+            ctx,
+            on_line=FFmpegProgress(ctx, video.frame_count),
+            log_filter=FFmpegProgress.is_progress_line,
+        )
+        if result.returncode != 0:
+            raise ExecutionError(
+                tr("FFmpeg 编码失败（退出码 {}）\n{}", result.returncode, result.tail)
+            )
+        if not output.is_file() or output.stat().st_size == 0:
+            raise ExecutionError(tr("编码结束但没有生成有效文件: {}", output))
+        encoded = VideoData.from_path(output)
+        ctx.progress(1.0)
+        ctx.log(tr("编码完成: {}", encoded.summary()))
+        return {"video": encoded}
+
     def _run_template(
         self,
         parameters: dict,
@@ -317,6 +398,29 @@ REGISTRY.register(
         ),
         outputs=(PortDef("video", "视频", VIDEO),),
         sections=("video", "audio", "command"),
+        interfaces=(
+            NodeInterface(
+                id="frames",
+                label="帧序列",
+                inputs=(
+                    PortDef("frames", "帧序列", FRAME_SEQUENCE),
+                    PortDef("audio", "音频输入", AUDIO, optional=True, section="audio"),
+                ),
+                outputs=(PortDef("video", "视频", VIDEO),),
+                sections=("video", "audio", "command"),
+            ),
+            NodeInterface(
+                id="video",
+                label="视频",
+                inputs=(
+                    PortDef("video", "视频", VIDEO),
+                    PortDef("audio", "音频输入", AUDIO, optional=True, section="audio"),
+                ),
+                outputs=(PortDef("video", "视频", VIDEO),),
+                sections=("video", "audio", "command"),
+            ),
+        ),
+        default_interface="frames",
         params=(
             ParamDef(
                 id="output",

@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 from pathlib import Path
 
-from PySide6.QtCore import QPointF, QRectF, QRegularExpression, Qt
+from PySide6.QtCore import QPointF, QRectF, QRegularExpression, Qt, QTimer
 from PySide6.QtGui import (
     QColor,
     QFont,
@@ -106,7 +106,12 @@ class NodeItem(QGraphicsObject):
         self._progress_detail = ""
         self._hover_port: tuple[str, bool] | None = None
         self._press_pos: QPointF | None = None
-        self._defaults = NodeRegistry.default_parameters(definition)
+        self.interface = definition.interface(node.variant)
+        self._inputs = self.interface.inputs
+        self._outputs = self.interface.outputs
+        self._params = definition.params_for(node.variant)
+        self._defaults = NodeRegistry.default_parameters(definition, node.variant)
+        self._variant_combo: NodeComboBox | None = None
 
         self.setFlags(
             QGraphicsItem.GraphicsItemFlag.ItemIsMovable
@@ -126,7 +131,7 @@ class NodeItem(QGraphicsObject):
         if tooltip:
             self.setToolTip(tooltip)
 
-        self._sections = definition.sections or ("main",)
+        self._sections = definition.sections_for(node.variant)
         self._section_layout: dict[str, dict] = {}
         self._param_proxies: list[QGraphicsProxyWidget] = []
         self._param_editors: dict[str, QWidget] = {}
@@ -162,7 +167,7 @@ class NodeItem(QGraphicsObject):
         return "" if value is None else str(value)
 
     def _param_values(self, overrides: dict | None = None) -> dict:
-        values = {param.id: self._value(param) for param in self.definition.params}
+        values = {param.id: self._value(param) for param in self._params}
         if overrides:
             values.update(overrides)
         return values
@@ -174,17 +179,19 @@ class NodeItem(QGraphicsObject):
         y = self.HEADER_H
         for section in self._sections:
             inputs = tuple(
-                port for port in self.definition.inputs if self._section_for(port.section) == section
+                port for port in self._inputs if self._section_for(port.section) == section
             )
             outputs = tuple(
-                port for port in self.definition.outputs if self._section_for(port.section) == section
+                port for port in self._outputs if self._section_for(port.section) == section
             )
             rows = max(1, len(inputs), len(outputs))
             ports_height = rows * self.PORT_ROW + 4.0
             params = tuple(
-                param for param in self.definition.params if self._section_for(param.section) == section
+                param for param in self._params if self._section_for(param.section) == section
             )
             widget = self._build_parameters(params)
+            if widget is not None and section == self._sections[0]:
+                self._add_variant_selector(widget)
             proxy = None
             param_height = 0.0
             param_y: float | None = None
@@ -270,6 +277,31 @@ class NodeItem(QGraphicsObject):
         self._height = y + self.FOOTER_H + 4.0
         self.update()
 
+    def _add_variant_selector(self, container: QWidget) -> None:
+        if len(self.definition.interfaces) < 2:
+            return
+        layout = container.layout()
+        if layout is None:
+            return
+        label = QLabel(self.tr("输入模式"))
+        label.setStyleSheet(
+            f"color:{theme.TEXT_MUTED}; font-size:11px; background:transparent;"
+        )
+        combo = NodeComboBox()
+        for interface in self.definition.interfaces:
+            combo.addItem(node_text.translate(interface.label), interface.id)
+        index = combo.findData(self.interface.id)
+        combo.setCurrentIndex(max(0, index))
+        def apply_variant() -> None:
+            self.canvas.set_node_variant(self.node.id, combo.currentData())
+
+        combo.currentIndexChanged.connect(
+            lambda _index: QTimer.singleShot(0, apply_variant)
+        )
+        self._variant_combo = combo
+        layout.insertWidget(0, label)
+        layout.insertWidget(1, combo)
+
     def _build_parameters(self, params: tuple[ParamDef, ...]) -> QWidget | None:
         if not params:
             return None
@@ -329,7 +361,9 @@ class NodeItem(QGraphicsObject):
             choices = param.resolved_choices(self._param_values())
             multi = "," in str(value)
             if param.toggle_param:
-                toggle = self.definition.param(param.toggle_param)
+                toggle = self.definition.param(
+                    param.toggle_param, self.node.variant
+                )
                 if toggle is not None:
                     multi = multi or bool(self._value(toggle))
             selector = GpuSelector(
@@ -431,7 +465,7 @@ class NodeItem(QGraphicsObject):
         return edit
 
     def _wire_multi_choices(self) -> None:
-        for param in self.definition.params:
+        for param in self._params:
             if param.kind != "multi_choice" or not param.toggle_param:
                 continue
             selector = self._param_editors.get(param.id)
@@ -474,7 +508,7 @@ class NodeItem(QGraphicsObject):
         self._relayout()
 
     def _dependent_updates(self, param_id: str, value) -> dict:
-        dependent = [p for p in self.definition.params if param_id in p.depends_on]
+        dependent = [p for p in self._params if param_id in p.depends_on]
         if not dependent:
             return {}
         prospective = self._param_values({param_id: value})
@@ -491,8 +525,8 @@ class NodeItem(QGraphicsObject):
         return updates
 
     def _normalize_dependent_choices(self) -> None:
-        for source in self.definition.params:
-            if not any(source.id in param.depends_on for param in self.definition.params):
+        for source in self._params:
+            if not any(source.id in param.depends_on for param in self._params):
                 continue
             updates = self._dependent_updates(source.id, self._value(source))
             for param_id, value in updates.items():
@@ -500,7 +534,7 @@ class NodeItem(QGraphicsObject):
             self._refresh_dependents(source.id)
 
     def _refresh_dependents(self, param_id: str) -> None:
-        for param in self.definition.params:
+        for param in self._params:
             if param_id not in param.depends_on:
                 continue
             combo = self._param_editors.get(param.id)
@@ -557,7 +591,7 @@ class NodeItem(QGraphicsObject):
         self.canvas.viewport().update()
 
     def _apply_command_mode(self) -> None:
-        mode = self.definition.param("template_mode")
+        mode = self.definition.param("template_mode", self.node.variant)
         if mode is None:
             return
         active = bool(self._value(mode))
@@ -879,9 +913,9 @@ class NodeItem(QGraphicsObject):
             if hit is not None:
                 port_id, is_input = hit
                 port = (
-                    self.definition.input_port(port_id)
+                    self.definition.input_port(port_id, self.node.variant)
                     if is_input
-                    else self.definition.output_port(port_id)
+                    else self.definition.output_port(port_id, self.node.variant)
                 )
                 action_up = menu.addAction(self.tr("上移端点"))
                 action_down = menu.addAction(self.tr("下移端点"))

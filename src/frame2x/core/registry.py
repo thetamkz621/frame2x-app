@@ -112,6 +112,19 @@ NodeValidator = Callable[[dict[str, Any], frozenset[str]], Iterable[str]]
 
 
 @dataclass(frozen=True)
+class NodeInterface:
+    """One selectable port/parameter interface of a node definition."""
+
+    id: str
+    label: str
+    inputs: tuple[PortDef, ...] = ()
+    outputs: tuple[PortDef, ...] = ()
+    params: tuple[ParamDef, ...] = ()
+    sections: tuple[str, ...] = ()
+    validator: NodeValidator | None = None
+
+
+@dataclass(frozen=True)
 class NodeDefinition:
     type: str
     label: str
@@ -128,6 +141,8 @@ class NodeDefinition:
     version: int = 1
     resources: ResourceSpec = field(default_factory=ResourceSpec)
     validator: NodeValidator | None = None
+    interfaces: tuple[NodeInterface, ...] = ()
+    default_interface: str = ""
     # External binaries whose version affects the output; used by the cache
     # fingerprint so replacing a tool invalidates cached results.
     tools: tuple[str, ...] = ()
@@ -140,21 +155,75 @@ class NodeDefinition:
     # Parameter ids that stay editable while template mode is active.
     template_active_params: tuple[str, ...] = ()
 
-    def input_port(self, port_id: str) -> PortDef | None:
-        return next((p for p in self.inputs if p.id == port_id), None)
+    def interface(self, interface_id: str | None = None) -> NodeInterface:
+        if not self.interfaces:
+            return NodeInterface(
+                id="",
+                label=self.label,
+                inputs=self.inputs,
+                outputs=self.outputs,
+                params=self.params,
+                sections=self.sections,
+                validator=self.validator,
+            )
+        by_id = {interface.id: interface for interface in self.interfaces}
+        selected = interface_id or self.default_interface
+        if selected in by_id:
+            return by_id[selected]
+        if self.default_interface in by_id:
+            return by_id[self.default_interface]
+        return self.interfaces[0]
 
-    def output_port(self, port_id: str) -> PortDef | None:
-        return next((p for p in self.outputs if p.id == port_id), None)
+    def params_for(self, interface_id: str | None = None) -> tuple[ParamDef, ...]:
+        interface = self.interface(interface_id)
+        if not self.interfaces or not interface.params:
+            return self.params
+        seen = {param.id for param in interface.params}
+        return tuple(self.params) + tuple(
+            param for param in interface.params if param.id not in seen
+        )
 
-    def param(self, param_id: str) -> ParamDef | None:
-        return next((p for p in self.params if p.id == param_id), None)
+    def sections_for(self, interface_id: str | None = None) -> tuple[str, ...]:
+        interface = self.interface(interface_id)
+        return interface.sections or self.sections or ("main",)
+
+    def input_port(
+        self, port_id: str, interface_id: str | None = None
+    ) -> PortDef | None:
+        return next(
+            (port for port in self.interface(interface_id).inputs if port.id == port_id),
+            None,
+        )
+
+    def output_port(
+        self, port_id: str, interface_id: str | None = None
+    ) -> PortDef | None:
+        return next(
+            (port for port in self.interface(interface_id).outputs if port.id == port_id),
+            None,
+        )
+
+    def param(
+        self, param_id: str, interface_id: str | None = None
+    ) -> ParamDef | None:
+        return next(
+            (param for param in self.params_for(interface_id) if param.id == param_id),
+            None,
+        )
 
     def validation_errors(
-        self, parameters: dict[str, Any], connected_inputs: Iterable[str]
+        self,
+        parameters: dict[str, Any],
+        connected_inputs: Iterable[str],
+        interface_id: str | None = None,
     ) -> list[str]:
-        if self.validator is None:
+        validator = self.interface(interface_id).validator or self.validator
+        if validator is None:
             return []
-        return [str(message) for message in self.validator(parameters, frozenset(connected_inputs))]
+        return [
+            str(message)
+            for message in validator(parameters, frozenset(connected_inputs))
+        ]
 
     def interface_digest(self) -> str:
         """Stable digest of the public interface and execution semantics."""
@@ -190,6 +259,33 @@ class NodeDefinition:
                 for param in self.params
             ],
             "sections": list(self.sections),
+            "interfaces": [
+                {
+                    "id": interface.id,
+                    "label": interface.label,
+                    "inputs": [
+                        {
+                            "id": port.id,
+                            "type": port.type,
+                            "optional": port.optional,
+                            "section": port.section,
+                        }
+                        for port in interface.inputs
+                    ],
+                    "outputs": [
+                        {
+                            "id": port.id,
+                            "type": port.type,
+                            "section": port.section,
+                        }
+                        for port in interface.outputs
+                    ],
+                    "params": [param.id for param in interface.params],
+                    "sections": list(interface.sections),
+                }
+                for interface in self.interfaces
+            ],
+            "default_interface": self.default_interface,
             "resources": self.resources.to_dict(),
         }
         encoded = json.dumps(
@@ -276,9 +372,11 @@ class NodeRegistry:
         return grouped
 
     @staticmethod
-    def default_parameters(definition: NodeDefinition) -> dict[str, Any]:
+    def default_parameters(
+        definition: NodeDefinition, interface_id: str | None = None
+    ) -> dict[str, Any]:
         values: dict[str, Any] = {}
-        for param in definition.params:
+        for param in definition.params_for(interface_id):
             value = param.default
             # Dynamic choice sources are resolved by the GUI; keep default
             # parameter creation free of expensive probes (CLI included).
@@ -291,9 +389,14 @@ class NodeRegistry:
         return values
 
     @classmethod
-    def effective_parameters(cls, definition: NodeDefinition, stored: dict[str, Any]) -> dict[str, Any]:
-        values = cls.default_parameters(definition)
-        for param in definition.params:
+    def effective_parameters(
+        cls,
+        definition: NodeDefinition,
+        stored: dict[str, Any],
+        interface_id: str | None = None,
+    ) -> dict[str, Any]:
+        values = cls.default_parameters(definition, interface_id)
+        for param in definition.params_for(interface_id):
             if param.id in stored:
                 values[param.id] = stored[param.id]
         return values

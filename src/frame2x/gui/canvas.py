@@ -627,7 +627,11 @@ class NodeCanvas(QGraphicsView):
         endpoint_edges: list[Edge] = list(inner_edges)
         for index, edge in enumerate(incoming):
             definition = self.definition_for_node(graph.nodes[edge.target_node])
-            port = definition.input_port(edge.target_port) if definition else None
+            port = (
+                definition.input_port(edge.target_port, graph.nodes[edge.target_node].variant)
+                if definition
+                else None
+            )
             if port is None:
                 continue
             endpoint = GroupEndpoint(f"in{index}", port.label)
@@ -645,7 +649,11 @@ class NodeCanvas(QGraphicsView):
                 continue
             seen.add(key)
             definition = self.definition_for_node(graph.nodes[edge.source_node])
-            port = definition.output_port(edge.source_port) if definition else None
+            port = (
+                definition.output_port(edge.source_port, graph.nodes[edge.source_node].variant)
+                if definition
+                else None
+            )
             if port is None:
                 continue
             endpoint = GroupEndpoint(f"out{len(outputs)}", port.label)
@@ -830,6 +838,76 @@ class NodeCanvas(QGraphicsView):
         else:
             self.on_graph_changed()
 
+    def set_node_variant(self, node_id: str, variant: str) -> None:
+        node = self._graph.nodes.get(node_id)
+        if node is None:
+            return
+        definition = self.definition_for_node(node)
+        if definition is None or not definition.interfaces:
+            return
+        allowed = {interface.id for interface in definition.interfaces}
+        if variant not in allowed or variant == node.variant:
+            return
+
+        before = self.snapshot()
+        old_variant = node.variant
+        old_interface_id = definition.interface(old_variant).id
+        new_interface_id = definition.interface(variant).id
+        incident_ids = {
+            edge.id
+            for edge in self._graph.edges
+            if edge.source_node == node_id or edge.target_node == node_id
+        }
+        active_ids = {
+            edge.id
+            for edge in self._graph.edges
+            if edge.id in incident_ids and edge.enabled
+        }
+        for index, edge in enumerate(self._graph.edges):
+            if edge.id in incident_ids and edge.enabled:
+                self._graph.edges[index] = replace(
+                    edge, enabled=False, variant=old_interface_id
+                )
+
+        node.variant = variant
+        for index, edge in enumerate(self._graph.edges):
+            if edge.id not in incident_ids:
+                continue
+            source = self._graph.nodes.get(edge.source_node)
+            target = self._graph.nodes.get(edge.target_node)
+            if source is None or target is None:
+                continue
+            source_def = self.definition_for_node(source)
+            target_def = self.definition_for_node(target)
+            source_port = (
+                source_def.output_port(edge.source_port, source.variant)
+                if source_def is not None
+                else None
+            )
+            target_port = (
+                target_def.input_port(edge.target_port, target.variant)
+                if target_def is not None
+                else None
+            )
+            valid = (
+                source_port is not None
+                and target_port is not None
+                and source_port.type == target_port.type
+            )
+            restore = edge.id in active_ids or edge.variant == new_interface_id
+            if valid and restore:
+                self._graph.edges[index] = replace(
+                    edge, enabled=True, variant=""
+                )
+            elif not valid and edge.enabled:
+                self._graph.edges[index] = replace(
+                    edge, enabled=False, variant=old_interface_id
+                )
+
+        self.rebuild()
+        self._push_edit(before, self.tr("切换输入模式"))
+        self.on_node_parameters_changed(node_id)
+
     def begin_parameter_edit(self, node_id: str, param_id: str) -> None:
         self._param_edit = (self.snapshot(), f"{node_id}:{param_id}")
 
@@ -904,7 +982,7 @@ class NodeCanvas(QGraphicsView):
         definition = self.definition_for_node(node)
         if definition is None:
             return theme.TEXT_MUTED
-        port = definition.output_port(edge.source_port)
+        port = definition.output_port(edge.source_port, node.variant)
         if port is None:
             return theme.TEXT_MUTED
         spec = DATA_TYPES.get(port.type)
@@ -947,7 +1025,11 @@ class NodeCanvas(QGraphicsView):
                 port_id = existing.source_port
                 is_input = False
         definition = item.definition
-        port = definition.input_port(port_id) if is_input else definition.output_port(port_id)
+        port = (
+            definition.input_port(port_id, item.node.variant)
+            if is_input
+            else definition.output_port(port_id, item.node.variant)
+        )
         if port is None:
             return
         self._link = {
@@ -987,7 +1069,11 @@ class NodeCanvas(QGraphicsView):
         if is_input == self._link["is_input"]:
             return
         definition = item.definition
-        port = definition.input_port(port_id) if is_input else definition.output_port(port_id)
+        port = (
+            definition.input_port(port_id, item.node.variant)
+            if is_input
+            else definition.output_port(port_id, item.node.variant)
+        )
         if port is not None and port.type == self._link["type"]:
             self.status_message.emit(self.tr("松开以连接"), "info")
 

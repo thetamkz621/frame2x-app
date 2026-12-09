@@ -541,7 +541,11 @@ class WorkflowGraph:
                 definition = self._definition_for(
                     node.type, registry, stack, node.definition_version
                 )
-                port = definition.input_port(port_id) if definition is not None else None
+                port = (
+                    definition.input_port(port_id, node.variant)
+                    if definition is not None
+                    else None
+                )
                 if port is not None:
                     types.add(port.type)
             if len(types) == 1:
@@ -557,7 +561,11 @@ class WorkflowGraph:
             definition = self._definition_for(
                 node.type, registry, stack, node.definition_version
             )
-            port = definition.output_port(source[1]) if definition is not None else None
+            port = (
+                definition.output_port(source[1], node.variant)
+                if definition is not None
+                else None
+            )
             if port is not None:
                 outputs.append(PortDef(endpoint.id, endpoint.label, port.type))
         return NodeDefinition(
@@ -595,8 +603,8 @@ class WorkflowGraph:
             )
             if source_def is None or target_def is None:
                 continue
-            source_port = source_def.output_port(edge.source_port)
-            target_port = target_def.input_port(edge.target_port)
+            source_port = source_def.output_port(edge.source_port, source.variant)
+            target_port = target_def.input_port(edge.target_port, target.variant)
             if source_port is None:
                 errors.append(
                     tr(
@@ -644,7 +652,8 @@ class WorkflowGraph:
             if definition is None:
                 continue
             incoming = self.incoming(node.id)
-            for port in definition.inputs:
+            interface = definition.interface(node.variant)
+            for port in interface.inputs:
                 if not port.optional and port.id not in incoming:
                     errors.append(
                         tr(
@@ -655,11 +664,15 @@ class WorkflowGraph:
                         )
                     )
             effective = (
-                registry.effective_parameters(definition, node.parameters)
+                registry.effective_parameters(
+                    definition, node.parameters, node.variant
+                )
                 if hasattr(registry, "effective_parameters")
                 else dict(node.parameters)
             )
-            for message in definition.validation_errors(effective, incoming):
+            for message in definition.validation_errors(
+                effective, incoming, node.variant
+            ):
                 errors.append(
                     tr(
                         "{}({}): {}",
@@ -743,7 +756,9 @@ class WorkflowGraph:
                     source_node.definition_version,
                 )
                 if source_def is not None:
-                    source_port = source_def.output_port(edge.source_port)
+                    source_port = source_def.output_port(
+                        edge.source_port, source_node.variant
+                    )
                     if source_port is None:
                         errors.append(tr("{}: 不存在的输出端口 {}", name, edge.source_port))
                         continue
@@ -758,7 +773,9 @@ class WorkflowGraph:
                     target_node.definition_version,
                 )
                 if target_def is not None:
-                    target_port = target_def.input_port(edge.target_port)
+                    target_port = target_def.input_port(
+                        edge.target_port, target_node.variant
+                    )
                     if target_port is None:
                         errors.append(tr("{}: 不存在的输入端口 {}", name, edge.target_port))
                         continue
@@ -914,8 +931,8 @@ def check_connection(
         )
     if source_def is None or target_def is None:
         return tr("节点类型未注册")
-    out_port = source_def.output_port(source_port)
-    in_port = target_def.input_port(target_port)
+    out_port = source_def.output_port(source_port, source.variant)
+    in_port = target_def.input_port(target_port, target.variant)
     if out_port is None:
         return tr("不存在的输出端口: {}", source_port)
     if in_port is None:

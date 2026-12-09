@@ -84,7 +84,7 @@ node definition version/variant 以及 namespaced metadata/extensions；默认�
 
 - 「视频拆分」输出 `FrameSequence` 和 `AudioData` 两个产物；无音轨时音频输出为 `None`。
 - RIFE 和 Real-CUGAN 只处理帧序列。
-- 「视频编码」的可选音频输入接收 `AudioData`，默认以 `copy` 复用音轨，也可改为 AAC 重编码。
+- 「视频编码」支持 FrameSequence 或 Video 两种输入模式，并可接收独立 `AudioData`；音频默认 copy，也可 AAC 重编码。
 - 拆分使用 `start` / `duration` 裁剪时，帧与音频使用相同范围。
 
 `FrameSequence` 扫描时识别文件编号是否连续：连续时编码使用 FFmpeg image2 输入，
@@ -203,7 +203,7 @@ persistent / manual 输出与 `cache/` 不受影响；「文件 → 清理旧的
 | 视频拆分 | Video | FrameSequence + Audio | FFmpeg 解码帧序列并复制音轨；VFR 默认按标称帧率转 CFR |
 | RIFE 插帧 | FrameSequence | FrameSequence | 2x/4x；4x 为两遍 2x（中间遍固定 PNG）；输出图片格式、线程分配默认自动 |
 | Real-CUGAN 超分 | FrameSequence | FrameSequence | 倍率和降噪选项按模型目录实际文件动态列出；输出图片格式、tile、接缝修正、TTA、线程分配 |
-| 视频编码 | FrameSequence + 可选 Audio | Video | image2 或 concat；音频默认 copy |
+| 视频编码 | FrameSequence 或 Video + 可选 Audio | Video | 输入模式可变；帧序列走 image2/concat，Video 直接转码；音频默认 copy |
 
 「线程分配」留空时按工具分别推导。RIFE 的瓶颈在保存（图片编码）阶段：加载线程按核数取
 1/2/4（8 核起为 2，64 核为 4），保存线程 16 核为 10、32 核 16、64 核 24（低核数按 0.75 倍），
@@ -265,6 +265,8 @@ libx264 与 10-bit 组合会在执行前拒绝。MP4/MOV 输出且音轨编码�
   并把不再生效的结构化参数置灰。
 - 节点可声明 `sections`，将端口和参数纵向分组；视频编码节点将音频端口和音频参数
   放在视频参数下方。
+- 节点可用 `NodeInterface` 声明多个输入模式；视频编码当前提供 FrameSequence / Video
+  两种模式。模式切换时旧连接保留为 disabled edge，图执行只使用 active edge。
 - 视频输入节点内嵌信息面板，选择文件后即时显示元信息；无法解析时路径框和面板标红。
 - 右侧「预览」坞显示选中节点输出帧序列的首帧预览缩略图与帧数/分辨率/帧率；组节点会
   解析到内部产生帧序列的节点。组编辑中会把「根 → 外层实例 → 内层实例」的 id 链拼成

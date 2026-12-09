@@ -258,6 +258,36 @@ def test_vfr_is_converted_to_nominal_cfr_without_duration_drift(tmp_path):
     assert stream_durations["audio"] == pytest.approx(3.0, abs=0.05)
 
 
+def test_encode_video_variant_transcodes_a_video_input(tmp_path):
+    if tools.binary_path("ffmpeg") is None:
+        pytest.skip("FFmpeg not available")
+    ffmpeg = tools.require_binary("ffmpeg", "FFmpeg")
+    source = tmp_path / "variant-source.mp4"
+    _make_source(ffmpeg, source)
+    output = tmp_path / "variant-output.mp4"
+
+    graph = WorkflowGraph()
+    source_node = graph.add_node("video_source")
+    encode_node = graph.add_node("encode_video")
+    source_node.parameters["path"] = str(source)
+    encode_node.variant = "video"
+    encode_node.parameters.update(
+        {"output": str(output), "codec": "libx264", "preset": "veryfast"}
+    )
+    graph.connect(source_node.id, "video", encode_node.id, "video", REGISTRY)
+    assert graph.validate(REGISTRY) == []
+
+    report = Scheduler(registry=REGISTRY, workspace=tmp_path / "ws-video-variant").run(
+        graph
+    )
+
+    assert report.state == "succeeded", report.error
+    info = tools.probe_video(output)
+    assert info["has_audio"]
+    assert info["frame_count"] == 6
+    assert encode_node.variant == "video"
+
+
 def test_vfr_reject_policy_reports_a_clear_error(tmp_path):
     if tools.binary_path("ffmpeg") is None:
         pytest.skip("FFmpeg not available")
