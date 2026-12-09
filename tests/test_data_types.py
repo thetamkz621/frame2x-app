@@ -37,3 +37,10 @@ def test_registry_rejects_duplicate_identity_fields():
         registry.register(DataTypeSpec("other", CustomValue, "Other"))
     with pytest.raises(ValueError):
         registry.register(DataTypeSpec("third", int, "Third", "CustomValue"))
+
+
+def test_internal_timeline_types_are_not_valid_ports():
+    assert DATA_TYPES.require("internal.timeline").port_type is False
+    assert DATA_TYPES.require("internal.chunk_plan").port_type is False
+    with pytest.raises(ValueError, match="未注册的数据类型"):
+        PortDef("timeline", "Timeline", "internal.timeline")

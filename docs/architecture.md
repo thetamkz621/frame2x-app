@@ -73,10 +73,12 @@ Nodes（不依赖 Qt）            内置节点的定义与执行器
 | 对象 | 内容 |
 |---|---|
 | `VideoData` | 路径、宽高、平均/标称帧率、VFR 标记、帧数、时长、是否有音轨、视频/音频编码 |
-| `FrameSequence` | 帧目录、帧率、宽高、帧数、编号规则、是否连续 |
+| `FrameSequence` | 帧目录、帧率、宽高、帧数、编号规则、是否连续；可选 FrameTimeline 与 ChunkPlan |
 | `AudioData` | 音频路径、时长、编码、采样率、声道数 |
 
-节点之间传递数据对象，不传递裸路径。
+节点之间传递数据对象，不传递裸路径。端口类型、缓存 payload 名和预览类别由
+`core/data_types.py` 的统一注册表维护。工作流 v4 还保存稳定 workflow ID、Edge ID、
+node definition version/variant 以及 namespaced metadata/extensions；默认值保持省略。
 
 音频是独立数据流：
 

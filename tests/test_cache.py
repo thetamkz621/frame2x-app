@@ -6,7 +6,14 @@ import shutil
 
 from frame2x.core import cache as cache_module
 from frame2x.core.cache import OutputCache, fingerprint
-from frame2x.core.data import AudioData, FrameSequence, VideoData
+from frame2x.core.data import (
+    AudioData,
+    ChunkPlan,
+    ChunkRef,
+    FrameSequence,
+    FrameTimeline,
+    VideoData,
+)
 from frame2x.core.executor import ExecutionContext, NodeExecutor
 from frame2x.core.graph import WorkflowGraph
 from frame2x.core.registry import (
@@ -418,3 +425,45 @@ def test_definition_version_and_variant_enter_fingerprint(tmp_path):
         definition, params, {}, tmp_path, definition_version=2
     ) != base
     assert fingerprint(definition, params, {}, tmp_path, variant="preview") != base
+
+
+def test_manifest_round_trip_preserves_timeline_and_chunk_plan(tmp_path):
+    cache = OutputCache(tmp_path)
+    definition = make_definition()
+    params = {"quality": 10}
+    frames = make_frames(tmp_path / "chunked-frames", count=6)
+    frames = FrameSequence(
+        directory=frames.directory,
+        fps=frames.fps,
+        width=frames.width,
+        height=frames.height,
+        frame_count=frames.frame_count,
+        pattern=frames.pattern,
+        first_number=frames.first_number,
+        contiguous=frames.contiguous,
+        timeline=FrameTimeline(
+            fps=12.0,
+            frame_times=(0.0, 0.08, 0.17, 0.25, 0.33, 0.42),
+            time_base=0.001,
+            is_vfr=True,
+        ),
+        chunk_plan=ChunkPlan(
+            total_frames=6,
+            overlap=1,
+            chunks=(
+                ChunkRef(0, 0, 3, 1, tmp_path / "chunk-0"),
+                ChunkRef(1, 2, 6, 1, tmp_path / "chunk-1"),
+            ),
+        ),
+    )
+    key = cache.fingerprint(definition, params, {})
+    cache.store(key, definition, params, {}, {"frames": frames})
+
+    loaded = cache.load(key)
+
+    assert loaded is not None
+    restored = loaded["frames"]
+    assert restored.timeline == frames.timeline
+    assert restored.timeline is not None and restored.timeline.is_vfr
+    assert restored.chunk_plan == frames.chunk_plan
+    assert restored.chunk_plan is not None and restored.chunk_plan.covers(6)

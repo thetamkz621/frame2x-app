@@ -134,6 +134,61 @@ class AudioData:
 
 
 @dataclass(frozen=True)
+class FrameTimeline:
+    """Optional frame timing metadata for VFR or incrementally produced frames."""
+
+    fps: float = 0.0
+    frame_times: tuple[float, ...] = ()
+    time_base: float = 0.0
+    is_vfr: bool = False
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "frame_times", tuple(self.frame_times))
+
+    def duration(self) -> float:
+        if len(self.frame_times) >= 2:
+            return max(0.0, self.frame_times[-1] - self.frame_times[0])
+        return 0.0
+
+
+@dataclass(frozen=True)
+class ChunkRef:
+    """One frame range in a chunk plan; end_frame is exclusive."""
+
+    index: int
+    start_frame: int
+    end_frame: int
+    overlap: int = 0
+    directory: Path | None = None
+
+    @property
+    def frame_count(self) -> int:
+        return max(0, self.end_frame - self.start_frame)
+
+
+@dataclass(frozen=True)
+class ChunkPlan:
+    """Typed chunk metadata attached to a frame sequence."""
+
+    total_frames: int = 0
+    overlap: int = 0
+    chunks: tuple[ChunkRef, ...] = ()
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "chunks", tuple(self.chunks))
+
+    def covers(self, frame_count: int) -> bool:
+        if self.total_frames != frame_count or not self.chunks:
+            return False
+        covered = 0
+        for chunk in sorted(self.chunks, key=lambda item: item.start_frame):
+            if chunk.start_frame > covered or chunk.end_frame <= covered:
+                return False
+            covered = max(covered, chunk.end_frame)
+        return covered == frame_count
+
+
+@dataclass(frozen=True)
 class FrameSequence:
     """A numbered image sequence stored in a directory."""
 
@@ -146,6 +201,8 @@ class FrameSequence:
     first_number: int = 1
     contiguous: bool = True
     _paths: tuple[Path, ...] = field(default_factory=tuple, repr=False, compare=False)
+    timeline: FrameTimeline | None = None
+    chunk_plan: ChunkPlan | None = None
 
     def frame_paths(self) -> list[Path]:
         if self._paths:
@@ -175,6 +232,8 @@ class FrameSequence:
             first_number=self.first_number,
             contiguous=self.contiguous,
             _paths=self._paths,
+            timeline=self.timeline,
+            chunk_plan=self.chunk_plan,
         )
 
 

@@ -32,7 +32,7 @@ from .registry import NodeDefinition
 from .settings import DEFAULT_CACHE_LIMIT_BYTES, load_quiet
 
 CACHE_FORMAT = "frame2x.cache"
-CACHE_VERSION = 2  # bumped when the ffconcat writer stopped duplicating the last frame
+CACHE_VERSION = 3  # bumped for timeline/chunk metadata and registry-based payloads
 MANIFEST_NAME = "manifest.json"
 FAILED_NAME = "failed.json"
 FAILED_FORMAT = "frame2x.cache-failure"

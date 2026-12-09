@@ -5,7 +5,14 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from .data import AudioData, FrameSequence, VideoData
+from .data import (
+    AudioData,
+    ChunkPlan,
+    ChunkRef,
+    FrameSequence,
+    FrameTimeline,
+    VideoData,
+)
 
 
 @dataclass(frozen=True)
@@ -17,6 +24,7 @@ class DataTypeSpec:
     label: str
     serialization_id: str = ""
     preview_kind: str = ""
+    port_type: bool = True
 
     def __post_init__(self) -> None:
         if not self.serialization_id:
@@ -69,7 +77,9 @@ class DataTypeRegistry:
         return sorted(self._by_type.values(), key=lambda spec: spec.type_id)
 
     def type_ids(self) -> frozenset[str]:
-        return frozenset(self._by_type)
+        return frozenset(
+            type_id for type_id, spec in self._by_type.items() if spec.port_type
+        )
 
 
 DATA_TYPES = DataTypeRegistry()
@@ -78,3 +88,33 @@ DATA_TYPES.register(
     DataTypeSpec("frame_sequence", FrameSequence, "Frame sequence", "FrameSequence", "frames")
 )
 DATA_TYPES.register(DataTypeSpec("audio", AudioData, "Audio", "AudioData", "audio"))
+DATA_TYPES.register(
+    DataTypeSpec(
+        "internal.timeline",
+        FrameTimeline,
+        "Frame timeline",
+        "FrameTimeline",
+        "timeline",
+        port_type=False,
+    )
+)
+DATA_TYPES.register(
+    DataTypeSpec(
+        "internal.chunk_ref",
+        ChunkRef,
+        "Chunk reference",
+        "ChunkRef",
+        "chunk",
+        port_type=False,
+    )
+)
+DATA_TYPES.register(
+    DataTypeSpec(
+        "internal.chunk_plan",
+        ChunkPlan,
+        "Chunk plan",
+        "ChunkPlan",
+        "chunks",
+        port_type=False,
+    )
+)

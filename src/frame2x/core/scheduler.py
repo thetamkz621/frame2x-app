@@ -279,6 +279,8 @@ class Scheduler:
                 "inputs": {},
                 "definition_version": node.definition_version,
                 "variant": node.variant,
+                "resources": definition.resources.to_dict(),
+                "chunk": None,
             }
             self.hooks.state(node_id, NodeState.QUEUED, tr("等待执行"))
 
@@ -697,6 +699,12 @@ class Scheduler:
                         1, int(context.get("definition_version", 1) or 1)
                     ),
                     variant=str(context.get("variant", "")),
+                    resources=dict(context.get("resources") or {}),
+                    chunk=(
+                        dict(context["chunk"])
+                        if isinstance(context.get("chunk"), dict)
+                        else None
+                    ),
                     parameters=parameters,
                     inputs=inputs,
                     artifacts=artifacts,

@@ -19,7 +19,13 @@ from frame2x.core.history import (
     RunHistory,
     artifact_for_output,
 )
-from frame2x.core.registry import VIDEO, NodeDefinition, NodeRegistry, PortDef
+from frame2x.core.registry import (
+    VIDEO,
+    NodeDefinition,
+    NodeRegistry,
+    PortDef,
+    ResourceSpec,
+)
 from frame2x.core.scheduler import NodeState, Scheduler
 
 
@@ -234,6 +240,7 @@ def build_registry(calls, fail=False) -> NodeRegistry:
             outputs=(PortDef("out", "Out", VIDEO),),
             executor=Exec,
             lifetime="temporary",
+            resources=ResourceSpec(gpu_slots=1),
         )
     )
     return registry
@@ -260,6 +267,8 @@ def test_scheduler_writes_records_with_provenance_and_cache_paths(tmp_path):
     upstream = next(record for record in first.records if record.node_id == "a")
     assert upstream.definition_version == 2
     assert upstream.variant == "preview"
+    assert upstream.resources["gpu_slots"] == 1
+    assert upstream.chunk is None
     downstream = next(record for record in first.records if record.node_id == "b")
     assert downstream.inputs["in"]["node_id"] == "a"
     assert downstream.inputs["in"]["artifact_id"].startswith(report.run_id)
@@ -385,3 +394,34 @@ def test_scheduler_writes_running_history_before_final_save(tmp_path, monkeypatc
     assert states[-1][1] is True
     loaded = HistoryStore(tmp_path).load(report.run_id)
     assert loaded is not None and loaded.state == "succeeded"
+
+
+def test_history_round_trips_resource_and_chunk_metadata(tmp_path):
+    record = ExecutionRecord(
+        node_id="node",
+        node_type="chunked",
+        label="Chunked",
+        state="succeeded",
+        resources={"gpu_slots": 1, "gpu_device": "0"},
+        chunk={"index": 1, "start_frame": 100, "end_frame": 200, "overlap": 1},
+    )
+    history = RunHistory(
+        run_id="chunked-run",
+        state="succeeded",
+        started_at=1.0,
+        ended_at=2.0,
+        records=[record],
+    )
+    store = HistoryStore(tmp_path)
+    store.save(history)
+
+    loaded = store.load("chunked-run")
+
+    assert loaded is not None
+    assert loaded.records[0].resources == {"gpu_slots": 1, "gpu_device": "0"}
+    assert loaded.records[0].chunk == {
+        "index": 1,
+        "start_frame": 100,
+        "end_frame": 200,
+        "overlap": 1,
+    }

@@ -34,7 +34,8 @@ class PortDef:
     section: str = ""
 
     def __post_init__(self) -> None:
-        if self.type != ANY and DATA_TYPES.get(self.type) is None:
+        spec = DATA_TYPES.get(self.type)
+        if self.type != ANY and (spec is None or not spec.port_type):
             raise ValueError(tr("未注册的数据类型: {}", self.type))
 
 

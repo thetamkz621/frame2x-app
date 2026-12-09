@@ -24,9 +24,9 @@ from .registry import NodeDefinition
 from .settings import DEFAULT_MAX_RUNS, load_quiet
 
 HISTORY_FORMAT = "frame2x.history"
-HISTORY_VERSION = 2
+HISTORY_VERSION = 3
 HISTORY_DIRNAME = "history"
-register_format(HISTORY_FORMAT, HISTORY_VERSION, {1: identity}, "执行历史")
+register_format(HISTORY_FORMAT, HISTORY_VERSION, {1: identity, 2: identity}, "执行历史")
 
 AVAILABLE = "available"
 RELEASED = "released"
@@ -134,6 +134,8 @@ class ExecutionRecord:
     cache_key: str = ""
     definition_version: int = 1
     variant: str = ""
+    resources: dict[str, Any] = field(default_factory=dict)
+    chunk: dict[str, Any] | None = None
     parameters: dict[str, Any] = field(default_factory=dict)
     inputs: dict[str, Any] = field(default_factory=dict)
     artifacts: list[ArtifactRecord] = field(default_factory=list)
@@ -151,6 +153,8 @@ class ExecutionRecord:
             "cache_key": self.cache_key,
             "definition_version": self.definition_version,
             "variant": self.variant,
+            "resources": self.resources,
+            "chunk": self.chunk,
             "parameters": self.parameters,
             "inputs": self.inputs,
             "artifacts": [artifact.to_dict() for artifact in self.artifacts],
@@ -170,6 +174,12 @@ class ExecutionRecord:
             cache_key=str(payload.get("cache_key", "")),
             definition_version=max(1, int(payload.get("definition_version", 1) or 1)),
             variant=str(payload.get("variant", "")),
+            resources=dict(payload.get("resources") or {}),
+            chunk=(
+                dict(payload["chunk"])
+                if isinstance(payload.get("chunk"), dict)
+                else None
+            ),
             parameters=dict(payload.get("parameters") or {}),
             inputs=dict(payload.get("inputs") or {}),
             artifacts=[
