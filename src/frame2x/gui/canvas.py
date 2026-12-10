@@ -1915,12 +1915,13 @@ class NodeCanvas(QGraphicsView):
     def update_link(self, scene_pos: QPointF) -> None:
         if self._link is None:
             return
-        self._update_link_path(scene_pos)
         target = self._find_port(scene_pos)
         if target is None:
+            self._update_link_path(scene_pos)
             return
         item, port_id, is_input = target
         if is_input == self._link["is_input"]:
+            self._update_link_path(scene_pos)
             return
         definition = item.definition
         port = (
@@ -1928,16 +1929,31 @@ class NodeCanvas(QGraphicsView):
             if is_input
             else definition.output_port(port_id, item.node.variant)
         )
-        if port is not None and port.type == self._link["type"]:
-            self.status_message.emit(self.tr("松开以连接"), "info")
+        if port is None or port.type != self._link["type"]:
+            self._update_link_path(scene_pos)
+            return
+        center = item.port_center(port_id, is_input)
+        if center is not None:
+            self._update_link_path(item.mapToScene(center))
+        self.status_message.emit(self.tr("松开以连接"), "info")
 
     def _find_port(self, scene_pos: QPointF) -> tuple[NodeItem, str, bool] | None:
+        best: tuple[NodeItem, str, bool] | None = None
+        best_distance = float("inf")
         for item in self.node_items.values():
             local = item.mapFromScene(scene_pos)
             hit = item.port_at(local)
-            if hit is not None:
-                return item, hit[0], hit[1]
-        return None
+            if hit is None:
+                continue
+            center = item.port_center(hit[0], hit[1])
+            if center is None:
+                continue
+            distance = scene_pos - item.mapToScene(center)
+            distance_squared = distance.x() ** 2 + distance.y() ** 2
+            if distance_squared < best_distance:
+                best = (item, hit[0], hit[1])
+                best_distance = distance_squared
+        return best
 
     def finish_link(self, scene_pos: QPointF) -> None:
         if not self._edit_allowed():

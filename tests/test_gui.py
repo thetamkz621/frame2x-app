@@ -474,6 +474,75 @@ def test_invalid_connection_is_rejected(app):
         close_window(window)
 
 
+def test_port_connection_hit_area_selects_the_nearest_port(app):
+    window = MainWindow()
+    try:
+        window.show()
+        app.processEvents()
+        graph = WorkflowGraph()
+        graph.add_node("frame_extract", node_id="split", position=(0, 0))
+        window.canvas.set_graph(graph)
+        app.processEvents()
+        item = window.canvas.node_items["split"]
+        frames = item.port_center("frames", False)
+        audio = item.port_center("audio", False)
+        assert frames is not None and audio is not None
+
+        forgiving = frames + QPointF(16.0, 0.0)
+        assert item.shape().contains(forgiving)
+        assert item.port_at(forgiving) == ("frames", False)
+        viewport_point = window.canvas.mapFromScene(item.mapToScene(forgiving))
+        assert window.canvas.viewport().rect().contains(viewport_point)
+        QTest.mousePress(
+            window.canvas.viewport(),
+            Qt.MouseButton.LeftButton,
+            pos=viewport_point,
+        )
+        assert window.canvas.link_active
+        QTest.mouseRelease(
+            window.canvas.viewport(),
+            Qt.MouseButton.LeftButton,
+            pos=viewport_point,
+        )
+        assert not window.canvas.link_active
+
+        toward_audio = QPointF(frames.x(), frames.y() + 14.0)
+        assert item.port_at(toward_audio) == ("audio", False)
+        assert item.port_at(frames + QPointF(19.0, 0.0)) is None
+    finally:
+        close_window(window)
+
+
+def test_connection_guide_snaps_to_a_nearby_compatible_port(app):
+    window = MainWindow()
+    try:
+        canvas = window.canvas
+        graph = WorkflowGraph()
+        graph.add_node("video_source", node_id="source", position=(0, 0))
+        graph.add_node("frame_extract", node_id="split", position=(400, 0))
+        canvas.set_graph(graph)
+        app.processEvents()
+
+        source = canvas.node_items["source"]
+        split = canvas.node_items["split"]
+        split_center = split.port_center("video", True)
+        assert split_center is not None
+        canvas.begin_link(source, "video", False)
+        assert canvas.link_active
+
+        cursor_scene = split.mapToScene(split_center + QPointF(12.0, 0.0))
+        canvas.update_link(cursor_scene)
+        path = canvas._link_item.path()
+        assert path.pointAtPercent(1.0) == split.mapToScene(split_center)
+
+        free_scene = split.mapToScene(split_center + QPointF(30.0, 0.0))
+        canvas.update_link(free_scene)
+        assert canvas._link_item.path().pointAtPercent(1.0) == free_scene
+        canvas.cancel_link()
+    finally:
+        close_window(window)
+
+
 def test_parameter_edit_marks_node_stale(app):
     window = MainWindow()
     try:

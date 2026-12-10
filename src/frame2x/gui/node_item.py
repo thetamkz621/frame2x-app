@@ -94,6 +94,7 @@ class NodeItem(QGraphicsObject):
     WIDTH = 264.0
     HEADER_H = 30.0
     PORT_ROW = 21.0
+    PORT_HIT_RADIUS = 18.0
     FOOTER_H = 26.0
 
     def __init__(self, node: NodeInstance, definition: NodeDefinition, canvas) -> None:
@@ -655,7 +656,7 @@ class NodeItem(QGraphicsObject):
 
     # ---------------------------------------------------------------- geometry
     def boundingRect(self) -> QRectF:
-        margin = 14.0
+        margin = self.PORT_HIT_RADIUS
         return QRectF(-margin, -margin, self.WIDTH + margin * 2, self._height + margin * 2)
 
     def shape(self) -> QPainterPath:
@@ -668,7 +669,11 @@ class NodeItem(QGraphicsObject):
                 for port in ports:
                     center = self.port_center(port.id, is_input)
                     if center is not None:
-                        path.addEllipse(center, 13.0, 13.0)
+                        path.addEllipse(
+                            center,
+                            self.PORT_HIT_RADIUS,
+                            self.PORT_HIT_RADIUS,
+                        )
         return path
 
     def port_center(self, port_id: str, is_input: bool) -> QPointF | None:
@@ -683,6 +688,8 @@ class NodeItem(QGraphicsObject):
         return None
 
     def port_at(self, pos: QPointF) -> tuple[str, bool] | None:
+        best: tuple[str, bool] | None = None
+        best_distance = self.PORT_HIT_RADIUS
         for section in self._sections:
             layout = self._section_layout[section]
             for is_input in (True, False):
@@ -690,9 +697,11 @@ class NodeItem(QGraphicsObject):
                 for index, port in enumerate(ports):
                     y = layout["section_y"] + 12.0 + index * self.PORT_ROW
                     x = 0.0 if is_input else self.WIDTH
-                    if math.hypot(pos.x() - x, pos.y() - y) <= 12.0:
-                        return port.id, is_input
-        return None
+                    distance = math.hypot(pos.x() - x, pos.y() - y)
+                    if distance <= best_distance:
+                        best = (port.id, is_input)
+                        best_distance = distance
+        return best
 
     # ------------------------------------------------------------------- paint
     def paint(self, painter: QPainter, option, widget=None) -> None:
