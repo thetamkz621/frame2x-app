@@ -1959,6 +1959,74 @@ def test_history_replay_restores_workflow_as_new_copy(app, tmp_path, monkeypatch
         close_window(window)
 
 
+def test_pseudo_rife_output_connects_to_realcugan(app, tmp_path, monkeypatch):
+    from frame2x.core.cache import serialize_data_value
+    from frame2x.core.history import ExecutionRecord, RunHistory
+    from frame2x.core.pseudo import PseudoSnapshot
+    from frame2x.gui import main_window as main_window_module
+
+    monkeypatch.setattr(main_window_module, "default_workspace", lambda: tmp_path)
+    frames_dir = tmp_path / "frames"
+    frames_dir.mkdir()
+    assert QPixmap(4, 4).save(str(frames_dir / "00000001.png"))
+    frames = FrameSequence(
+        directory=frames_dir,
+        fps=24.0,
+        width=4,
+        height=4,
+        frame_count=1,
+        pattern="%08d.png",
+        first_number=1,
+    )
+    graph = WorkflowGraph()
+    graph.add_node("rife", node_id="source")
+    run = RunHistory(
+        run_id="pseudo-rife-run",
+        state="succeeded",
+        started_at=1.0,
+        ended_at=2.0,
+        workflow_id=graph.workflow_id,
+        workflow_revision=1,
+        graph_digest=graph.digest(),
+        workflow_snapshot=graph.to_dict(),
+        execution_snapshot=graph.to_dict(),
+        records=[
+            ExecutionRecord(
+                node_id="source",
+                node_type="rife",
+                label="RIFE",
+                state="succeeded",
+                outputs={
+                    "frames": {
+                        "label": "帧序列",
+                        "type": "frame_sequence",
+                        "optional": False,
+                        "value": serialize_data_value(frames),
+                        "artifact_id": "pseudo-rife-run:source:frames",
+                    }
+                },
+            )
+        ],
+    )
+    snapshot = PseudoSnapshot.from_run(run, "source", workspace=tmp_path)
+    window = MainWindow()
+    try:
+        pseudo_id = window.canvas.add_pseudo_node(snapshot)
+        assert pseudo_id is not None
+        sink_id = window.canvas.add_node("realcugan")
+        assert sink_id is not None
+        error = window.canvas.connect_ports(
+            pseudo_id, "frames", sink_id, "frames"
+        )
+        assert error is None
+        assert any(
+            edge.source_node == pseudo_id and edge.target_node == sink_id
+            for edge in window.canvas.graph.edges
+        )
+    finally:
+        close_window(window)
+
+
 def test_pseudo_node_instantiation_and_pin_lifecycle(app, tmp_path, monkeypatch):
     from frame2x.core.cache import serialize_data_value
     from frame2x.core.data import VideoData

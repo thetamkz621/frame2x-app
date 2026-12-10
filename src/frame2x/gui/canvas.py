@@ -1137,7 +1137,7 @@ class NodeCanvas(QGraphicsView):
             source_port,
             target_node,
             target_port,
-            resolver=self.definition_for,
+            resolver=self.definition_for_node,
         )
         if error:
             self.status_message.emit(error, "warning")

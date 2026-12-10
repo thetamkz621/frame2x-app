@@ -1002,8 +1002,8 @@ def check_connection(
 ) -> str | None:
     """Return an error message when a connection is not allowed.
 
-    resolver lets the canvas supply definitions for editor-only nodes such as
-    the group input/output boundaries.
+    resolver lets the canvas supply an instance-aware definition for dynamic and
+    editor-only nodes such as Pseudo sources and group input/output boundaries.
     """
     source = graph.nodes.get(source_node)
     target = graph.nodes.get(target_node)
@@ -1012,8 +1012,8 @@ def check_connection(
     if source_node == target_node:
         return tr("节点不能连接到自身")
     if resolver is not None:
-        source_def = resolver(source.type)
-        target_def = resolver(target.type)
+        source_def = resolver(source)
+        target_def = resolver(target)
     else:
         source_def = graph.definition_for(
             source.type, registry, source.definition_version, node=source
