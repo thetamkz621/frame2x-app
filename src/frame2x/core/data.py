@@ -9,6 +9,7 @@ the first version: plain files and directories.
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -237,16 +238,102 @@ class FrameSequence:
         )
 
 
-def scan_image_files(directory: str | Path) -> list[Path]:
+@dataclass(frozen=True)
+class ImageItem:
+    """One independent image in an :class:`ImageSet`."""
+
+    path: Path
+    width: int = 0
+    height: int = 0
+    source_name: str = ""
+
+    def __post_init__(self) -> None:
+        path = Path(self.path)
+        object.__setattr__(self, "path", path)
+        object.__setattr__(self, "source_name", self.source_name or path.name)
+
+
+@dataclass(frozen=True)
+class ImageSet:
+    """An ordered collection of independent images without temporal meaning."""
+
+    items: tuple[ImageItem, ...]
+    root: Path | None = None
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "items", tuple(self.items))
+        if self.root is not None:
+            object.__setattr__(self, "root", Path(self.root))
+
+    @classmethod
+    def from_paths(
+        cls,
+        paths: Iterable[str | Path],
+        *,
+        root: str | Path | None = None,
+    ) -> ImageSet:
+        items: list[ImageItem] = []
+        for raw in paths:
+            path = Path(raw).expanduser().resolve()
+            if not path.is_file():
+                raise DataError(tr("图片文件不存在: {}", path))
+            if path.suffix.lower() not in IMAGE_EXTENSIONS:
+                raise DataError(tr("不支持的图片格式: {}", path.suffix))
+            try:
+                width, height = tools.probe_image_size(path)
+            except Exception as exc:
+                raise DataError(tr("无法读取图片尺寸: {} ({})", path, exc)) from exc
+            items.append(
+                ImageItem(
+                    path=path,
+                    width=width,
+                    height=height,
+                    source_name=path.name,
+                )
+            )
+        if not items:
+            raise DataError(tr("图片集为空"))
+        return cls(items=tuple(items), root=root)
+
+    def paths(self) -> tuple[Path, ...]:
+        return tuple(item.path for item in self.items)
+
+    def first(self) -> ImageItem | None:
+        return self.items[0] if self.items else None
+
+    def summary(self) -> str:
+        count = len(self.items)
+        if not self.items:
+            return tr("0 张图片")
+        dimensions = {(item.width, item.height) for item in self.items}
+        if len(dimensions) == 1:
+            width, height = next(iter(dimensions))
+            return tr("{} 张图片 · {}x{}", count, width, height)
+        return tr("{} 张图片 · 尺寸不一", count)
+
+
+def scan_image_files(
+    directory: str | Path,
+    *,
+    recursive: bool = False,
+) -> list[Path]:
     directory = Path(directory)
     if not directory.is_dir():
         return []
     files = [
         p
-        for p in directory.iterdir()
+        for p in (directory.rglob("*") if recursive else directory.iterdir())
         if p.is_file() and p.suffix.lower() in IMAGE_EXTENSIONS
     ]
-    files.sort(key=lambda p: _sort_key(p))
+    if recursive:
+        files.sort(
+            key=lambda path: tuple(
+                _sort_key(Path(part))
+                for part in path.relative_to(directory).parts
+            )
+        )
+    else:
+        files.sort(key=lambda p: _sort_key(p))
     return files
 
 

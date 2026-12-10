@@ -43,6 +43,7 @@ from . import node_text, theme
 from .gpu_selector import GpuSelector
 from .node_combo import NodeComboBox
 from .node_info import NodeInfoPanel, create_node_info
+from .path_list_editor import PathListEditor
 
 
 class NodeItem(QGraphicsObject):
@@ -126,6 +127,10 @@ class NodeItem(QGraphicsObject):
     # ------------------------------------------------------------ parameters
     def _value(self, param: ParamDef):
         value = self.node.parameters.get(param.id, self._defaults.get(param.id, param.default))
+        if param.kind == "path_list":
+            if isinstance(value, (list, tuple)):
+                return tuple(str(item) for item in value)
+            return ()
         if param.kind == "int":
             try:
                 return int(float(str(value)))
@@ -416,6 +421,17 @@ class NodeItem(QGraphicsObject):
             layout.addWidget(edit, 1)
             layout.addWidget(button, 0)
             return row
+
+        if param.kind == "path_list":
+            editor = PathListEditor(
+                self._value(param),
+                file_filter=param.file_filter,
+                dialog_title=node_text.translate(param.label),
+            )
+            editor.value_changed.connect(
+                lambda paths, pid=param.id: self._set_param(pid, tuple(paths))
+            )
+            return editor
 
         if param.multiline:
             text_edit = QPlainTextEdit()

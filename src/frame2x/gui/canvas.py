@@ -606,11 +606,6 @@ class NodeCanvas(QGraphicsView):
                     "idle",
                     self.tr("已隐藏 {} 条不兼容连接").format(hidden),
                 )
-            elif state is None:
-                parameters = self._registry.current_parameters(definition, node)
-                errors = definition.parameter_errors(parameters, node.variant)
-                if errors:
-                    item.set_status("stale", self.tr("参数无效: {}", errors[0]))
         self._rebuild_edges()
         self._boundary_signature = self._endpoint_signature()
 
@@ -2069,7 +2064,7 @@ class NodeCanvas(QGraphicsView):
     @staticmethod
     def _open_value(value) -> bool:
         spec = DATA_TYPES.for_value(value)
-        path = spec.path_of(value) if spec is not None else None
+        path = spec.open_target(value) if spec is not None else None
         if path is None:
             return False
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))

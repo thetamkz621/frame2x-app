@@ -26,7 +26,7 @@ from frame2x import (
     vulkan,
 )
 from frame2x.core.cache import OutputCache
-from frame2x.core.data import FrameSequence, VideoData
+from frame2x.core.data import FrameSequence, ImageItem, ImageSet, VideoData
 from frame2x.core.execution_signature import execution_signatures
 from frame2x.core.graph import (
     GROUP_INPUT_NODE,
@@ -51,6 +51,7 @@ from frame2x.gui.connections_dialog import ConnectionsDialog
 from frame2x.gui.history import HistoryDialog
 from frame2x.gui.main_window import MIN_WINDOW_SIZE, MainWindow
 from frame2x.gui.notices import MAX_CARD_WIDTH, MIN_CARD_WIDTH
+from frame2x.gui.path_list_editor import PathListEditor
 from frame2x.gui.preview import PreviewPanel
 
 
@@ -730,6 +731,131 @@ def test_preview_panel_shows_the_first_frame(app, tmp_path):
         panel.close()
 
 
+def test_preview_panel_shows_image_sets(app, tmp_path):
+    paths = []
+    for name, color in (("first.png", "#336699"), ("second.png", "#996633")):
+        path = tmp_path / name
+        pixmap = QPixmap(24, 16)
+        pixmap.fill(QColor(color))
+        assert pixmap.save(str(path))
+        paths.append(path)
+    images = ImageSet(
+        items=tuple(ImageItem(path, 24, 16, path.name) for path in paths)
+    )
+    panel = PreviewPanel()
+    try:
+        panel.resize(320, 320)
+        panel.show()
+        app.processEvents()
+        panel.show_images("图片输入", images)
+        app.processEvents()
+        assert panel.image.pixmap() is not None
+        assert not panel.image.pixmap().isNull()
+        assert "2 张图片" in panel.detail.text()
+        assert "24x16" in panel.detail.text()
+    finally:
+        panel.close()
+
+
+def test_image_nodes_support_realcugan_and_export_chain(app):
+    window = MainWindow()
+    try:
+        graph = WorkflowGraph()
+        graph.add_node("image_input", node_id="source")
+        upscale = graph.add_node("realcugan", node_id="upscale")
+        upscale.variant = "images"
+        graph.add_node("image_export", node_id="export")
+        window.canvas.set_graph(graph)
+
+        assert window.canvas.connect_ports(
+            "source", "images", "upscale", "images"
+        ) is None
+        assert window.canvas.connect_ports(
+            "upscale", "images", "export", "images"
+        ) is None
+        assert len(window.canvas.edge_items) == 2
+    finally:
+        close_window(window)
+
+
+def test_image_input_node_shows_variant_controls_and_editors(app):
+    window = MainWindow()
+    try:
+        window.show()
+        app.processEvents()
+        node_id = window.canvas.add_node("image_input")
+        app.processEvents()
+        item = window.canvas.node_items[node_id]
+
+        assert item._variant_combo is not None
+        assert "path" in item._param_editors
+
+        window.canvas.set_node_variant(node_id, "queue")
+        app.processEvents()
+        item = window.canvas.node_items[node_id]
+        assert isinstance(item._param_editors["paths"], PathListEditor)
+
+        window.canvas.set_node_variant(node_id, "folder")
+        app.processEvents()
+        item = window.canvas.node_items[node_id]
+        assert "directory" in item._param_editors
+        assert "recursive" in item._param_editors
+    finally:
+        close_window(window)
+
+
+def test_unconfigured_input_nodes_stay_idle_until_run(app):
+    window = MainWindow()
+    try:
+        window.show()
+        app.processEvents()
+        source_ids = [
+            window.canvas.add_node("image_input"),
+            window.canvas.add_node("frame_sequence_source"),
+        ]
+        app.processEvents()
+
+        window.canvas.rebuild()
+        app.processEvents()
+        for node_id in source_ids:
+            item = window.canvas.node_items[node_id]
+            assert item._status == "idle"
+            assert item._message == ""
+
+        rife = next(
+            node
+            for node in window.canvas.graph.nodes.values()
+            if node.type == "rife"
+        )
+        window.canvas.node_items[rife.id]._set_param("multiplier", "4")
+        app.processEvents()
+        for node_id in source_ids:
+            item = window.canvas.node_items[node_id]
+            assert item._status == "idle"
+            assert item._message == ""
+    finally:
+        close_window(window)
+
+
+def test_path_list_editor_emits_reordered_paths(app, tmp_path):
+    first = tmp_path / "one.png"
+    second = tmp_path / "two.png"
+    first.write_bytes(b"one")
+    second.write_bytes(b"two")
+    editor = PathListEditor((str(first), str(second)))
+    emitted = []
+    editor.value_changed.connect(emitted.append)
+    try:
+        item = editor.list_widget.takeItem(1)
+        editor.list_widget.insertItem(0, item)
+        editor._on_files_dropped([])
+
+        assert editor.paths() == (str(second.resolve()), str(first.resolve()))
+        assert emitted[-1] == editor.paths()
+    finally:
+        editor.close()
+
+
 def test_selection_updates_preview(app, tmp_path):
     window = MainWindow()
     try:
@@ -751,7 +877,7 @@ def test_selection_updates_preview(app, tmp_path):
         window.canvas.node_items[source.id].setSelected(True)
         app.processEvents()
         assert window.preview_panel.detail.text() == ""
-        assert "首帧" in window.preview_panel.image.text()
+        assert "预览" in window.preview_panel.image.text()
     finally:
         close_window(window)
 

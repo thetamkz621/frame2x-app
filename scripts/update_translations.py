@@ -722,6 +722,16 @@ def node_text_live() -> set[str]:
             strings.update({param.label, param.placeholder, param.file_filter, param.help})
             for label, _value in param.resolved_choices():
                 strings.add(label)
+        for interface in definition.interfaces:
+            strings.add(interface.label)
+            for port in (*interface.inputs, *interface.outputs):
+                strings.add(port.label)
+            for param in interface.params:
+                strings.update(
+                    {param.label, param.placeholder, param.file_filter, param.help}
+                )
+                for label, _value in param.resolved_choices():
+                    strings.add(label)
     for path in sorted(GROUP_PRESET_DIR.glob("*.json")):
         preset = load_group_preset(path)
         for group in preset.groups:

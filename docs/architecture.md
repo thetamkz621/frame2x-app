@@ -36,7 +36,7 @@ Nodes（不依赖 Qt）            内置节点的定义与执行器
 - `NodeInstance`：节点 ID、类型、画布位置和当前参数值。同一类型可有多个实例。
 - `Edge`：源节点/端口、目标节点/端口，全部使用稳定 ID。
 
-端口类型为 `video`、`frame_sequence`、`audio`。连接要求类型完全一致；每个输入端口
+端口类型为 `video`、`frame_sequence`、`image_set`、`audio`。连接要求类型完全一致；每个输入端口
 最多一条边；连接前检查节点存在、端口存在、类型匹配和无环。
 
 节点组：`WorkflowGraph.groups` 用 `GroupDefinition` 保存可复用子图，包含内部节点、边
@@ -45,7 +45,7 @@ Nodes（不依赖 Qt）            内置节点的定义与执行器
 `WorkflowGraph.definition_for()` 会把推导出的端口当作普通节点定义返回。工作流当前格式
 版本为 5；没有节点组时不写 `groups` 字段。
 
-参数由 `ParamDef` 描述，`kind` 支持 `text`、`path`、`int`、`float`、`choice`、`bool`。
+参数由 `ParamDef` 描述，`kind` 支持 `text`、`path`、`path_list`、`int`、`float`、`choice`、`bool`。
 `choices` 可以是静态元组，也可以是返回元组的函数；后者用于延迟 Vulkan 设备枚举等
 昂贵操作，由 GUI 构建设备下拉框时求值。
 
@@ -74,6 +74,7 @@ Nodes（不依赖 Qt）            内置节点的定义与执行器
 |---|---|
 | `VideoData` | 路径、宽高、平均/标称帧率、VFR 标记、帧数、时长、是否有音轨、视频/音频编码 |
 | `FrameSequence` | 帧目录、帧率、宽高、帧数、编号规则、是否连续；可选 FrameTimeline 与 ChunkPlan |
+| `ImageSet` | 有序独立图片项；每项含路径、宽高和源文件名，可选统一输出根目录；无 FPS 或时间语义 |
 | `AudioData` | 音频路径、时长、编码、采样率、声道数 |
 
 节点之间传递数据对象，不传递裸路径。端口类型、缓存 payload 名和预览类别由
@@ -86,12 +87,17 @@ node definition version/variant 以及 namespaced metadata/extensions；默认�
 音频是独立数据流：
 
 - 「视频拆分」输出 `FrameSequence` 和 `AudioData` 两个产物；无音轨时音频输出为 `None`。
-- RIFE 和 Real-CUGAN 只处理帧序列。
+- RIFE 只处理帧序列；Real-CUGAN 可处理帧序列或图片集，图片集中每张图独立处理。
 - 「视频编码」支持 FrameSequence 或 Video 两种输入模式，并可接收独立 `AudioData`；音频默认 copy，也可 AAC 重编码。
 - 拆分使用 `start` / `duration` 裁剪时，帧与音频使用相同范围。
 
 `FrameSequence` 扫描时识别文件编号是否连续：连续时编码使用 FFmpeg image2 输入，
 否则写入 `ffconcat` 列表回退。
+
+`ImageSet` 只表示一批互不关联的图片。单张图片是只有一项的图片集；文件队列保持显式
+顺序和重复项，文件夹模式使用稳定的自然排序。Real-CUGAN 在运行时按顺序暂存到临时
+目录并要求输入输出数量一致；图片导出默认使用 `000001_原名.<ext>`，关闭序号后若重名
+则自动追加 `_1`、`_2`。图片输入引用源文件，只有超分临时输入和最终导出会复制文件。
 
 ## 4. 执行引擎
 
@@ -132,8 +138,9 @@ node definition version/variant 以及 namespaced metadata/extensions；默认�
 默认清理未提交的半成品，设置 `FRAME2X_RETAIN_PARTIAL=1` 可保留用于调试。
 跳过节点不会触发失败传播，但其下游因缺少输出而标记为 blocked。
 
-输出缓存以节点类型、有效参数、输入文件状态、上游缓存键、程序版本和节点声明的外部
-程序指纹（`NodeDefinition.tools`）计算 SHA-256 键。清单记录参数、输入键和类型化输出；
+输出缓存以节点类型、有效参数、输入文件状态、上游缓存键、程序版本、节点声明的外部
+程序指纹（`NodeDefinition.tools`）及可选源文件树签名（`NodeDefinition.cache_signature`）
+计算 SHA-256 键。清单记录参数、输入键和类型化输出；图片集会记录全部文件状态；
 读取时要求清单格式/版本匹配、每个产物仍存在且大小与修改时间未变，否则视为未命中。
 临时节点的产物先写入 `cache/<key>/products/.stage-<id>/`，提交成功后才由 manifest
 引用；失败或取消只清理未提交的 stage，不会覆盖旧缓存结果。清理 `runs/` 不影响缓存；
@@ -223,9 +230,12 @@ persistent / manual 输出与 `cache/` 不受影响；「文件 → 清理旧的
 | 节点 | 输入 | 输出 | 说明 |
 |---|---|---|---|
 | 视频输入 | 无 | Video | ffprobe 读取元信息，不复制文件 |
+| 帧序列输入 | 无 | FrameSequence | 扫描磁盘目录并赋予统一 FPS；引用源文件 |
+| 图片输入 | 无 | ImageSet | 单张、有序文件队列或目录扫描；支持递归和拖放排序 |
 | 视频拆分 | Video | FrameSequence + Audio | FFmpeg 解码帧序列并复制音轨；VFR 默认按标称帧率转 CFR |
 | RIFE 插帧 | FrameSequence | FrameSequence | 2x/4x；4x 为两遍 2x（中间遍固定 PNG）；输出图片格式、线程分配默认自动 |
-| Real-CUGAN 超分 | FrameSequence | FrameSequence | 倍率和降噪选项按模型目录实际文件动态列出；输出图片格式、tile、接缝修正、TTA、线程分配 |
+| Real-CUGAN 超分 | FrameSequence 或 ImageSet | 对应输入类型 | 图片集按队列顺序暂存后单次处理；现有倍率、降噪、GPU 等参数共用 |
+| 图片导出 | ImageSet | ImageSet | 写持久目录；默认六位序号加原名，同名自动追加编号 |
 | 视频编码 | FrameSequence 或 Video + 可选 Audio | Video | 输入模式可变；帧序列走 image2/concat，Video 直接转码；音频默认 copy |
 
 「线程分配」留空时按工具分别推导。RIFE 的瓶颈在保存（图片编码）阶段：加载线程按核数取
@@ -291,10 +301,13 @@ libx264 与 10-bit 组合会在执行前拒绝。MP4/MOV 输出且音轨编码�
   并把不再生效的结构化参数置灰。
 - 节点可声明 `sections`，将端口和参数纵向分组；视频编码节点将音频端口和音频参数
   放在视频参数下方。
-- 节点可用 `NodeInterface` 声明多个输入模式；视频编码当前提供 FrameSequence / Video
-  两种模式。模式切换时旧连接保留为 disabled edge，图执行只使用 active edge。
+- 节点可用 `NodeInterface` 声明多个输入模式；视频编码提供 FrameSequence / Video，
+  Real-CUGAN 提供 FrameSequence / ImageSet。模式切换时旧连接保留为 disabled edge，
+  图执行只使用 active edge。
+- `path_list` 参数在节点内提供多选添加、删除和拖放排序；图片队列的列表顺序就是
+  Real-CUGAN 处理和图片导出的顺序。
 - 视频输入节点内嵌信息面板，选择文件后即时显示元信息；无法解析时路径框和面板标红。
-- 右侧「预览」坞显示选中节点输出帧序列的首帧预览缩略图与帧数/分辨率/帧率；组节点会
+- 右侧「预览」坞显示选中节点输出帧序列的首帧或图片集首图的缩略图与尺寸信息；组节点会
   解析到内部产生帧序列的节点。组编辑中会把「根 → 外层实例 → 内层实例」的 id 链拼成
   展开后的节点 id，因此可以预览上次运行留下的内部产物。没有帧序列输出时显示提示。
 - 提示分两类：状态栏左侧常驻显示当前上下文的键位/操作提示，不会被临时消息覆盖；

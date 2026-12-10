@@ -1,4 +1,4 @@
-"""Frame preview dock: shows the first frame of the selected node's output."""
+"""Preview dock for the first frame or image in a selected node output."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import QLabel, QSizePolicy, QVBoxLayout, QWidget
 
-from ..core.data import FrameSequence
+from ..core.data import FrameSequence, ImageSet
 from . import theme
 
 
@@ -103,6 +103,15 @@ class PreviewPanel(QWidget):
                 frames.frame_count, frames.width, frames.height, frames.fps
             )
         )
+
+    def show_images(self, label: str, images: ImageSet) -> None:
+        first = images.first()
+        pixmap = QPixmap(str(first.path)) if first is not None else QPixmap()
+        if pixmap.isNull():
+            self.show_message(self.tr("首张图片文件无法读取"))
+            return
+        self.image.set_source(pixmap)
+        self.detail.setText(images.summary())
 
     def clear(self) -> None:
         self.show_message("")

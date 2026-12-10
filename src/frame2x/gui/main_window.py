@@ -636,16 +636,15 @@ class MainWindow(QMainWindow):
         item = selected[0]
         output_id = self.canvas.expanded_node_id(item.node.id)
         outputs = self.canvas.available_outputs(output_id)
-        frames = next(
-            (
-                value
-                for value in outputs.values()
-                if (spec := DATA_TYPES.for_value(value)) is not None
-                and spec.preview_kind == "frames"
-            ),
-            None,
-        )
-        if frames is None:
+        preview_value = None
+        preview_kind = ""
+        for value in outputs.values():
+            spec = DATA_TYPES.for_value(value)
+            if spec is not None and spec.preview_kind in {"frames", "images"}:
+                preview_value = value
+                preview_kind = spec.preview_kind
+                break
+        if preview_value is None:
             group = self.canvas.root_graph.groups.get(item.node.type)
             if group is not None:
                 for port in group.outputs:
@@ -658,16 +657,23 @@ class MainWindow(QMainWindow):
                         else None
                     )
                     spec = DATA_TYPES.for_value(value)
-                    if spec is not None and spec.preview_kind == "frames":
-                        frames = value
+                    if spec is not None and spec.preview_kind in {
+                        "frames",
+                        "images",
+                    }:
+                        preview_value = value
+                        preview_kind = spec.preview_kind
                         break
-        if frames is None:
+        if preview_value is None:
             message = self.tr("该节点暂不支持预览") if outputs else self.tr(
-                "运行该节点以显示首帧预览"
+                "运行该节点以显示预览"
             )
             self.preview_panel.show_message(message)
             return
-        self.preview_panel.show_frames(item.definition.label, frames)
+        if preview_kind == "images":
+            self.preview_panel.show_images(item.definition.label, preview_value)
+        else:
+            self.preview_panel.show_frames(item.definition.label, preview_value)
 
     def _on_context_changed(self, breadcrumb: str) -> None:
         self._update_hint()

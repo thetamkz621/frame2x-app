@@ -8,7 +8,7 @@ import pytest
 
 from frame2x.core.artifacts import cleanup_old_runs
 from frame2x.core.cache import OutputCache, serialize_data_value
-from frame2x.core.data import VideoData
+from frame2x.core.data import ImageItem, ImageSet, VideoData
 from frame2x.core.executor import ExecutionContext, NodeExecutor
 from frame2x.core.graph import (
     GROUP_OUTPUT_NODE,
@@ -190,6 +190,57 @@ def test_missing_pseudo_artifact_fails_without_running_sources(tmp_path):
     report = Scheduler(workspace=tmp_path).run(graph)
     assert report.records["history"].state is NodeState.FAILED
     assert "不可用" in report.records["history"].message
+
+
+def test_image_set_history_output_can_become_a_pseudo_node(tmp_path):
+    output = tmp_path / "images"
+    output.mkdir()
+    first = output / "000001.png"
+    second = output / "000002.png"
+    first.write_bytes(b"one")
+    second.write_bytes(b"two")
+    images = ImageSet(
+        items=(
+            ImageItem(first, 8, 8, "one.png"),
+            ImageItem(second, 8, 8, "two.png"),
+        ),
+        root=output,
+    )
+    graph = WorkflowGraph()
+    node = graph.add_node("realcugan", node_id="upscale")
+    node.variant = "images"
+    run = RunHistory(
+        run_id="image-run",
+        state="succeeded",
+        started_at=1.0,
+        ended_at=2.0,
+        workflow_id=graph.workflow_id,
+        workflow_revision=1,
+        graph_digest=graph.digest(),
+        workflow_snapshot=graph.to_dict(),
+        execution_snapshot=graph.to_dict(),
+        records=[
+            ExecutionRecord(
+                node_id="upscale",
+                node_type="realcugan",
+                label="Real-CUGAN",
+                state="succeeded",
+                outputs={
+                    "images": {
+                        "label": "图片集",
+                        "type": "image_set",
+                        "optional": False,
+                        "value": serialize_data_value(images),
+                    }
+                },
+            )
+        ],
+    )
+
+    snapshot = PseudoSnapshot.from_run(run, "upscale", workspace=tmp_path)
+
+    assert snapshot.outputs[0].path == output.resolve()
+    assert snapshot.output_values()["images"] == images
 
 
 def test_pseudo_pins_protect_cache_and_run_cleanup(tmp_path):

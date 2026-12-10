@@ -2,11 +2,19 @@
 
 from __future__ import annotations
 
+import os
 import re
+import shutil
 from pathlib import Path
 
 from .. import tools
-from ..core.data import FrameSequence, scan_frames
+from ..core.data import (
+    FrameSequence,
+    ImageItem,
+    ImageSet,
+    scan_frames,
+    scan_image_files,
+)
 from ..core.executor import (
     ExecutionContext,
     ExecutionError,
@@ -17,8 +25,10 @@ from ..core.executor import (
 from ..core.i18n import tr
 from ..core.registry import (
     FRAME_SEQUENCE,
+    IMAGE_SET,
     REGISTRY,
     NodeDefinition,
+    NodeInterface,
     ParamDef,
     PortDef,
     ResourceSpec,
@@ -122,12 +132,21 @@ class RealCuganExecutor(NodeExecutor):
     gpu = True
 
     def run(self, node, parameters: dict, inputs: dict, ctx: ExecutionContext) -> dict:
-        frames: FrameSequence = inputs["frames"]
+        frames: FrameSequence | None = inputs.get("frames")
+        images: ImageSet | None = inputs.get("images")
+        if frames is None and images is None:
+            raise ExecutionError(tr("Real-CUGAN 缺少帧序列或图片集输入"))
         binary = tools.require_binary("realcugan", "Real-CUGAN (realcugan-ncnn-vulkan)")
         model = as_str(parameters.get("model"))
         if not model:
             raise ExecutionError(tr("没有找到 Real-CUGAN 模型，请把 models-* 目录放到程序同级目录"))
-        model_path = require_directory(model, tr("Real-CUGAN 模型目录"))
+        model_path = require_directory(model, tr("Real-CUGAN 模型目录")).resolve()
+        try:
+            model_arg = os.path.relpath(model_path, Path(binary).resolve().parent)
+        except ValueError:
+            # Windows does not support relpath across drives; keep the model
+            # path unchanged and let the tool report a clearer startup error.
+            model_arg = str(model_path)
         scale = as_int(parameters.get("scale"), 2)
         denoise = as_int(parameters.get("denoise"), -1)
         tile = max(0, as_int(parameters.get("tile"), 0))
@@ -191,11 +210,35 @@ class RealCuganExecutor(NodeExecutor):
                     )
                 )
 
+        if frames is not None:
+            input_dir = frames.directory
+            source_items: tuple[ImageItem, ...] = ()
+            item_count = frames.frame_count
+            input_desc = tr(
+                "{} 帧 ({}x{})", frames.frame_count, frames.width, frames.height
+            )
+        else:
+            assert images is not None
+            source_items = images.items
+            item_count = len(source_items)
+            if item_count == 0:
+                raise ExecutionError(tr("Real-CUGAN 图片集为空"))
+            input_dir = ctx.fresh_dir("input")
+            for index, item in enumerate(source_items, start=1):
+                ctx.check_cancel()
+                target = input_dir / f"{index:06d}{item.path.suffix.lower()}"
+                try:
+                    shutil.copy2(item.path, target)
+                except OSError as exc:
+                    raise ExecutionError(
+                        tr("无法读取图片 {}: {}", item.path, exc)
+                    ) from exc
+            input_desc = tr("{} 张图片", item_count)
         output_dir = ctx.fresh_dir("out")
         cmd = [
             str(binary),
             "-i",
-            str(frames.directory),
+            str(input_dir),
             "-o",
             str(output_dir),
             "-s",
@@ -209,7 +252,7 @@ class RealCuganExecutor(NodeExecutor):
             "-j",
             jobs,
             "-m",
-            str(model_path),
+            model_arg,
             "-f",
             image_format,
             *gpu,
@@ -219,20 +262,16 @@ class RealCuganExecutor(NodeExecutor):
             cmd.append("-x")
         ctx.log(
             tr(
-                "Real-CUGAN: {} 帧 ({}x{})，{}x，降噪 {}，模型 {}",
-                frames.frame_count,
-                frames.width,
-                frames.height,
+                "Real-CUGAN: {}，{}x，降噪 {}，模型 {}",
+                input_desc,
                 scale,
                 denoise,
                 model_path.name,
             )
         )
         describe = lambda done, total: f"[{done}/{total}]"
-        progress = NcnnProgress(
-            ctx, frames.frame_count, describe=describe
-        )
-        ctx.progress(0.0, describe(0, frames.frame_count))
+        progress = NcnnProgress(ctx, item_count, describe=describe)
+        ctx.progress(0.0, describe(0, item_count))
         result = run_process(
             cmd,
             ctx,
@@ -248,18 +287,44 @@ class RealCuganExecutor(NodeExecutor):
                 )
             )
 
-        upscaled = scan_frames(output_dir, frames.fps)
-        if upscaled.frame_count != frames.frame_count:
-            ctx.log(
+        if frames is not None:
+            upscaled = scan_frames(output_dir, frames.fps)
+            if upscaled.frame_count != frames.frame_count:
+                ctx.log(
+                    tr(
+                        "警告: 输入 {} 帧，输出 {} 帧",
+                        frames.frame_count,
+                        upscaled.frame_count,
+                    )
+                )
+            ctx.progress(1.0)
+            ctx.log(tr("Real-CUGAN 完成: {} → {}", upscaled.summary(), output_dir))
+            return {"frames": upscaled}
+
+        outputs = scan_image_files(output_dir)
+        if len(outputs) != item_count:
+            raise ExecutionError(
                 tr(
-                    "警告: 输入 {} 帧，输出 {} 帧",
-                    frames.frame_count,
-                    upscaled.frame_count,
+                    "Real-CUGAN 图片数量不一致：输入 {}，输出 {}",
+                    item_count,
+                    len(outputs),
                 )
             )
+        result = ImageSet(
+            items=tuple(
+                ImageItem(
+                    path=path,
+                    width=source.width * scale,
+                    height=source.height * scale,
+                    source_name=source.source_name,
+                )
+                for source, path in zip(source_items, outputs, strict=True)
+            ),
+            root=output_dir,
+        )
         ctx.progress(1.0)
-        ctx.log(tr("Real-CUGAN 完成: {} → {}", upscaled.summary(), output_dir))
-        return {"frames": upscaled}
+        ctx.log(tr("Real-CUGAN 完成: {} → {}", result.summary(), output_dir))
+        return {"images": result}
 
 
 REGISTRY.register(
@@ -267,9 +332,24 @@ REGISTRY.register(
         type="realcugan",
         label="Real-CUGAN",
         category="超分",
-        description="使用 realcugan-ncnn-vulkan 对帧序列进行超分辨率。",
+        description="使用 realcugan-ncnn-vulkan 对帧序列或图片集进行超分辨率。",
         inputs=(PortDef("frames", "帧序列", FRAME_SEQUENCE),),
         outputs=(PortDef("frames", "帧序列", FRAME_SEQUENCE),),
+        interfaces=(
+            NodeInterface(
+                id="frames",
+                label="帧序列",
+                inputs=(PortDef("frames", "帧序列", FRAME_SEQUENCE),),
+                outputs=(PortDef("frames", "帧序列", FRAME_SEQUENCE),),
+            ),
+            NodeInterface(
+                id="images",
+                label="图片集",
+                inputs=(PortDef("images", "图片集", IMAGE_SET),),
+                outputs=(PortDef("images", "图片集", IMAGE_SET),),
+            ),
+        ),
+        default_interface="frames",
         params=(
             ParamDef(
                 id="scale",

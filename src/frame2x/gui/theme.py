@@ -70,6 +70,7 @@ _THEMES: dict[str, dict] = {
         "ports": {
             "video": "#c58bd8",
             "frame_sequence": "#5fc4b4",
+            "image_set": "#d19a66",
             "audio": "#e5c07b",
             "any": "#9aa1a9",
         },
@@ -142,6 +143,7 @@ _THEMES: dict[str, dict] = {
         "ports": {
             "video": "#8e44ad",
             "frame_sequence": "#0f8a7a",
+            "image_set": "#b45309",
             "audio": "#a86b00",
             "any": "#707780",
         },

@@ -13,6 +13,8 @@ from .data import (
     ChunkRef,
     FrameSequence,
     FrameTimeline,
+    ImageItem,
+    ImageSet,
     VideoData,
     scan_image_files,
 )
@@ -33,6 +35,8 @@ class DataTypeSpec:
     is_directory: bool = False
     artifact_kind: str = ""
     present: Callable[[Any], bool] | None = None
+    paths_of: Callable[[Any], tuple[Path, ...]] | None = None
+    open_path: Callable[[Any], Path | None] | None = None
 
     def __post_init__(self) -> None:
         if not self.color_key:
@@ -57,6 +61,17 @@ class DataTypeSpec:
         if path is None:
             return True
         return path.is_dir() if self.is_directory else path.is_file()
+
+    def all_paths(self, value: Any) -> tuple[Path, ...]:
+        if self.paths_of is not None:
+            return tuple(self.paths_of(value))
+        path = self.path_of(value)
+        return (path,) if path is not None else ()
+
+    def open_target(self, value: Any) -> Path | None:
+        if self.open_path is not None:
+            return self.open_path(value)
+        return self.path_of(value)
 
     @staticmethod
     def summary_of(value: Any) -> str:
@@ -127,6 +142,10 @@ def _frames_present(value: FrameSequence) -> bool:
     return first.is_file() and last.is_file()
 
 
+def _images_present(value: ImageSet) -> bool:
+    return bool(value.items) and all(item.path.is_file() for item in value.items)
+
+
 DATA_TYPES = DataTypeRegistry()
 DATA_TYPES.register(
     DataTypeSpec(
@@ -138,6 +157,37 @@ DATA_TYPES.register(
         color_key="video",
         path_field="path",
         artifact_kind="video",
+    )
+)
+DATA_TYPES.register(
+    DataTypeSpec(
+        "internal.image_item",
+        ImageItem,
+        "Image item",
+        "ImageItem",
+        "image",
+        port_type=False,
+        path_field="path",
+        artifact_kind="",
+    )
+)
+DATA_TYPES.register(
+    DataTypeSpec(
+        "image_set",
+        ImageSet,
+        "Image set",
+        "ImageSet",
+        "images",
+        color_key="image_set",
+        path_field="root",
+        is_directory=True,
+        artifact_kind="image_set",
+        present=_images_present,
+        paths_of=lambda value: value.paths(),
+        open_path=lambda value: (
+            value.root
+            or (value.first().path.parent if value.first() is not None else None)
+        ),
     )
 )
 DATA_TYPES.register(

@@ -26,7 +26,6 @@ from typing import Any
 
 from .. import __version__ as APP_VERSION
 from .. import tools
-from .data import AudioData, FrameSequence, VideoData
 from .data_types import DATA_TYPES
 from .i18n import tr
 from .registry import NodeDefinition
@@ -92,15 +91,26 @@ def parameter_signature(
     different keys and the cache would never hit.
     """
     workspace = Path(workspace)
-    signature: dict[str, dict] = {}
+    signature: dict[str, Any] = {}
     for param in definition.params:
-        if param.kind not in {"path", "choice"}:
+        if param.kind not in {"path", "path_list", "choice"}:
             continue
         if not param.affects_cache:
             continue
         if param.kind == "path" and param.path_mode == "save_file":
             continue
         value = parameters.get(param.id)
+        if param.kind == "path_list":
+            values = value if isinstance(value, (list, tuple)) else ()
+            stats = [
+                stat
+                for item in values
+                if str(item).strip()
+                and (stat := _stat_signature(_resolve(item, workspace))) is not None
+            ]
+            if stats:
+                signature[param.id] = stats
+            continue
         if not isinstance(value, (str, os.PathLike)) or not str(value):
             continue
         stat = _stat_signature(_resolve(value, workspace))
@@ -170,6 +180,10 @@ def fingerprint(
             payload["interface_digest"] = interface_digest
     if variant:
         payload["variant"] = variant
+    if definition.cache_signature is not None:
+        payload["source_signature"] = _json_value(
+            definition.cache_signature(parameters, Path(workspace))
+        )
     encoded = json.dumps(
         payload, sort_keys=True, ensure_ascii=False, separators=(",", ":"), default=str
     )
@@ -216,24 +230,28 @@ def deserialize_data_value(payload: Any) -> Any:
     return {key: deserialize_data_value(item) for key, item in payload.items()}
 
 
-def _artefact_snapshot(outputs: dict) -> dict[str, dict]:
+def _artefact_snapshot(outputs: dict) -> dict[str, dict | list[dict]]:
     """Record the on-disk identity of every output artefact.
 
     The manifest is only a hit while those files are unchanged: a shared
     destination (for example the encode output path) can be overwritten by a
     later run with different parameters.
     """
-    snapshot: dict[str, dict] = {}
+    snapshot: dict[str, dict | list[dict]] = {}
     for name, value in outputs.items():
-        if isinstance(value, (VideoData, AudioData)):
-            path = value.path
-        elif isinstance(value, FrameSequence):
-            path = value.directory
-        else:
+        spec = DATA_TYPES.for_value(value)
+        if spec is None:
             continue
-        stat = _stat_signature(Path(path))
-        if stat is not None:
-            snapshot[name] = stat
+        paths = spec.all_paths(value)
+        stats = [
+            signature
+            for path in paths
+            if (signature := _stat_signature(Path(path))) is not None
+        ]
+        if len(stats) == 1:
+            snapshot[name] = stats[0]
+        elif stats:
+            snapshot[name] = stats
     return snapshot
 
 
@@ -494,8 +512,17 @@ class OutputCache:
         recorded = data.get("artefacts") or {}
         if not isinstance(recorded, dict):
             return None
-        for stat in recorded.values():
-            if not isinstance(stat, dict) or _stat_signature(Path(stat.get("path", ""))) != stat:
+        for recorded_value in recorded.values():
+            values = (
+                recorded_value
+                if isinstance(recorded_value, list)
+                else [recorded_value]
+            )
+            if any(
+                not isinstance(stat, dict)
+                or _stat_signature(Path(stat.get("path", ""))) != stat
+                for stat in values
+            ):
                 return None
         return outputs
 

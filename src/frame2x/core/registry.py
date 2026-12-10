@@ -12,6 +12,7 @@ import json
 import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from .data_types import DATA_TYPES
@@ -20,6 +21,7 @@ from .i18n import tr
 # Port types. Only exact matches are connectable in the first version.
 VIDEO = "video"
 FRAME_SEQUENCE = "frame_sequence"
+IMAGE_SET = "image_set"
 AUDIO = "audio"
 # Editor-only placeholder for a group endpoint whose type is not determined
 # yet. Never appears outside a group definition.
@@ -51,7 +53,8 @@ ParamValidator = Callable[[Any, dict[str, Any]], str | None]
 class ParamDef:
     id: str
     label: str
-    kind: str = "text"  # text | path | int | float | choice | multi_choice | bool
+    # text | path | path_list | int | float | choice | multi_choice | bool
+    kind: str = "text"
     default: Any = ""
     # A callable defers expensive probing (for example Vulkan device
     # enumeration) until a GUI actually builds the combo box.
@@ -99,6 +102,13 @@ class ParamDef:
         errors: list[str] = []
         text = "" if value is None else str(value)
         label = tr(self.label)
+        if self.kind == "path_list":
+            paths = value if isinstance(value, (list, tuple)) else ()
+            if self.required and not paths:
+                errors.append(tr("参数「{}」不能为空", label))
+            if any(not str(path).strip() for path in paths):
+                errors.append(tr("参数「{}」包含空路径", label))
+            return errors
         if self.required and not text.strip():
             errors.append(tr("参数「{}」不能为空", label))
         if self.kind in {"int", "float"} and text.strip():
@@ -235,6 +245,8 @@ class NodeDefinition:
     template_builder: Callable[[dict[str, Any], set[str]], str] | None = None
     # Parameter ids that stay editable while template mode is active.
     template_active_params: tuple[str, ...] = ()
+    # Source nodes use this to include external file trees in their cache key.
+    cache_signature: Callable[[dict[str, Any], Path], Any] | None = None
 
     def interface(self, interface_id: str | None = None) -> NodeInterface:
         if not self.interfaces:
@@ -260,7 +272,7 @@ class NodeDefinition:
         interface = self.interface(interface_id)
         if not self.interfaces or not interface.params:
             return self.params
-        seen = {param.id for param in interface.params}
+        seen = {param.id for param in self.params}
         return tuple(self.params) + tuple(
             param for param in interface.params if param.id not in seen
         )
@@ -514,6 +526,12 @@ class NodeRegistry:
                 allowed = [v for _, v in static_choices]
                 if value not in allowed:
                     value = allowed[0]
+            elif param.kind == "path_list":
+                value = (
+                    tuple(str(item) for item in value)
+                    if isinstance(value, (list, tuple))
+                    else ()
+                )
             values[param.id] = value
         return values
 

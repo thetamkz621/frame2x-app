@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "frame2x-app"
 dynamic = ["version"]
-description = "Node-based video frame interpolation / upscaling workbench"
+description = "Node-based video and image processing workbench"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
