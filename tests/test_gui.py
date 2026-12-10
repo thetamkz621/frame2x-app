@@ -82,6 +82,21 @@ def close_window(window) -> None:
     QCoreApplication.processEvents()
 
 
+def send_wheel(canvas, position: QPoint, delta_y: int = -120) -> None:
+    event = QWheelEvent(
+        QPointF(position),
+        QPointF(canvas.viewport().mapToGlobal(position)),
+        QPoint(),
+        QPoint(0, delta_y),
+        Qt.MouseButton.NoButton,
+        Qt.KeyboardModifier.NoModifier,
+        Qt.ScrollPhase.ScrollUpdate,
+        False,
+    )
+    QApplication.sendEvent(canvas.viewport(), event)
+    QApplication.processEvents()
+
+
 @pytest.fixture(scope="module")
 def app():
     instance = QApplication.instance()
@@ -2160,6 +2175,89 @@ def test_wheel_over_the_multi_gpu_list_scrolls_instead_of_zooming(app, monkeypat
 
         assert window.canvas.transform().m11() == pytest.approx(scale)
         assert bar.value() > 0
+    finally:
+        close_window(window)
+
+
+def test_focused_node_input_blocks_zoom_until_focus_clears(app):
+    window = MainWindow()
+    try:
+        window.resize(1400, 900)
+        window.show()
+        window.canvas.fit_view()
+        app.processEvents()
+
+        encode = next(
+            node
+            for node in window.canvas.graph.nodes.values()
+            if node.type == "encode_video"
+        )
+        item = window.canvas.node_items[encode.id]
+        editor = item.param_editor("extra_args")
+        assert editor is not None
+        proxy = next(
+            proxy
+            for proxy in item._param_proxies
+            if proxy.widget() is not None
+            and (
+                proxy.widget() is editor
+                or proxy.widget().isAncestorOf(editor)
+            )
+        )
+        window.canvas.scene().setFocusItem(proxy)
+        editor.setFocus()
+        app.processEvents()
+
+        position = QPoint(5, 5)
+        scale = window.canvas.transform().m11()
+        send_wheel(window.canvas, position)
+        assert window.canvas.transform().m11() == pytest.approx(scale)
+
+        window.canvas.scene().setFocusItem(None)
+        window.canvas.setFocus()
+        app.processEvents()
+        send_wheel(window.canvas, position)
+        assert window.canvas.transform().m11() != pytest.approx(scale)
+    finally:
+        close_window(window)
+
+
+def test_open_node_popup_blocks_zoom_but_still_receives_wheel(app):
+    window = MainWindow()
+    try:
+        window.resize(1400, 900)
+        window.show()
+        window.canvas.fit_view()
+        app.processEvents()
+
+        split = next(
+            node
+            for node in window.canvas.graph.nodes.values()
+            if node.type == "frame_extract"
+        )
+        combo = window.canvas.node_items[split.id].param_editor("vfr_policy")
+        assert combo is not None
+        combo.showPopup()
+        app.processEvents()
+        assert window.canvas._active_popup is combo
+
+        scale = window.canvas.transform().m11()
+        send_wheel(window.canvas, QPoint(5, 5))
+        assert window.canvas.transform().m11() == pytest.approx(scale)
+
+        popup = combo._popup_proxy
+        assert popup is not None
+        popup_point = window.canvas.mapFromScene(
+            popup.sceneBoundingRect().center()
+        )
+        send_wheel(window.canvas, popup_point)
+        assert window.canvas.transform().m11() == pytest.approx(scale)
+
+        combo.hidePopup()
+        app.processEvents()
+        assert window.canvas._active_popup is None
+        send_wheel(window.canvas, QPoint(5, 5))
+        assert window.canvas.transform().m11() != pytest.approx(scale)
     finally:
         close_window(window)
 

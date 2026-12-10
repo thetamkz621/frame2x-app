@@ -28,14 +28,16 @@ from PySide6.QtGui import (
     QUndoStack,
 )
 from PySide6.QtWidgets import (
+    QAbstractScrollArea,
+    QAbstractSpinBox,
     QApplication,
+    QComboBox,
     QFrame,
     QGraphicsPathItem,
     QGraphicsProxyWidget,
     QGraphicsView,
+    QLineEdit,
     QMenu,
-    QPlainTextEdit,
-    QScrollArea,
 )
 
 from ..core.clipboard import (
@@ -119,6 +121,7 @@ class NodeCanvas(QGraphicsView):
         self._link: dict | None = None
         self._link_item: QGraphicsPathItem | None = None
         self._link_start = QPointF()
+        self._active_popup = None
         self._panning = False
         self._pan_origin = QPointF()
         self.undo_stack = QUndoStack(self)
@@ -203,6 +206,12 @@ class NodeCanvas(QGraphicsView):
         self._snap_enabled = bool(enabled)
         if not self._snap_enabled:
             self.clear_snap_guides()
+
+    def set_popup_active(self, source, active: bool) -> None:
+        if active:
+            self._active_popup = source
+        elif self._active_popup is source:
+            self._active_popup = None
 
     def set_run_locked(self, locked: bool) -> None:
         """Switch the canvas between editable and run-time read-only modes."""
@@ -2100,18 +2109,33 @@ class NodeCanvas(QGraphicsView):
             QApplication.sendEvent(target, event)
             event.accept()
             return
+        if self._embedded_control_active():
+            event.accept()
+            return
         factor = 1.0015 ** event.angleDelta().y()
         new_scale = self.transform().m11() * factor
         if new_scale < 0.15 or new_scale > 3.5:
             return
         self.scale(factor, factor)
 
+    def _embedded_control_active(self) -> bool:
+        popup_active = False
+        if self._active_popup is not None:
+            try:
+                popup_active = self._active_popup.view().isVisible()
+            except RuntimeError:
+                self._active_popup = None
+        focus_item = self.scene().focusItem()
+        return popup_active or isinstance(
+            focus_item, QGraphicsProxyWidget
+        )
+
     def _wheel_target(self, event):
-        """The scrollable widget under the cursor, if any.
+        """The embedded control under the cursor, if any.
 
         Qt sends wheel events to the view before the embedded widget, so the
-        canvas would otherwise zoom while the user is trying to scroll a
-        command template or the multi-GPU device list.
+        canvas would otherwise zoom while the user is trying to interact with
+        an input, popup menu, or scrollable parameter widget.
         """
         proxy = self.itemAt(event.position().toPoint())
         if not isinstance(proxy, QGraphicsProxyWidget):
@@ -2122,15 +2146,10 @@ class NodeCanvas(QGraphicsView):
         local = proxy.mapFromScene(self.mapToScene(event.position().toPoint()))
         widget = container.childAt(local.toPoint())
         while widget is not None and widget is not container:
-            if isinstance(widget, QPlainTextEdit):
-                if widget.hasFocus() or self.scene().focusItem() is proxy:
-                    return widget.viewport()
-                return None
-            if isinstance(widget, QScrollArea):
-                bar = widget.verticalScrollBar()
-                if bar is not None and bar.maximum() > bar.minimum():
-                    return widget.viewport()
-                return None
+            if isinstance(widget, QAbstractScrollArea):
+                return widget.viewport()
+            if isinstance(widget, (QComboBox, QLineEdit, QAbstractSpinBox)):
+                return widget
             widget = widget.parentWidget()
         return None
 

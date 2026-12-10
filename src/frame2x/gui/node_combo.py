@@ -14,6 +14,7 @@ class NodeComboBox(QComboBox):
         self._popup_parent = None
         self._popup_parent_pos = None
         self._popup_previous_z = 0.0
+        self._canvas_popup_active = False
 
     def _owner_proxy(self):
         widget = self.parentWidget()
@@ -23,6 +24,14 @@ class NodeComboBox(QComboBox):
                 return proxy
             widget = widget.parentWidget()
         return None
+
+    def _set_canvas_popup_active(self, active: bool) -> None:
+        proxy = self._owner_proxy()
+        owner = proxy.parentItem() if proxy is not None else None
+        canvas = getattr(owner, "canvas", None)
+        setter = getattr(canvas, "set_popup_active", None)
+        if callable(setter):
+            setter(self, active)
 
     def _popup_proxy_for(self, owner_proxy):
         scene = owner_proxy.scene()
@@ -90,8 +99,13 @@ class NodeComboBox(QComboBox):
 
     def showPopup(self) -> None:
         super().showPopup()
+        self._set_canvas_popup_active(True)
+        self._canvas_popup_active = True
         self._raise_popup()
 
     def hidePopup(self) -> None:
-        super().hidePopup()
+        if self._canvas_popup_active:
+            self._set_canvas_popup_active(False)
+            self._canvas_popup_active = False
         self._restore_popup_parent()
+        super().hidePopup()
