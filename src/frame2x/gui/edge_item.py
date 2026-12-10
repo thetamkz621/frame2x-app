@@ -9,19 +9,28 @@ from PySide6.QtWidgets import QGraphicsItem, QGraphicsPathItem
 from . import theme
 
 
-def edge_reach(start_dir: int, gap: float) -> float:
+def _smoothstep(value: float) -> float:
+    value = max(0.0, min(1.0, value))
+    return value * value * (3.0 - 2.0 * value)
+
+
+def edge_reach(start_dir: int, gap: float, rise: float = 0.0) -> float:
     """Control-point reach for a horizontal gap.
 
-    The reach grows with the gap and doubles once the ports swap sides, so a
-    reversed connection loops outside instead of kinking. Both terms stay
-    continuous across gap == 0, otherwise dragging one port past the other
-    would make the curve jump.
+    Reversed connections extend their reach with the horizontal gap, using
+    damped growth after the base reach so long edges keep some of their S
+    shape. Their bend is strongest around a 45-degree diagonal and fades
+    toward both horizontal and vertical alignment.
     """
     distance = abs(gap)
     reach = min(80.0, max(12.0, distance * 0.5))
-    if start_dir * gap <= 0:
-        reach = min(80.0, reach + distance * 0.5)
-    return reach
+    backwards = max(0.0, -start_dir * gap)
+    reverse_blend = _smoothstep(backwards / 48.0)
+    bend_span = distance**2 + rise**2
+    diagonal_bend = 0.0 if bend_span == 0.0 else 2.0 * distance * abs(rise) / bend_span
+    compensation = max(0.0, distance - 160.0) / 3.0
+    reversed_reach = (min(160.0, distance) + compensation) * diagonal_bend
+    return reach + (reversed_reach - reach) * reverse_blend
 
 
 def edge_path(
@@ -31,9 +40,11 @@ def edge_path(
     end_dir: int = -1,
 ) -> QPainterPath:
     """Build the cubic curve between two ports."""
-    start_x = start.x()
-    end_x = end.x()
-    reach = edge_reach(start_dir, end_x - start_x)
+    reach = edge_reach(
+        start_dir,
+        end.x() - start.x(),
+        end.y() - start.y(),
+    )
     path = QPainterPath(start)
     path.cubicTo(
         start + QPointF(start_dir * reach, 0.0),
