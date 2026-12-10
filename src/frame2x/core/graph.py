@@ -390,12 +390,12 @@ class WorkflowGraph:
         source_def = override.get(edge.source_node)
         if source_def is None and source is not None:
             source_def = self.definition_for(
-                source.type, registry, source.definition_version
+                source.type, registry, source.definition_version, node=source
             )
         target_def = override.get(edge.target_node)
         if target_def is None and target is not None:
             target_def = self.definition_for(
-                target.type, registry, target.definition_version
+                target.type, registry, target.definition_version, node=target
             )
         if source_def is None:
             return ConnectionDiagnostic(
@@ -614,9 +614,15 @@ class WorkflowGraph:
         node_type: str,
         registry,
         definition_version: int | None = None,
+        *,
+        node: NodeInstance | None = None,
     ) -> NodeDefinition | None:
         return self._definition_for(
-            node_type, registry, frozenset(), definition_version
+            node_type,
+            registry,
+            frozenset(),
+            definition_version,
+            node=node,
         )
 
     def _definition_for(
@@ -625,13 +631,20 @@ class WorkflowGraph:
         registry,
         stack: frozenset[str],
         definition_version: int | None = None,
+        *,
+        node: NodeInstance | None = None,
     ) -> NodeDefinition | None:
         group = self.groups.get(node_type)
-        if group is None:
-            return registry.get(node_type, definition_version)
-        if group.id in stack:
-            return None
-        return self._group_definition(group, registry, stack | {group.id})
+        if group is not None:
+            if group.id in stack:
+                return None
+            return self._group_definition(group, registry, stack | {group.id})
+        if node is not None:
+            from .pseudo import PSEUDO_NODE_TYPE, pseudo_definition
+
+            if node.type == PSEUDO_NODE_TYPE:
+                return pseudo_definition(node)
+        return registry.get(node_type, definition_version)
 
     def _group_definition(
         self, group: GroupDefinition, registry, stack: frozenset[str]
@@ -649,7 +662,11 @@ class WorkflowGraph:
                 if node is None:
                     continue
                 definition = self._definition_for(
-                    node.type, registry, stack, node.definition_version
+                    node.type,
+                    registry,
+                    stack,
+                    node.definition_version,
+                    node=node,
                 )
                 port = (
                     definition.input_port(port_id, node.variant)
@@ -669,7 +686,11 @@ class WorkflowGraph:
             if node is None:
                 continue
             definition = self._definition_for(
-                node.type, registry, stack, node.definition_version
+                node.type,
+                registry,
+                stack,
+                node.definition_version,
+                node=node,
             )
             port = (
                 definition.output_port(source[1], node.variant)
@@ -694,7 +715,7 @@ class WorkflowGraph:
         errors: list[str] = []
         for node in self.nodes.values():
             if self.definition_for(
-                node.type, registry, node.definition_version
+                node.type, registry, node.definition_version, node=node
             ) is None:
                 errors.append(tr("未知的节点类型: {}", node.type))
         for group in self.groups.values():
@@ -717,7 +738,7 @@ class WorkflowGraph:
             seen_inputs.add(key)
         for node in self.nodes.values():
             definition = self.definition_for(
-                node.type, registry, node.definition_version
+                node.type, registry, node.definition_version, node=node
             )
             if definition is None:
                 continue
@@ -772,6 +793,7 @@ class WorkflowGraph:
                 registry,
                 frozenset({group.id}),
                 node.definition_version,
+                node=node,
             ) is None:
                 errors.append(tr("{}包含未知节点类型: {}", name, node.type))
 
@@ -822,6 +844,7 @@ class WorkflowGraph:
                     registry,
                     frozenset({group.id}),
                     source_node.definition_version,
+                    node=source_node,
                 )
                 if source_def is not None:
                     source_port = source_def.output_port(
@@ -839,6 +862,7 @@ class WorkflowGraph:
                     registry,
                     frozenset({group.id}),
                     target_node.definition_version,
+                    node=target_node,
                 )
                 if target_def is not None:
                     target_port = target_def.input_port(
@@ -992,10 +1016,10 @@ def check_connection(
         target_def = resolver(target.type)
     else:
         source_def = graph.definition_for(
-            source.type, registry, source.definition_version
+            source.type, registry, source.definition_version, node=source
         )
         target_def = graph.definition_for(
-            target.type, registry, target.definition_version
+            target.type, registry, target.definition_version, node=target
         )
     if source_def is None or target_def is None:
         return tr("节点类型未注册")

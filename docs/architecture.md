@@ -121,11 +121,12 @@ node definition version/variant 以及 namespaced metadata/extensions；默认�
 | skipped | 用户显式跳过 |
 | succeeded | 成功并提交输出 |
 | cached | 输入和参数未变，复用缓存结果 |
+| replayed | 从执行历史加载固定产物，未执行节点 |
 | failed | 执行失败 |
 | blocked | 上游失败、被跳过或依赖未满足 |
 | cancelled | 用户取消 |
 
-上游失败只阻断下游，独立分支继续执行。只有成功或命中缓存节点的输出会被下游使用。
+上游失败只阻断下游，独立分支继续执行。成功、缓存命中或历史回放节点的输出会被下游使用。
 取消会设置取消事件并终止外部进程树；运行中的节点先进入 cancelling，未开始的节点
 标记为 cancelled。外部进程的宽限期由 `FRAME2X_CANCEL_TIMEOUT` 控制，默认 5 秒；
 默认清理未提交的半成品，设置 `FRAME2X_RETAIN_PARTIAL=1` 可保留用于调试。
@@ -182,7 +183,10 @@ node definition version/variant 以及 namespaced metadata/extensions；默认�
   cache/<key>/manifest.json  参数、输入键与类型化输出
   cache/<key>/failed.json    可选：最近一次失败标记；随缓存条目淘汰
   cache/<key>/products/      该结果的中间产物（拆帧、RIFE、CUGAN 等）
-  history/<run-id>.json      执行历史、参数快照、输入来源、执行 ID、工具版本与产物状态
+  history/<run-id>.json      执行历史、图快照、类型化输出与产物状态
+  history/<run-id>.log.jsonl 该次运行的结构化全量日志
+  history/edits/*.json       每个工作流的图编辑元数据时间线
+  pins.json                  Pseudo 历史节点的产物固定台账
   outputs/                   编码节点默认输出
   tmp/
 ```
@@ -190,13 +194,21 @@ node definition version/variant 以及 namespaced metadata/extensions；默认�
 节点参数中的相对路径相对于工作区解析，日志输出绝对路径。每次运行使用新的 run-id，
 不覆盖上一次的中间产物。
 
-执行历史与 `runs/` 分离存放，清理中间产物不会删除历史。每次运行记录节点参数快照、
-上游来源和产物路径，产物状态区分 `available` / `released` / `deleted` / `missing`：
-文件存在且大小、修改时间匹配为可用；显式释放或删除优先；被同一路径的新运行覆盖的
-旧产物记为 `released`（reason=overwritten）。缓存命中的产物指向 `cache/<key>/products/`，
-LRU 淘汰时标记为 `released`（reason=cache-evicted），手动清理缓存标记为 `deleted`。
-默认保留最近 100 次运行，`FRAME2X_HISTORY_MAX_RUNS` 可调，
-0 表示不裁剪。`frame2x-run --no-history` 可关闭写入；GUI 通过「运行 → 执行历史…」查看。
+执行历史与 `runs/` 分离存放，清理中间产物不会删除历史。history v6 同时保存运行开始时的
+完整工作流快照、组展开后的实际执行子图、节点参数、上游来源、类型化输出和产物路径。
+产物状态区分 `available` / `released` / `deleted` / `missing`：文件存在且大小、修改时间
+匹配为可用；显式释放或删除优先；被同一路径的新运行覆盖的旧产物记为 `released`
+（reason=overwritten）。缓存命中的产物指向 `cache/<key>/products/`，LRU 淘汰时标记为
+`released`（reason=cache-evicted），手动清理缓存标记为 `deleted`。默认保留最近 100 次运行，
+`FRAME2X_HISTORY_MAX_RUNS` 可调，0 表示不裁剪。`frame2x-run --no-history` 可关闭写入；
+GUI 通过「运行 → 执行历史…」查看。
+
+历史窗口把编辑事件与运行记录合并为一条时间线。编辑事件只存 action、revision、图摘要、
+changed IDs 和撤销/重做类型，不保存完整图快照。工作流快照可从运行记录恢复为新的未保存副本：
+新 `workflow_id`、`revision=0`，不自动运行；节点 ID 和参数保持，因此缓存仍可命中。
+
+每次运行另写 JSONL 日志 sidecar，记录启动、scheduler/executor 输出、取消和结束摘要；
+日志与运行历史使用相同的保留策略。运行日志可从历史窗口全文查看、搜索和导出。
 
 `NodeDefinition.lifetime` 标记 temporary / persistent / manual。运行目录视为临时空间：
 每次运行开始前删除除最近 K 次（默认 1，`FRAME2X_KEEP_RUNS` 可调）以外的 `runs/`
@@ -307,6 +319,16 @@ libx264 与 10-bit 组合会在执行前拒绝。MP4/MOV 输出且音轨编码�
 复制粘贴使用 Qt `QClipboard` 和 `application/x-frame2x-nodes+json` 私有 MIME；payload 是
 版本化的节点、选区内边和节点组定义快照，不写普通文本格式。粘贴会重新生成节点、边和组 ID，
 保留 active/disabled 内部连接，跨工作流仅依赖快照本身。未知节点类型继续显示缺失占位。
+
+Pseudo 历史节点（`frame2x.pseudo`）只能在执行历史窗口从成功或缓存命中的记录实例化。
+它没有输入和执行器，输出端口由记录中的类型化产物动态生成；调度到该节点时只校验并发布
+产物，状态显示为 `replayed`，不会把记录中的来源子图加入本次执行计划。必需输出缺失时节点
+失败并阻断下游。历史节点用独立颜色、虚线边框和 HIST 徽标区分，双击打开只读来源图窗口，
+显示实际执行形式的上游节点、连线、参数、状态和产物。
+
+历史节点的产物由 `pins.json` 按 workflow/node/pin 记录固定。缓存淘汰、输出缓存清理和旧
+运行目录清理都会跳过 pinned 路径；节点删除、撤销和重做会同步 owner 记录。历史节点不能
+跨工作区粘贴，因为目标工作区无法保证来源路径的清理安全。
 
 节点执行状态使用依赖感知签名：接口、输出相关参数、活动输入端口和上游执行签名共同
 决定节点是否 stale；`affects_cache=False` 的调优参数不参与签名，参数改回上次执行值后

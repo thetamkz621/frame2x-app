@@ -28,10 +28,11 @@ from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
+from typing import Any
 
 from .. import tools
 from .artifacts import ArtifactRegistry, cleanup_old_runs, data_path
-from .cache import OutputCache, UncacheableError
+from .cache import OutputCache, UncacheableError, serialize_data_value
 from .data_types import DATA_TYPES
 from .execution_signature import execution_signatures
 from .executor import (
@@ -45,7 +46,15 @@ from .graph import GraphError, WorkflowGraph
 from .groups import expand_workflow
 from .history import ExecutionRecord, HistoryStore, RunHistory, artifact_for_output
 from .i18n import tr
+from .pseudo import (
+    PSEUDO_NODE_TYPE,
+    PseudoError,
+    PseudoPinStore,
+    pseudo_pin_owners,
+    pseudo_snapshot,
+)
 from .registry import REGISTRY, NodeRegistry
+from .run_log import RunLogWriter
 
 NodeStateCallback = Callable[[str, str, str], None]
 NodeProgressCallback = Callable[[str, float | None], None]
@@ -61,6 +70,7 @@ class NodeState(str, Enum):
     SKIPPED = "skipped"
     SUCCEEDED = "succeeded"
     CACHED = "cached"
+    REPLAYED = "replayed"
     FAILED = "failed"
     CANCELLED = "cancelled"
     BLOCKED = "blocked"
@@ -189,10 +199,14 @@ class Scheduler:
             _retain_partial_from_env() if retain_partial is None else bool(retain_partial)
         )
         self._active = False
+        self._run_log_writer: RunLogWriter | None = None
 
     # ------------------------------------------------------------------ control
     def cancel(self) -> None:
+        if self._cancel.is_set():
+            return
         self._cancel.set()
+        self._emit_log("", tr("运行"), tr("已请求取消"))
 
     @property
     def cancelled(self) -> bool:
@@ -217,7 +231,15 @@ class Scheduler:
         self._active = True
         try:
             return self._run(graph, targets, force, skip)
+        except Exception as exc:
+            if self._run_log_writer is not None:
+                self._emit_log("", tr("运行"), tr("运行失败: {}", exc))
+                self._run_log_writer.finish("failed", str(exc))
+            raise
         finally:
+            if self._run_log_writer is not None:
+                self._run_log_writer.close()
+                self._run_log_writer = None
             self._active = False
 
     def _run(
@@ -240,14 +262,36 @@ class Scheduler:
         workflow_id = graph.workflow_id
         workflow_revision = graph.revision
         workflow_digest = graph.digest()
+        workflow_snapshot = graph.to_dict()
         workspace = (self.workspace or default_workspace()).resolve()
         history_store = (
             HistoryStore(workspace, self.history_limit) if self.record_history else None
         )
+        pin_store = PseudoPinStore(workspace)
+        try:
+            pin_store.sync_workflow(
+                workflow_id, pseudo_pin_owners(graph, workspace=workspace)
+            )
+        except (OSError, TypeError, ValueError) as exc:
+            self.hooks.emit_log("", tr("历史"), tr("同步历史产物固定失败: {}", exc))
+        self._run_log_writer = (
+            RunLogWriter(
+                history_store.log_path(self._run_id),
+                self._run_id,
+                started_wall,
+            )
+            if history_store is not None
+            else None
+        )
+        self._emit_log(
+            "",
+            tr("运行"),
+            tr("开始运行 {} 个工作流目标", len(targets or graph.terminal_nodes())),
+        )
         try:
             migrate_legacy_failures(workspace)
         except OSError as exc:
-            self.hooks.emit_log("", tr("缓存"), tr("迁移旧失败标记失败: {}", exc))
+            self._emit_log("", tr("缓存"), tr("迁移旧失败标记失败: {}", exc))
         targets = list(targets or graph.terminal_nodes())
         if not targets:
             raise GraphError(tr("工作流中没有可执行的节点"))
@@ -284,10 +328,17 @@ class Scheduler:
         )
         subset.check(self.registry)
         order = subset.topological_order()
+        execution_snapshot = subset.to_dict()
 
-        cleanup = cleanup_old_runs(workspace, self.keep_runs, history_store)
+        protected_paths = pin_store.protected_paths()
+        cleanup = cleanup_old_runs(
+            workspace,
+            self.keep_runs,
+            history_store,
+            protected_paths=protected_paths,
+        )
         if cleanup.removed:
-            self.hooks.emit_log(
+            self._emit_log(
                 "",
                 tr("工作区"),
                 tr(
@@ -297,7 +348,7 @@ class Scheduler:
                 ),
             )
         if cleanup.failures:
-            self.hooks.emit_log(
+            self._emit_log(
                 "", tr("工作区"), tr("有 {} 个旧运行目录未能清理", cleanup.failures)
             )
         run_dir = workspace / "runs" / self._run_id
@@ -307,7 +358,14 @@ class Scheduler:
         contexts: dict[str, dict] = {}
         for node_id in order:
             node = graph.nodes[node_id]
-            definition = self.registry.require(node.type, node.definition_version)
+            definition = graph.definition_for(
+                node.type,
+                self.registry,
+                node.definition_version,
+                node=node,
+            )
+            if definition is None:
+                raise GraphError(tr("未知的节点类型: {}", node.type))
             records[node_id] = NodeRecord(node_id=node_id, label=tr(definition.label))
             contexts[node_id] = {
                 "definition": definition,
@@ -351,11 +409,13 @@ class Scheduler:
                     workflow_id,
                     workflow_revision,
                     workflow_digest,
+                    workflow_snapshot,
+                    execution_snapshot,
                 )
                 history_store.save(history, final=False)
             except (OSError, TypeError, ValueError) as exc:
                 history_error_reported = True
-                self.hooks.emit_log("", tr("历史"), tr("写入运行中历史失败: {}", exc))
+                self._emit_log("", tr("历史"), tr("写入运行中历史失败: {}", exc))
 
         write_history_progress()
 
@@ -389,7 +449,7 @@ class Scheduler:
                     key, node_id, label, reason, run_id=self._run_id
                 )
             except OSError as exc:
-                self.hooks.emit_log("", tr("缓存"), tr("写入失败标记失败: {}", exc))
+                self._emit_log("", tr("缓存"), tr("写入失败标记失败: {}", exc))
 
         cache = OutputCache(
             workspace,
@@ -399,7 +459,11 @@ class Scheduler:
         )
         node_keys: dict[str, str] = {}
         used_keys: set[str] = set()
-        finished_states = {NodeState.SUCCEEDED, NodeState.CACHED}
+        finished_states = {
+            NodeState.SUCCEEDED,
+            NodeState.CACHED,
+            NodeState.REPLAYED,
+        }
 
         def cleanup_partial(work_dir: Path, had_manifest: bool) -> None:
             if self.retain_partial or had_manifest:
@@ -529,6 +593,44 @@ class Scheduler:
                         propagate_blocked(node_id)
                         continue
                     context["inputs"] = dict(inputs)
+                    if node.type == PSEUDO_NODE_TYPE:
+                        snapshot = pseudo_snapshot(node)
+                        try:
+                            if snapshot is None:
+                                raise PseudoError(tr("历史节点描述无效"))
+                            snapshot.validate_available(workspace=workspace)
+                            replayed = snapshot.output_values()
+                        except PseudoError as exc:
+                            record.state = NodeState.FAILED
+                            record.error = str(exc)
+                            record.message = str(exc)
+                            failures[node_id] = record.message
+                            self._emit_log(node_id, record.label, tr("失败: {}", exc))
+                            self.hooks.state(
+                                node_id, NodeState.FAILED, record.message
+                            )
+                            propagate_blocked(node_id)
+                            continue
+                        record.outputs = replayed
+                        outputs[node_id] = replayed
+                        _register_outputs(artifacts, definition, replayed)
+                        record.state = NodeState.REPLAYED
+                        record.message = (
+                            summarize_outputs(replayed)
+                            or tr("已加载历史产物")
+                        )
+                        self.hooks.progress(node_id, 1.0)
+                        self.hooks.state(
+                            node_id, NodeState.REPLAYED, record.message
+                        )
+                        self._emit_log(
+                            node_id,
+                            record.label,
+                            tr("使用运行 {} 的历史产物", snapshot.source_run_id),
+                        )
+                        progressed = True
+                        write_history_progress()
+                        continue
                     cacheable = (
                         bool(definition.cacheable_when(dict(parameters)))
                         if definition.cacheable_when is not None
@@ -552,7 +654,7 @@ class Scheduler:
                     failure = cache.failure(key) if key else None
                     blocked_by_failure = failure is not None
                     if blocked_by_failure:
-                        self.hooks.emit_log(
+                        self._emit_log(
                             node_id,
                             record.label,
                             tr("上次执行失败，旧缓存被阻止；本次重新执行"),
@@ -572,7 +674,7 @@ class Scheduler:
                         record.message = summarize_outputs(cached) or tr("缓存命中")
                         self.hooks.progress(node_id, 1.0)
                         self.hooks.state(node_id, NodeState.CACHED, record.message)
-                        self.hooks.emit_log(
+                        self._emit_log(
                             node_id,
                             record.label,
                             tr("命中输出缓存（{}），跳过执行", key[:12]),
@@ -679,7 +781,7 @@ class Scheduler:
                             record.label,
                             record.error,
                         )
-                        self.hooks.emit_log(
+                        self._emit_log(
                             node_id, record.label, tr("失败: {}", exc)
                         )
                         self.hooks.state(node_id, NodeState.FAILED, record.message)
@@ -699,7 +801,7 @@ class Scheduler:
                             record.label,
                             record.error,
                         )
-                        self.hooks.emit_log(node_id, record.label, record.error)
+                        self._emit_log(node_id, record.label, record.error)
                         self.hooks.state(node_id, NodeState.FAILED, record.message)
                         propagate_blocked(node_id)
                     else:
@@ -724,12 +826,14 @@ class Scheduler:
 
         active = artifacts.active()
         if active:
-            self.hooks.emit_log(
+            self._emit_log(
                 "", tr("运行"), tr("警告: 仍有 {} 个产物被引用", len(active))
             )
-        evicted = cache.enforce_limit(used_keys)
+        evicted = cache.enforce_limit(
+            used_keys, protected_keys=pin_store.protected_cache_keys()
+        )
         if evicted:
-            self.hooks.emit_log(
+            self._emit_log(
                 "", tr("缓存"), tr("已淘汰 {} 个旧缓存条目", len(evicted))
             )
         ended = time.monotonic()
@@ -762,10 +866,14 @@ class Scheduler:
                     workflow_id,
                     workflow_revision,
                     workflow_digest,
+                    workflow_snapshot,
+                    execution_snapshot,
                 )
                 history_path = history_store.save(history)
             except (OSError, TypeError, ValueError) as exc:
-                self.hooks.emit_log("", tr("历史"), tr("写入执行历史失败: {}", exc))
+                self._emit_log("", tr("历史"), tr("写入执行历史失败: {}", exc))
+        if self._run_log_writer is not None:
+            self._run_log_writer.finish(state, error)
 
         return RunReport(
             run_id=self._run_id,
@@ -793,6 +901,8 @@ class Scheduler:
         workflow_id: str,
         workflow_revision: int,
         graph_digest: str,
+        workflow_snapshot: dict[str, Any] | None = None,
+        execution_snapshot: dict[str, Any] | None = None,
     ) -> RunHistory:
         executions: list[ExecutionRecord] = []
         for node_id in order:
@@ -801,13 +911,38 @@ class Scheduler:
             definition = context.get("definition")
             parameters = dict(context.get("parameters") or {})
             artifacts = []
-            if record.state in {NodeState.SUCCEEDED, NodeState.CACHED}:
+            if record.state in {
+                NodeState.SUCCEEDED,
+                NodeState.CACHED,
+                NodeState.REPLAYED,
+            }:
                 for port, value in record.outputs.items():
                     artifact = artifact_for_output(
                         run_id, node_id, port, definition, value
                     )
                     if artifact is not None:
                         artifacts.append(artifact)
+            output_details: dict[str, dict[str, Any]] = {}
+            if definition is not None:
+                artifact_by_port = {
+                    artifact.port: artifact for artifact in artifacts
+                }
+                for port in definition.interface(context.get("variant", "")).outputs:
+                    value = record.outputs.get(port.id)
+                    encoded = None
+                    if value is not None:
+                        try:
+                            encoded = serialize_data_value(value)
+                        except (TypeError, ValueError, UncacheableError):
+                            encoded = None
+                    artifact = artifact_by_port.get(port.id)
+                    output_details[port.id] = {
+                        "label": port.label,
+                        "type": port.type,
+                        "optional": bool(port.optional),
+                        "value": encoded,
+                        "artifact_id": artifact.id if artifact is not None else "",
+                    }
             inputs: dict[str, dict] = {}
             for edge in subset.edges:
                 if edge.target_node != node_id:
@@ -862,6 +997,7 @@ class Scheduler:
                     ),
                     parameters=parameters,
                     inputs=inputs,
+                    outputs=output_details,
                     artifacts=artifacts,
                 )
             )
@@ -875,7 +1011,14 @@ class Scheduler:
             workflow_id=workflow_id,
             workflow_revision=workflow_revision,
             graph_digest=graph_digest,
+            workflow_snapshot=workflow_snapshot,
+            execution_snapshot=execution_snapshot,
         )
+
+    def _emit_log(self, node_id: str, label: str, message: str) -> None:
+        if self._run_log_writer is not None:
+            self._run_log_writer.write(node_id, label, message)
+        self.hooks.emit_log(node_id, label, message)
 
     # ------------------------------------------------------------------ node
     def _execute_node(
@@ -889,7 +1032,7 @@ class Scheduler:
             work_dir=work_dir,
             workspace=workspace,
             cancel_event=self._cancel,
-            log=lambda message: self.hooks.emit_log(node.id, tr(definition.label), message),
+            log=lambda message: self._emit_log(node.id, tr(definition.label), message),
             progress=lambda value: self.hooks.progress(node.id, value),
             progress_detail=lambda text: self.hooks.progress_text(node.id, text),
             cancel_timeout=self.cancel_timeout,

@@ -4,6 +4,7 @@ import pytest
 
 pytest.importorskip("PySide6")
 
+import time
 from dataclasses import replace
 from pathlib import Path
 
@@ -1791,6 +1792,63 @@ def test_wheel_over_the_multi_gpu_list_scrolls_instead_of_zooming(app, monkeypat
         close_window(window)
 
 
+def test_edit_timeline_records_edit_undo_and_redo(app, tmp_path, monkeypatch):
+    from frame2x.gui import main_window as main_window_module
+
+    monkeypatch.setattr(main_window_module, "default_workspace", lambda: tmp_path)
+    window = MainWindow()
+    try:
+        workflow_id = window.canvas.root_graph.workflow_id
+        node_id = window.canvas.add_node("realcugan")
+        assert node_id is not None
+        window.canvas.undo_stack.undo()
+        window.canvas.undo_stack.redo()
+        events = window.edit_history.load(workflow_id)
+        assert [event.kind for event in events][-3:] == ["edit", "undo", "redo"]
+        from frame2x.core.history import HistoryStore, RunHistory
+
+        HistoryStore(tmp_path).save(
+            RunHistory(
+                run_id="timeline-run",
+                state="succeeded",
+                started_at=time.time() + 1.0,
+                ended_at=time.time() + 2.0,
+                workflow_id=workflow_id,
+            )
+        )
+
+        dialog = HistoryDialog(
+            tmp_path,
+            window,
+            workflow_id=workflow_id,
+        )
+        try:
+            dialog.state_filter.setCurrentIndex(
+                dialog.state_filter.findData("edit")
+            )
+            edit_texts = [
+                dialog.run_list.item(index).text()
+                for index in range(dialog.run_list.count())
+            ]
+            assert len(edit_texts) == 3
+            assert all(
+                "编辑" in text or "撤销" in text or "重做" in text
+                for text in edit_texts
+            )
+
+            dialog.state_filter.setCurrentIndex(0)
+            texts = [
+                dialog.run_list.item(index).text()
+                for index in range(dialog.run_list.count())
+            ]
+            assert len(texts) >= 4
+            assert any("timeline-run" in text for text in texts)
+        finally:
+            dialog.close()
+    finally:
+        close_window(window)
+
+
 def test_history_dialog_lists_runs_and_artifacts(app, tmp_path):
     from frame2x.core.history import (
         ArtifactRecord,
@@ -1840,6 +1898,7 @@ def test_history_dialog_lists_runs_and_artifacts(app, tmp_path):
         node_item = dialog.tree.topLevelItem(0)
         assert node_item.childCount() == 1
         assert not dialog.open_button.isEnabled()
+        assert not dialog.restore_button.isEnabled()
 
         dialog.tree.setCurrentItem(node_item.child(0))
         assert dialog.open_button.isEnabled()
@@ -1852,6 +1911,165 @@ def test_history_dialog_lists_runs_and_artifacts(app, tmp_path):
         dialog.search_edit.setText("does-not-exist")
         assert dialog.run_list.count() == 0
         assert "没有匹配" in dialog.summary.text()
+    finally:
+        dialog.close()
+
+
+def test_history_replay_restores_workflow_as_new_copy(app, tmp_path, monkeypatch):
+    from frame2x.core.history import HistoryStore, RunHistory
+
+    window = MainWindow()
+    try:
+        graph = WorkflowGraph()
+        graph.revision = 7
+        graph.add_node("video_source", node_id="source")
+        graph.add_node("frame_extract", node_id="split")
+        graph.connect("source", "video", "split", "video", REGISTRY)
+        original_workflow_id = graph.workflow_id
+        run = RunHistory(
+            run_id="restore-run",
+            state="succeeded",
+            started_at=100.0,
+            ended_at=101.0,
+            workflow_id=original_workflow_id,
+            workflow_revision=7,
+            graph_digest=graph.digest(),
+            workflow_snapshot=graph.to_dict(),
+        )
+        HistoryStore(tmp_path).save(run)
+        dialog = HistoryDialog(tmp_path, window)
+        try:
+            dialog.run_list.setCurrentRow(0)
+            assert dialog.restore_button.isEnabled()
+            dialog._restore_run()
+            assert dialog.restored_run is not None
+            assert dialog.restored_run.run_id == "restore-run"
+        finally:
+            dialog.close()
+
+        monkeypatch.setattr(window, "_maybe_save", lambda: True)
+        window.restore_from_history(run)
+        assert window.canvas.root_graph.workflow_id != original_workflow_id
+        assert window.canvas.root_graph.revision == 0
+        assert window._current_path is None
+        assert window._dirty
+        assert set(window.canvas.root_graph.nodes) == {"source", "split"}
+        assert window.canvas.root_graph.metadata["restored_from"]["run_id"] == "restore-run"
+    finally:
+        close_window(window)
+
+
+def test_pseudo_node_instantiation_and_pin_lifecycle(app, tmp_path, monkeypatch):
+    from frame2x.core.cache import serialize_data_value
+    from frame2x.core.data import VideoData
+    from frame2x.core.history import ExecutionRecord, HistoryStore, RunHistory
+    from frame2x.core.pseudo import PseudoSnapshot
+    from frame2x.gui import main_window as main_window_module
+
+    monkeypatch.setattr(main_window_module, "default_workspace", lambda: tmp_path)
+    source_path = tmp_path / "cached.bin"
+    source_path.write_bytes(b"cached-video")
+    graph = WorkflowGraph()
+    graph.add_node("rife", node_id="source")
+    run = RunHistory(
+        run_id="pseudo-run",
+        state="succeeded",
+        started_at=100.0,
+        ended_at=101.0,
+        workflow_id=graph.workflow_id,
+        workflow_revision=2,
+        graph_digest=graph.digest(),
+        workflow_snapshot=graph.to_dict(),
+        execution_snapshot=graph.to_dict(),
+        records=[
+            ExecutionRecord(
+                node_id="source",
+                node_type="rife",
+                label="RIFE",
+                state="succeeded",
+                cache_key="pseudo-cache",
+                outputs={
+                    "video": {
+                        "label": "视频",
+                        "type": "video",
+                        "optional": False,
+                        "value": serialize_data_value(VideoData(path=source_path)),
+                        "artifact_id": "pseudo-run:source:video",
+                    }
+                },
+            )
+        ],
+    )
+    HistoryStore(tmp_path).save(run)
+    snapshot = PseudoSnapshot.from_run(run, "source", workspace=tmp_path)
+    window = MainWindow()
+    try:
+        dialog = HistoryDialog(
+            tmp_path,
+            window,
+            workflow_id=run.workflow_id,
+        )
+        try:
+            dialog.run_list.setCurrentRow(0)
+            dialog.tree.setCurrentItem(dialog.tree.topLevelItem(0))
+            assert dialog.pseudo_button.isEnabled()
+        finally:
+            dialog.close()
+
+        node_id = window.canvas.add_pseudo_node(snapshot)
+        assert node_id is not None
+        item = window.canvas.node_items[node_id]
+        assert item._pseudo
+        assert "HIST" not in item.toolTip()
+        assert window.pin_store.load()
+        from frame2x.gui.pseudo import PseudoProvenanceDialog
+
+        provenance = PseudoProvenanceDialog(snapshot, window)
+        try:
+            assert provenance.scene.items()
+        finally:
+            provenance.close()
+
+        window.canvas.delete_nodes([node_id])
+        assert window.pin_store.load() == {}
+        window.canvas.undo_stack.undo()
+        assert node_id in window.canvas.graph.nodes
+        assert window.pin_store.load()
+    finally:
+        close_window(window)
+
+
+def test_history_dialog_views_structured_run_log(app, tmp_path):
+    from frame2x.core.history import HistoryStore, RunHistory
+    from frame2x.core.run_log import RunLogWriter
+    from frame2x.gui.history import RunLogDialog
+
+    store = HistoryStore(tmp_path)
+    store.save(
+        RunHistory(
+            run_id="log-run",
+            state="succeeded",
+            started_at=1.0,
+            ended_at=2.0,
+        )
+    )
+    writer = RunLogWriter(store.log_path("log-run"), "log-run", 1.0)
+    writer.write("node", "节点", "alpha")
+    writer.write("node", "节点", "beta")
+    writer.finish("succeeded")
+
+    dialog = HistoryDialog(tmp_path)
+    try:
+        dialog.run_list.setCurrentRow(0)
+        assert dialog.log_button.isEnabled()
+        log_dialog = RunLogDialog(store, "log-run", dialog)
+        try:
+            assert "alpha" in log_dialog.text.toPlainText()
+            log_dialog.search.setText("beta")
+            assert "alpha" not in log_dialog.text.toPlainText()
+            assert "beta" in log_dialog.text.toPlainText()
+        finally:
+            log_dialog.close()
     finally:
         dialog.close()
 

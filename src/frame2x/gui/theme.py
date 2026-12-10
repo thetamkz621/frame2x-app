@@ -81,6 +81,7 @@ _THEMES: dict[str, dict] = {
             "skipped": "#7f8792",
             "succeeded": "#57b37a",
             "cached": "#5fa8a0",
+            "replayed": "#8a78c2",
             "failed": "#d9534f",
             "cancelled": "#8a8f98",
             "blocked": "#a05a5a",

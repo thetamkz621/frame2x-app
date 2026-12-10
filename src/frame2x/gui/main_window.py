@@ -30,8 +30,15 @@ from ..core.artifacts import cleanup_old_runs, directory_size, run_cleanup_candi
 from ..core.cache import OutputCache
 from ..core.data_types import DATA_TYPES
 from ..core.demo import demo_graph
+from ..core.edit_history import EditHistoryStore
 from ..core.failures import migrate_legacy_failures
-from ..core.graph import GROUP_INPUT_NODE, GROUP_OUTPUT_NODE, GraphError, WorkflowGraph
+from ..core.graph import (
+    GROUP_INPUT_NODE,
+    GROUP_OUTPUT_NODE,
+    GraphError,
+    WorkflowGraph,
+    new_workflow_id,
+)
 from ..core.groups import (
     expand_workflow,
     load_group_preset,
@@ -41,6 +48,11 @@ from ..core.groups import (
 from ..core.history import DELETED, HistoryStore
 from ..core.i18n import tr as core_tr
 from ..core.logging import LOGGER, log_environment, set_crash_callback
+from ..core.pseudo import (
+    PseudoPinStore,
+    pseudo_pin_owners,
+    pseudo_snapshot,
+)
 from ..core.registry import REGISTRY
 from ..core.scheduler import NodeState, RunReport, Scheduler, SchedulerHooks
 from ..core.session import SessionStore
@@ -53,6 +65,7 @@ from .history import HistoryDialog
 from .node_item import NodeItem
 from .notices import NoticeStack, Toast
 from .preview import PreviewPanel
+from .pseudo import PseudoProvenanceDialog
 from .settings_dialog import SettingsDialog
 
 APP_TITLE = "frame2x-app"
@@ -86,6 +99,8 @@ class MainWindow(QMainWindow):
             else default_workspace()
         )
         self.session = SessionStore(self.workspace)
+        self.edit_history = EditHistoryStore(self.workspace)
+        self.pin_store = PseudoPinStore(self.workspace)
         self._stale_session = self.session.read()
         self.session.start()
         try:
@@ -115,6 +130,9 @@ class MainWindow(QMainWindow):
         self.notices.log_requested.connect(self._show_log)
         self.canvas.graph_changed.connect(self._on_graph_changed)
         self.canvas.clipboard_changed.connect(self._update_edit_actions)
+        self.canvas.edit_recorded.connect(self._record_edit_event)
+        self.canvas.pseudo_source_requested.connect(self.show_pseudo_source)
+        self.canvas.graph_changed.connect(self._sync_pseudo_pins)
         self.canvas.status_message.connect(self._show_hint)
         self.canvas.run_node_requested.connect(self._run_node)
         self.canvas.rerun_node_requested.connect(self._rerun_node)
@@ -551,7 +569,7 @@ class MainWindow(QMainWindow):
             return
         item = selected[0]
         output_id = self.canvas.expanded_node_id(item.node.id)
-        outputs = self.canvas.node_outputs.get(output_id) or {}
+        outputs = self.canvas.available_outputs(output_id)
         frames = next(
             (
                 value
@@ -947,9 +965,10 @@ class MainWindow(QMainWindow):
         self.canvas.set_node_state(node_id, state, message)
         previous = self._node_states.get(node_id)
         self._node_states[node_id] = state
-        if state in {"succeeded", "cached", "failed", "cancelled", "blocked", "skipped"} and previous not in {
+        if state in {"succeeded", "cached", "replayed", "failed", "cancelled", "blocked", "skipped"} and previous not in {
             "succeeded",
             "cached",
+            "replayed",
             "failed",
             "cancelled",
             "blocked",
@@ -970,7 +989,78 @@ class MainWindow(QMainWindow):
         self.canvas.set_node_progress_text(node_id, text)
 
     def show_history(self) -> None:
-        HistoryDialog(self.workspace, self).exec()
+        dialog = HistoryDialog(
+            self.workspace,
+            self,
+            workflow_id=self.canvas.root_graph.workflow_id,
+        )
+        dialog.exec()
+        if dialog.restored_run is not None:
+            self.restore_from_history(dialog.restored_run)
+        elif dialog.pseudo_snapshot is not None:
+            if self._running:
+                self._show_hint(self.tr("运行期间不能实例化历史节点"), "warning")
+            else:
+                self.canvas.add_pseudo_node(dialog.pseudo_snapshot)
+
+    def show_pseudo_source(self, node_id: str) -> None:
+        node = self.canvas.graph.nodes.get(node_id)
+        snapshot = pseudo_snapshot(node) if node is not None else None
+        if snapshot is None:
+            self._show_hint(self.tr("该历史节点缺少来源信息"), "warning")
+            return
+        PseudoProvenanceDialog(snapshot, self).exec()
+
+    def _sync_pseudo_pins(self) -> None:
+        try:
+            self.pin_store.sync_workflow(
+                self.canvas.root_graph.workflow_id,
+                pseudo_pin_owners(
+                    self.canvas.root_graph,
+                    workspace=self.workspace,
+                ),
+            )
+        except (OSError, TypeError, ValueError):
+            pass
+
+    def restore_from_history(self, run) -> None:
+        if not self._maybe_save():
+            return
+        snapshot = run.workflow_snapshot
+        if not isinstance(snapshot, dict):
+            self._show_hint(self.tr("该历史记录没有可恢复的工作流快照"), "warning")
+            return
+        try:
+            graph = WorkflowGraph.from_dict(snapshot)
+        except (GraphError, TypeError, ValueError) as exc:
+            QMessageBox.critical(self, self.tr("无法恢复历史工作流"), str(exc))
+            return
+        source_workflow_id = graph.workflow_id
+        graph.workflow_id = new_workflow_id()
+        graph.revision = 0
+        graph.metadata = {
+            **graph.metadata,
+            "restored_from": {
+                "run_id": run.run_id,
+                "workflow_id": source_workflow_id,
+                "workflow_revision": run.workflow_revision,
+                "graph_digest": run.graph_digest,
+                "restored_at": time.time(),
+            },
+        }
+        self.canvas.set_graph(graph)
+        self._sync_pseudo_pins()
+        self._update_connection_action()
+        self._clear_failure_tracking()
+        self._update_preview()
+        self._current_path = None
+        self._dirty = True
+        self._update_title()
+        self._append_log(
+            "历史",
+            self.tr("已从运行 {} 恢复工作流副本").format(run.run_id),
+        )
+        self._show_hint(self.tr("已恢复历史工作流，尚未运行"), "success")
 
     def _update_connection_action(self) -> None:
         if not hasattr(self, "action_connections"):
@@ -1246,7 +1336,7 @@ class MainWindow(QMainWindow):
             state, message = "blocked", self.tr("上游失败，已阻断")
         elif states == {NodeState.SKIPPED}:
             state, message = "skipped", self.tr("已跳过")
-        elif states & {NodeState.SUCCEEDED, NodeState.CACHED}:
+        elif states & {NodeState.SUCCEEDED, NodeState.CACHED, NodeState.REPLAYED}:
             state, message = (
                 "succeeded",
                 self.tr("{} 个内部节点完成").format(len(records)),
@@ -1281,6 +1371,20 @@ class MainWindow(QMainWindow):
         self._update_failure_actions()
 
     # ------------------------------------------------------------------ files
+    def _record_edit_event(self, payload: dict) -> None:
+        try:
+            self.edit_history.record(
+                workflow_id=str(payload.get("workflow_id", "")),
+                kind=str(payload.get("kind", "edit")),
+                action=str(payload.get("action", "")),
+                before=dict(payload.get("before") or {}),
+                after=dict(payload.get("after") or {}),
+                merge_key=str(payload.get("merge_key", "")),
+                timestamp=float(payload.get("timestamp", time.time())),
+            )
+        except (OSError, TypeError, ValueError):
+            pass
+
     def _on_graph_changed(self) -> None:
         self._update_connection_action()
         self._update_edit_actions()
@@ -1312,6 +1416,7 @@ class MainWindow(QMainWindow):
         if not self._maybe_save():
             return
         self.canvas.set_graph(WorkflowGraph())
+        self._sync_pseudo_pins()
         self._update_connection_action()
         self._clear_failure_tracking()
         self._update_preview()
@@ -1338,6 +1443,7 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, self.tr("无法打开"), str(exc))
             return
         self.canvas.set_graph(graph)
+        self._sync_pseudo_pins()
         self._update_connection_action()
         self._clear_failure_tracking()
         self._update_preview()
@@ -1352,6 +1458,7 @@ class MainWindow(QMainWindow):
             return self.save_workflow_as()
         try:
             self.canvas.root_graph.save(self._current_path)
+            self._sync_pseudo_pins()
         except OSError as exc:
             QMessageBox.critical(self, self.tr("保存失败"), str(exc))
             return False
@@ -1378,6 +1485,7 @@ class MainWindow(QMainWindow):
             path = path.with_suffix(".json")
         try:
             self.canvas.root_graph.save(path)
+            self._sync_pseudo_pins()
         except OSError as exc:
             QMessageBox.critical(self, self.tr("保存失败"), str(exc))
             return False
@@ -1423,6 +1531,7 @@ class MainWindow(QMainWindow):
         if not self._maybe_save():
             return
         self.canvas.set_graph(demo_graph())
+        self._sync_pseudo_pins()
         self._update_connection_action()
         self._clear_failure_tracking()
         self._update_preview()
@@ -1436,10 +1545,22 @@ class MainWindow(QMainWindow):
         if self._running:
             self._show_hint(self.tr("运行期间不能清理中间产物"), "warning")
             return
-        candidates = run_cleanup_candidates(self.workspace)
+        protected_paths = self.pin_store.protected_paths()
+        all_candidates = run_cleanup_candidates(self.workspace)
+        candidates = [
+            candidate
+            for candidate in all_candidates
+            if not any(
+                path == candidate.resolve() or path.is_relative_to(candidate.resolve())
+                for path in protected_paths
+            )
+        ]
         if not candidates:
             self._show_hint(
-                self.tr("仅保留最近一次运行，没有可清理的中间产物"), "info"
+                self.tr("旧运行目录仍被历史节点固定")
+                if all_candidates
+                else self.tr("仅保留最近一次运行，没有可清理的中间产物"),
+                "info",
             )
             return
         freed = sum(directory_size(path) for path in candidates)
@@ -1454,13 +1575,24 @@ class MainWindow(QMainWindow):
         )
         if reply != QMessageBox.StandardButton.Yes:
             return
-        result = cleanup_old_runs(self.workspace, history=HistoryStore(self.workspace))
+        result = cleanup_old_runs(
+            self.workspace,
+            history=HistoryStore(self.workspace),
+            protected_paths=protected_paths,
+        )
         if not result.removed:
-            self._show_hint(self.tr("没有可清理的中间产物"), "info")
+            if result.skipped_pinned:
+                self._show_hint(self.tr("旧运行目录仍被历史节点固定"), "info")
+            else:
+                self._show_hint(self.tr("没有可清理的中间产物"), "info")
             return
         text = self.tr("已清理 {} 个旧运行目录（释放 {:.1f} MB）").format(
             len(result.removed), result.freed_bytes / (1024 * 1024)
         )
+        if result.skipped_pinned:
+            text += self.tr("，{} 个因历史节点固定而保留").format(
+                len(result.skipped_pinned)
+            )
         if result.failures:
             text += self.tr("，{} 个未能删除").format(result.failures)
         self._append_log("工作区", text)
@@ -1485,18 +1617,36 @@ class MainWindow(QMainWindow):
         )
         if reply != QMessageBox.StandardButton.Yes:
             return
+        protected_keys = self.pin_store.protected_cache_keys()
+        removed_paths: list[Path] = []
+        failures = 0
+        for child in list(cache_dir.iterdir()):
+            if child.is_dir() and child.name in protected_keys:
+                continue
+            try:
+                if child.is_dir():
+                    shutil.rmtree(child)
+                else:
+                    child.unlink()
+                removed_paths.append(child)
+            except OSError:
+                failures += 1
         try:
             HistoryStore(self.workspace).release_under(
-                [cache_dir], status=DELETED, reason="cache-cleared"
+                removed_paths, status=DELETED, reason="cache-cleared"
             )
         except OSError:
             pass
-        failures = self._clear_directory(cache_dir)
         text = self.tr("已清理输出缓存")
+        if protected_keys:
+            text += self.tr("，保留了 {} 个历史节点固定的缓存项（约 {:.1f} MB）").format(
+                len(protected_keys),
+                self.pin_store.pinned_size() / (1024 * 1024),
+            )
         if failures:
             text += self.tr("（{} 项失败）").format(failures)
         self._append_log("工作区", text)
-        self._show_hint(self.tr("输出缓存已清理"), "success")
+        self._show_hint(text, "success" if not failures else "warning")
 
     @staticmethod
     def _clear_directory(directory) -> int:

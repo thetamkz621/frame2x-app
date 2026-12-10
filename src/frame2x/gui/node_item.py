@@ -37,6 +37,7 @@ from PySide6.QtWidgets import (
 
 from ..core.data_types import DATA_TYPES
 from ..core.graph import GROUP_INPUT_NODE, GROUP_OUTPUT_NODE, NodeInstance
+from ..core.pseudo import PSEUDO_NODE_TYPE, pseudo_snapshot
 from ..core.registry import NodeDefinition, NodeRegistry, ParamDef
 from . import node_text, theme
 from .gpu_selector import GpuSelector
@@ -112,6 +113,8 @@ class NodeItem(QGraphicsObject):
         self._params = definition.params_for(node.variant)
         self._defaults = NodeRegistry.default_parameters(definition, node.variant)
         self._variant_combo: NodeComboBox | None = None
+        self._pseudo = node.type == PSEUDO_NODE_TYPE
+        self._pseudo_snapshot = pseudo_snapshot(node) if self._pseudo else None
 
         self.setFlags(
             QGraphicsItem.GraphicsItemFlag.ItemIsMovable
@@ -128,6 +131,18 @@ class NodeItem(QGraphicsObject):
             )
             if part
         )
+        if self._pseudo_snapshot is not None:
+            tooltip = " · ".join(
+                part
+                for part in (
+                    tooltip,
+                    self.tr("来源运行 {}").format(
+                        self._pseudo_snapshot.source_run_id
+                    ),
+                    self.tr("只读历史产物"),
+                )
+                if part
+            )
         if tooltip:
             self.setToolTip(tooltip)
 
@@ -684,6 +699,10 @@ class NodeItem(QGraphicsObject):
         body = QPainterPath()
         body.addRoundedRect(rect, 8.0, 8.0)
         painter.fillPath(body, QColor(theme.NODE_BODY))
+        if self._pseudo:
+            tint = QColor(self.definition.color)
+            tint.setAlpha(28)
+            painter.fillPath(body, tint)
 
         painter.save()
         painter.setClipPath(body)
@@ -691,9 +710,18 @@ class NodeItem(QGraphicsObject):
         painter.restore()
 
         selected = self.isSelected()
-        border = QColor(theme.NODE_SELECTED) if selected else QColor(theme.NODE_BORDER)
+        border = (
+            QColor(self.definition.color)
+            if self._pseudo and not selected
+            else QColor(theme.NODE_SELECTED)
+            if selected
+            else QColor(theme.NODE_BORDER)
+        )
         painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.setPen(QPen(border, 2.0 if selected else 1.0))
+        pen = QPen(border, 2.0 if selected or self._pseudo else 1.0)
+        if self._pseudo:
+            pen.setStyle(Qt.PenStyle.DashLine)
+        painter.setPen(pen)
         painter.drawPath(body)
 
         painter.setPen(QPen(QColor(0, 0, 0, 70), 1.0))
@@ -708,12 +736,26 @@ class NodeItem(QGraphicsObject):
             QRectF(
                 12.0,
                 0.0,
-                self.WIDTH - 42.0,
+                self.WIDTH - (68.0 if self._pseudo else 42.0),
                 self.HEADER_H,
             ),
             int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft),
             node_text.translate(self.definition.label),
         )
+
+        if self._pseudo:
+            badge = QRectF(self.WIDTH - 50.0, 8.0, 26.0, 14.0)
+            painter.setPen(QPen(QColor(255, 255, 255, 150), 1.0))
+            painter.setBrush(QColor(255, 255, 255, 35))
+            painter.drawRoundedRect(badge, 3.0, 3.0)
+            badge_font = QFont(title_font)
+            badge_font.setPointSizeF(7.5)
+            badge_font.setBold(True)
+            painter.setFont(badge_font)
+            painter.setPen(QColor(theme.HEADER_TEXT))
+            painter.drawText(
+                badge, int(Qt.AlignmentFlag.AlignCenter), "HIST"
+            )
 
         status_color = QColor(theme.STATUS_COLORS.get(self._status, "#6b7280"))
         painter.setPen(Qt.PenStyle.NoPen)
@@ -786,6 +828,7 @@ class NodeItem(QGraphicsObject):
                 "skipped": self.tr("已跳过"),
                 "succeeded": self.tr("完成"),
                 "cached": self.tr("缓存命中"),
+                "replayed": self.tr("历史产物"),
                 "failed": self.tr("失败"),
                 "cancelled": self.tr("已取消"),
                 "blocked": self.tr("已阻断"),
@@ -882,7 +925,9 @@ class NodeItem(QGraphicsObject):
 
     def mouseDoubleClickEvent(self, event) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
-            if self.node.type in self.canvas.root_graph.groups:
+            if self.node.type == PSEUDO_NODE_TYPE:
+                self.canvas.request_pseudo_source(self.node.id)
+            elif self.node.type in self.canvas.root_graph.groups:
                 self.canvas.enter_group(self.node.id)
             elif self.node.type not in (GROUP_INPUT_NODE, GROUP_OUTPUT_NODE):
                 self.canvas.open_output(self.node.id)
@@ -894,6 +939,11 @@ class NodeItem(QGraphicsObject):
         menu = QMenu()
         action_copy = menu.addAction(self.tr("复制节点"))
         action_copy.triggered.connect(lambda: self.canvas.copy_selection())
+        if self._pseudo:
+            action_source = menu.addAction(self.tr("查看来源图…"))
+            action_source.triggered.connect(
+                lambda: self.canvas.request_pseudo_source(self.node.id)
+            )
         menu.addSeparator()
         action_run = menu.addAction(self.tr("运行到此节点"))
         action_run.triggered.connect(lambda: self.canvas.request_run_node(self.node.id))

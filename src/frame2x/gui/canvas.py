@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import math
+import time
 from dataclasses import replace
 from pathlib import Path
 
@@ -69,6 +70,13 @@ from ..core.groups import (
     prune_group_edges,
     resolve_group_output,
 )
+from ..core.pseudo import (
+    PSEUDO_EXTENSION_KEY,
+    PSEUDO_NODE_TYPE,
+    PseudoError,
+    PseudoSnapshot,
+    pseudo_snapshot,
+)
 from ..core.registry import ANY, REGISTRY, NodeDefinition, NodeRegistry, PortDef
 from . import node_text, theme
 from .breadcrumb import BreadcrumbLabel
@@ -80,6 +88,8 @@ from .node_item import NodeItem
 class NodeCanvas(QGraphicsView):
     graph_changed = Signal()
     clipboard_changed = Signal()
+    edit_recorded = Signal(dict)
+    pseudo_source_requested = Signal(str)
     status_message = Signal(str, str)
     context_changed = Signal(str)
     run_node_requested = Signal(str)
@@ -512,6 +522,20 @@ class NodeCanvas(QGraphicsView):
             hidden = self.inactive_connection_count(node.id)
             if definition.missing:
                 item.set_status("missing", definition.description)
+            elif node.type == PSEUDO_NODE_TYPE and state is None:
+                snapshot = pseudo_snapshot(node)
+                try:
+                    if snapshot is None:
+                        raise PseudoError(self.tr("历史节点描述无效"))
+                    snapshot.validate_available(workspace=self.workspace)
+                except PseudoError as exc:
+                    item.set_status("missing", str(exc))
+                else:
+                    if hidden:
+                        item.set_status(
+                            "idle",
+                            self.tr("已隐藏 {} 条不兼容连接").format(hidden),
+                        )
             elif hidden and state is None:
                 item.set_status(
                     "idle",
@@ -533,7 +557,15 @@ class NodeCanvas(QGraphicsView):
         )
 
     def definition_for_node(self, node: NodeInstance):
-        definition = self.definition_for(node.type, node.definition_version)
+        if node.type in (GROUP_INPUT_NODE, GROUP_OUTPUT_NODE):
+            definition = self.definition_for(node.type)
+        else:
+            definition = self._root.definition_for(
+                node.type,
+                self._registry,
+                node.definition_version,
+                node=node,
+            )
         if definition is None:
             return self._registry.missing_definition(
                 node.type, node.definition_version
@@ -653,6 +685,48 @@ class NodeCanvas(QGraphicsView):
         self._push_edit(before, self.tr("添加节点"))
         return node.id
 
+    def add_pseudo_node(self, snapshot: PseudoSnapshot) -> str | None:
+        """Instantiate a read-only history source into the current context."""
+        try:
+            source_workspace = Path(snapshot.source_workspace).expanduser().resolve()
+        except (OSError, ValueError):
+            source_workspace = Path("")
+        if source_workspace != self.workspace.expanduser().resolve():
+            self.status_message.emit(
+                self.tr("历史节点不能从其他工作区实例化"), "warning"
+            )
+            return None
+        try:
+            snapshot.validate_available(workspace=self.workspace)
+        except PseudoError as exc:
+            self.status_message.emit(str(exc), "warning")
+            return None
+        before = self.snapshot()
+        center = self.mapToScene(self.viewport().rect().center())
+        position = (
+            center.x() - NodeItem.WIDTH / 2,
+            center.y() - 80.0,
+        )
+        node = self._graph.add_node(
+            PSEUDO_NODE_TYPE,
+            position=position,
+            parameters={},
+        )
+        node.extensions[PSEUDO_EXTENSION_KEY] = snapshot.to_dict()
+        self.rebuild()
+        for item in self._scene.selectedItems():
+            item.setSelected(False)
+        item = self.node_items.get(node.id)
+        if item is not None:
+            item.setSelected(True)
+            self.centerOn(item)
+        self._push_edit(before, self.tr("实例化历史节点"))
+        self.status_message.emit(self.tr("已实例化历史节点"), "success")
+        return node.id
+
+    def request_pseudo_source(self, node_id: str) -> None:
+        self.pseudo_source_requested.emit(node_id)
+
     def delete_nodes(self, node_ids: list[str]) -> None:
         node_ids = [
             node_id
@@ -761,6 +835,26 @@ class NodeCanvas(QGraphicsView):
         if self._last_clipboard_payload != payload:
             self._last_clipboard_payload = payload
             self._paste_count = 0
+        candidates = list(selection.nodes)
+        for group in selection.groups:
+            candidates.extend(group.nodes)
+        for node in candidates:
+            if node.type != PSEUDO_NODE_TYPE:
+                continue
+            raw = node.extensions.get(PSEUDO_EXTENSION_KEY)
+            try:
+                snapshot = PseudoSnapshot.from_dict(raw) if isinstance(raw, dict) else None
+            except PseudoError:
+                snapshot = None
+            if (
+                snapshot is None
+                or Path(snapshot.source_workspace).expanduser().resolve()
+                != self.workspace.expanduser().resolve()
+            ):
+                self.status_message.emit(
+                    self.tr("历史节点不能粘贴到其他工作区"), "warning"
+                )
+                return False
         if anchor is None:
             anchor_point = self._paste_anchor()
             anchor = (anchor_point.x(), anchor_point.y())
@@ -1128,7 +1222,7 @@ class NodeCanvas(QGraphicsView):
             return ("blocked", self.tr("上游失败，已阻断"))
         if states == {"skipped"}:
             return ("skipped", self.tr("已跳过"))
-        if states & {"succeeded", "cached"}:
+        if states & {"succeeded", "cached", "replayed"}:
             return (
                 "succeeded",
                 self.tr("{} 个内部节点完成").format(len(records)),
@@ -1167,6 +1261,7 @@ class NodeCanvas(QGraphicsView):
             if current[0] in {
                 "succeeded",
                 "cached",
+                "replayed",
                 "failed",
                 "cancelled",
                 "skipped",
@@ -1301,9 +1396,35 @@ class NodeCanvas(QGraphicsView):
                 self.tr("已隐藏 {} 条与组端口不兼容的连线").format(dropped), "warning"
             )
         self.undo_stack.push(GraphSnapshotCommand(self, before, after, text, merge_key))
+        self._emit_edit_event("edit", text, before, after, merge_key)
         if self._path and self._endpoint_signature() != self._boundary_signature:
             self._refresh_boundaries()
         self.on_graph_changed()
+
+    def _emit_edit_event(
+        self,
+        kind: str,
+        text: str,
+        before: dict,
+        after: dict,
+        merge_key: str = "",
+    ) -> None:
+        self.edit_recorded.emit(
+            {
+                "workflow_id": self._root.workflow_id,
+                "kind": kind,
+                "action": text,
+                "before": before,
+                "after": after,
+                "merge_key": merge_key,
+                "timestamp": time.time(),
+            }
+        )
+
+    def record_history_transition(
+        self, kind: str, text: str, before: dict, after: dict
+    ) -> None:
+        self._emit_edit_event(kind, text, before, after)
 
     def apply_history(self, data: dict) -> None:
         self._root = WorkflowGraph.from_dict(data["graph"])
@@ -1533,8 +1654,19 @@ class NodeCanvas(QGraphicsView):
     def set_outputs(self, outputs: dict[str, dict]) -> None:
         self.node_outputs = dict(outputs)
 
+    def available_outputs(self, node_id: str) -> dict:
+        node = self._graph.nodes.get(node_id)
+        if node is not None and node.type == PSEUDO_NODE_TYPE:
+            snapshot = pseudo_snapshot(node)
+            if snapshot is not None:
+                try:
+                    return snapshot.output_values()
+                except PseudoError:
+                    return {}
+        return dict(self.node_outputs.get(node_id) or {})
+
     def open_output(self, node_id: str) -> None:
-        outputs = dict(self.node_outputs.get(node_id) or {})
+        outputs = self.available_outputs(node_id)
         node = self._graph.nodes.get(node_id)
         group = self._graph.groups.get(node.type) if node is not None else None
         if not outputs and group is not None:

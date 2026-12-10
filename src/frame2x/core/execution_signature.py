@@ -10,7 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 
-from .graph import WorkflowGraph
+from .graph import GraphError, WorkflowGraph
 from .registry import NodeRegistry
 
 
@@ -26,7 +26,14 @@ def execution_signatures(
     signatures: dict[str, str] = {}
     for node_id in graph.topological_order():
         node = graph.nodes[node_id]
-        definition = registry.require(node.type, node.definition_version)
+        definition = graph.definition_for(
+            node.type,
+            registry,
+            node.definition_version,
+            node=node,
+        )
+        if definition is None:
+            raise GraphError(f"unknown node definition: {node.type}")
         parameters = registry.current_parameters(definition, node)
         cache_parameters = {
             param.id: parameters.get(param.id, param.default)
@@ -53,6 +60,10 @@ def execution_signatures(
             "parameters": cache_parameters,
             "inputs": sorted(inputs),
         }
+        from .pseudo import PSEUDO_NODE_TYPE, pseudo_signature_payload
+
+        if node.type == PSEUDO_NODE_TYPE:
+            payload["pseudo"] = pseudo_signature_payload(node)
         encoded = json.dumps(
             payload,
             sort_keys=True,

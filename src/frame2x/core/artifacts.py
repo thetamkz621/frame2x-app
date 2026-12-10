@@ -43,6 +43,7 @@ def data_path(value) -> Path | None:
 @dataclass
 class CleanupResult:
     removed: list[Path] = field(default_factory=list)
+    skipped_pinned: list[Path] = field(default_factory=list)
     freed_bytes: int = 0
     failures: int = 0
 
@@ -120,6 +121,7 @@ def cleanup_old_runs(
     keep: int | None = None,
     history: HistoryStore | None = None,
     reason: str = "run-cleanup",
+    protected_paths: list[str | Path] | None = None,
 ) -> CleanupResult:
     """Remove run directories older than the newest *keep* runs.
 
@@ -128,7 +130,17 @@ def cleanup_old_runs(
     """
     workspace = Path(workspace).expanduser().resolve()
     result = CleanupResult()
+    protected = [
+        Path(path).expanduser().resolve() for path in (protected_paths or [])
+    ]
     for victim in run_cleanup_candidates(workspace, keep):
+        resolved_victim = victim.expanduser().resolve()
+        if any(
+            path == resolved_victim or path.is_relative_to(resolved_victim)
+            for path in protected
+        ):
+            result.skipped_pinned.append(victim)
+            continue
         size = directory_size(victim)
         try:
             shutil.rmtree(victim)

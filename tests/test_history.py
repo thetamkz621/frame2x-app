@@ -10,7 +10,7 @@ import pytest
 
 from frame2x.core.data import AudioData, FrameSequence, VideoData
 from frame2x.core.executor import ExecutionContext, ExecutionError, NodeExecutor
-from frame2x.core.graph import WorkflowGraph
+from frame2x.core.graph import WorkflowGraph, new_workflow_id
 from frame2x.core.history import (
     AVAILABLE,
     DELETED,
@@ -30,6 +30,7 @@ from frame2x.core.registry import (
     PortDef,
     ResourceSpec,
 )
+from frame2x.core.run_log import RunLogWriter, format_run_log
 from frame2x.core.scheduler import NodeState, Scheduler
 
 
@@ -277,11 +278,22 @@ def test_scheduler_writes_records_with_provenance_and_cache_paths(tmp_path):
     assert upstream.requested_resources["gpu_slots"] == 1
     assert upstream.actual_resources["gpu_slots"] == 1
     assert upstream.chunk is None
+    assert first.workflow_snapshot is not None
+    assert first.workflow_snapshot["workflow_id"] == graph.workflow_id
+    assert first.execution_snapshot is not None
+    assert {node["id"] for node in first.execution_snapshot["nodes"]} == {"a", "b"}
+    assert upstream.outputs["out"]["value"]["$type"] == "VideoData"
+    assert upstream.outputs["out"]["artifact_id"] == upstream.artifacts[0].id
     downstream = next(record for record in first.records if record.node_id == "b")
     assert downstream.inputs["in"]["node_id"] == "a"
     assert downstream.inputs["in"]["artifact_id"].startswith(report.run_id)
     assert all(record.artifacts for record in first.records)
     assert all(record.cache_key for record in first.records)
+    log_entries = store.load_log(report.run_id)
+    assert log_entries
+    assert log_entries[0].label == "运行"
+    assert log_entries[-1].message.startswith("运行结束: succeeded")
+    assert format_run_log(log_entries).startswith("[")
 
     calls.clear()
     second = Scheduler(registry=registry, workspace=tmp_path).run(graph)
@@ -293,6 +305,14 @@ def test_scheduler_writes_records_with_provenance_and_cache_paths(tmp_path):
         record.cache_key for record in first.records
     ]
     assert all(record.artifacts[0].status == AVAILABLE for record in cached.records)
+
+    restored = WorkflowGraph.from_dict(first.workflow_snapshot)
+    restored.workflow_id = new_workflow_id()
+    calls.clear()
+    replayed = Scheduler(registry=registry, workspace=tmp_path).run(restored)
+    assert replayed.records["a"].state is NodeState.CACHED
+    assert replayed.records["b"].state is NodeState.CACHED
+    assert calls == []
 
 
 def test_scheduler_records_failure_and_can_disable_history(tmp_path):
@@ -443,6 +463,24 @@ def test_history_round_trips_resource_and_chunk_metadata(tmp_path):
     }
 
 
+def test_run_log_sidecar_is_pruned_with_history(tmp_path):
+    store = HistoryStore(tmp_path, max_runs=1)
+    for run_id in ("first", "second"):
+        path = tmp_path / f"{run_id}.bin"
+        make_artifact(path)
+        store.save(make_run(run_id, make_artifact(path)))
+        writer = RunLogWriter(
+            store.log_path(run_id),
+            run_id,
+            started_at=1.0,
+        )
+        writer.write("node", "节点", "日志正文")
+        writer.finish("succeeded")
+    assert not store.log_path("first").exists()
+    entries = store.load_log("second")
+    assert [entry.message for entry in entries] == ["日志正文", "运行结束: succeeded"]
+
+
 def test_history_v3_resources_migrate_to_requested_and_actual(tmp_path):
     payload = {
         "format": "frame2x.history",
@@ -470,6 +508,31 @@ def test_history_v3_resources_migrate_to_requested_and_actual(tmp_path):
     assert loaded is not None
     assert loaded.records[0].requested_resources == {"gpu_slots": 1}
     assert loaded.records[0].actual_resources == {}
+
+
+def test_version_5_history_migration_adds_snapshots_and_outputs():
+    loaded = RunHistory.from_dict(
+        {
+            "format": "frame2x.history",
+            "version": 5,
+            "run_id": "legacy-v5",
+            "state": "succeeded",
+            "started_at": 1.0,
+            "ended_at": 2.0,
+            "records": [
+                {
+                    "node_id": "node-a",
+                    "node_type": "task",
+                    "label": "Task",
+                    "state": "succeeded",
+                }
+            ],
+        }
+    )
+    assert loaded is not None
+    assert loaded.workflow_snapshot is None
+    assert loaded.execution_snapshot is None
+    assert loaded.records[0].outputs == {}
 
 
 def test_version_4_history_migration_adds_provenance_fields():

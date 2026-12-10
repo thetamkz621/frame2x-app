@@ -22,11 +22,29 @@ from .data_types import DATA_TYPES
 from .i18n import tr
 from .migrations import MigrationError, identity, migrate, register_format
 from .registry import NodeDefinition
+from .run_log import RunLogEntry, load_run_log
 from .settings import DEFAULT_MAX_RUNS, load_quiet
 
 HISTORY_FORMAT = "frame2x.history"
-HISTORY_VERSION = 5
+HISTORY_VERSION = 6
 HISTORY_DIRNAME = "history"
+
+
+def history_v5_to_v6(payload: dict[str, Any]) -> dict[str, Any]:
+    """Add workflow snapshots and typed output provenance."""
+    result = dict(payload)
+    result.setdefault("workflow_snapshot", None)
+    result.setdefault("execution_snapshot", None)
+    records = []
+    for raw in payload.get("records") or []:
+        if not isinstance(raw, dict):
+            records.append(raw)
+            continue
+        record = dict(raw)
+        record.setdefault("outputs", {})
+        records.append(record)
+    result["records"] = records
+    return result
 
 
 def history_v4_to_v5(payload: dict[str, Any]) -> dict[str, Any]:
@@ -69,7 +87,13 @@ def history_v3_to_v4(payload: dict[str, Any]) -> dict[str, Any]:
 register_format(
     HISTORY_FORMAT,
     HISTORY_VERSION,
-    {1: identity, 2: identity, 3: history_v3_to_v4, 4: history_v4_to_v5},
+    {
+        1: identity,
+        2: identity,
+        3: history_v3_to_v4,
+        4: history_v4_to_v5,
+        5: history_v5_to_v6,
+    },
     "执行历史",
 )
 
@@ -190,6 +214,7 @@ class ExecutionRecord:
     chunk: dict[str, Any] | None = None
     parameters: dict[str, Any] = field(default_factory=dict)
     inputs: dict[str, Any] = field(default_factory=dict)
+    outputs: dict[str, Any] = field(default_factory=dict)
     artifacts: list[ArtifactRecord] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
@@ -212,6 +237,7 @@ class ExecutionRecord:
             "chunk": self.chunk,
             "parameters": self.parameters,
             "inputs": self.inputs,
+            "outputs": self.outputs,
             "artifacts": [artifact.to_dict() for artifact in self.artifacts],
         }
 
@@ -245,6 +271,7 @@ class ExecutionRecord:
             ),
             parameters=dict(payload.get("parameters") or {}),
             inputs=dict(payload.get("inputs") or {}),
+            outputs=dict(payload.get("outputs") or {}),
             artifacts=[
                 ArtifactRecord.from_dict(item)
                 for item in payload.get("artifacts") or []
@@ -266,6 +293,8 @@ class RunHistory:
     workflow_id: str = ""
     workflow_revision: int = 0
     graph_digest: str = ""
+    workflow_snapshot: dict[str, Any] | None = None
+    execution_snapshot: dict[str, Any] | None = None
 
     @property
     def duration(self) -> float:
@@ -284,6 +313,8 @@ class RunHistory:
             "workflow_id": self.workflow_id,
             "workflow_revision": self.workflow_revision,
             "graph_digest": self.graph_digest,
+            "workflow_snapshot": self.workflow_snapshot,
+            "execution_snapshot": self.execution_snapshot,
             "records": [record.to_dict() for record in self.records],
         }
 
@@ -308,6 +339,16 @@ class RunHistory:
                     0, int(payload.get("workflow_revision", 0) or 0)
                 ),
                 graph_digest=str(payload.get("graph_digest", "")),
+                workflow_snapshot=(
+                    dict(payload["workflow_snapshot"])
+                    if isinstance(payload.get("workflow_snapshot"), dict)
+                    else None
+                ),
+                execution_snapshot=(
+                    dict(payload["execution_snapshot"])
+                    if isinstance(payload.get("execution_snapshot"), dict)
+                    else None
+                ),
                 records=[
                     ExecutionRecord.from_dict(item)
                     for item in payload.get("records") or []
@@ -377,6 +418,12 @@ class HistoryStore:
         self.max_runs = history_max_runs() if max_runs is None else max(0, int(max_runs))
 
     # ------------------------------------------------------------------ write
+    def log_path(self, run_id: str) -> Path:
+        return self.root / f"{run_id}.log.jsonl"
+
+    def load_log(self, run_id: str) -> list[RunLogEntry]:
+        return load_run_log(self.log_path(run_id))
+
     def save(self, history: RunHistory, *, final: bool = True) -> Path:
         with self._lock:
             self.root.mkdir(parents=True, exist_ok=True)
@@ -558,6 +605,10 @@ class HistoryStore:
         for path in files[: len(files) - self.max_runs]:
             try:
                 path.unlink()
+            except OSError:
+                pass
+            try:
+                self.log_path(path.stem).unlink()
             except OSError:
                 pass
 

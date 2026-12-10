@@ -177,31 +177,31 @@ def fingerprint(
 
 
 # -------------------------------------------------------------- serialisation
-def _encode_value(value: Any) -> Any:
+def serialize_data_value(value: Any) -> Any:
     if value is None or isinstance(value, (str, int, float, bool)):
         return value
     if isinstance(value, Path):
         return {"$path": str(value)}
     if isinstance(value, (list, tuple)):
-        return [_encode_value(item) for item in value]
+        return [serialize_data_value(item) for item in value]
     if isinstance(value, dict):
-        return {str(key): _encode_value(item) for key, item in value.items()}
+        return {str(key): serialize_data_value(item) for key, item in value.items()}
     spec = DATA_TYPES.for_value(value) if dataclasses.is_dataclass(value) else None
     if spec is not None:
         fields = {}
         for field in dataclasses.fields(value):
             if field.name.startswith("_"):
                 continue  # FrameSequence._paths is a cache, rebuilt by rescanning
-            fields[field.name] = _encode_value(getattr(value, field.name))
+            fields[field.name] = serialize_data_value(getattr(value, field.name))
         return {"$type": spec.serialization_id, "fields": fields}
     raise UncacheableError(
             tr("无法缓存的输出类型: {}", type(value).__name__)
         )
 
 
-def _decode_value(payload: Any) -> Any:
+def deserialize_data_value(payload: Any) -> Any:
     if isinstance(payload, list):
-        return [_decode_value(item) for item in payload]
+        return [deserialize_data_value(item) for item in payload]
     if not isinstance(payload, dict):
         return payload
     if "$path" in payload:
@@ -212,8 +212,8 @@ def _decode_value(payload: Any) -> Any:
         if spec is None:
             raise UncacheableError(tr("未知的数据类型: {}", name))
         fields = payload.get("fields", {})
-        return spec.data_class(**{key: _decode_value(value) for key, value in fields.items()})
-    return {key: _decode_value(item) for key, item in payload.items()}
+        return spec.data_class(**{key: deserialize_data_value(value) for key, value in fields.items()})
+    return {key: deserialize_data_value(item) for key, item in payload.items()}
 
 
 def _artefact_snapshot(outputs: dict) -> dict[str, dict]:
@@ -482,7 +482,7 @@ class OutputCache:
         if not isinstance(raw_outputs, dict):
             return None
         try:
-            outputs = {name: _decode_value(item) for name, item in raw_outputs.items()}
+            outputs = {name: deserialize_data_value(item) for name, item in raw_outputs.items()}
         except (UncacheableError, TypeError, ValueError):
             return None
         if not all(artifacts_present(value) for value in outputs.values()):
@@ -513,7 +513,7 @@ class OutputCache:
     ) -> None:
         if not self.enabled or not key:
             return
-        encoded = {name: _encode_value(value) for name, value in outputs.items()}
+        encoded = {name: serialize_data_value(value) for name, value in outputs.items()}
         manifest = {
             "format": CACHE_FORMAT,
             "version": CACHE_VERSION,
@@ -562,15 +562,20 @@ class OutputCache:
             return total
         return total
 
-    def enforce_limit(self, keep: set[str] | None = None) -> list[str]:
+    def enforce_limit(
+        self,
+        keep: set[str] | None = None,
+        *,
+        protected_keys: set[str] | None = None,
+    ) -> list[str]:
         """Evict least-recently-used entries until the cache fits the budget.
 
-        Entries used by the current run are never evicted, even when they
-        alone exceed the budget.
+        Entries used by the current run or pinned by Pseudo nodes are never
+        evicted, even when they alone exceed the budget.
         """
         if not self.enabled or self.limit_bytes <= 0 or not self.root.is_dir():
             return []
-        keep = keep or set()
+        keep = (keep or set()) | (protected_keys or set())
         entries: list[tuple[float, str, int]] = []
         total = 0
         for directory in self.root.iterdir():
