@@ -569,6 +569,65 @@ def test_ungroup_restores_inner_nodes_and_edges(app):
         close_window(window)
 
 
+def test_group_editor_uses_selected_instance_for_expanded_ids(app):
+    window = MainWindow()
+    try:
+        graph = WorkflowGraph()
+        graph.groups["g1"] = GroupDefinition(
+            id="g1",
+            label="复用组",
+            inputs=(GroupEndpoint("video", "视频"),),
+            outputs=(GroupEndpoint("frames", "帧序列"),),
+            nodes=(NodeInstance("split", "frame_extract"),),
+            edges=(
+                Edge(GROUP_INPUT_NODE, "video", "split", "video"),
+                Edge("split", "frames", GROUP_OUTPUT_NODE, "frames"),
+            ),
+        )
+        graph.add_node("g1", node_id="first")
+        graph.add_node("g1", node_id="second")
+        canvas = window.canvas
+        canvas.set_graph(graph)
+
+        assert canvas.enter_group("second")
+        assert canvas.path == ("g1",)
+        assert canvas.expanded_node_id("split") == "second::split"
+    finally:
+        close_window(window)
+
+
+def test_ungroup_preserves_node_envelope(app):
+    window = MainWindow()
+    try:
+        graph = WorkflowGraph()
+        graph.groups["g1"] = GroupDefinition(
+            id="g1",
+            label="封装",
+            nodes=(
+                NodeInstance(
+                    "inside",
+                    "rife",
+                    variant="frames",
+                    variant_parameters={"frames": {"multiplier": "4"}},
+                    metadata={"note": "keep"},
+                    extensions={"vendor.example": {"flag": True}},
+                ),
+            ),
+        )
+        graph.add_node("g1", node_id="group")
+        canvas = window.canvas
+        canvas.set_graph(graph)
+
+        assert canvas.ungroup(["group"]) == 1
+        node = next(node for node in canvas.graph.nodes.values() if node.type == "rife")
+        assert node.variant == "frames"
+        assert node.variant_parameters["frames"]["multiplier"] == "4"
+        assert node.metadata == {"note": "keep"}
+        assert node.extensions == {"vendor.example": {"flag": True}}
+    finally:
+        close_window(window)
+
+
 def test_enter_group_shows_boundaries_and_returns(app):
     window = MainWindow()
     try:

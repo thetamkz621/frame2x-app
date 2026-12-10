@@ -93,6 +93,7 @@ class NodeCanvas(QGraphicsView):
         super().__init__(parent)
         self._root = graph
         self._path: tuple[str, ...] = ()
+        self._instance_path: tuple[str, ...] = ()
         self._graph = graph
         self._registry = registry
         self.workspace = Path(workspace) if workspace is not None else Path.cwd()
@@ -169,14 +170,12 @@ class NodeCanvas(QGraphicsView):
         """Expanded id prefix of the group instance chain being edited."""
         prefix = ""
         nodes: dict = self._root.nodes
-        for group_id in self._path:
-            instance = next(
-                (node for node in nodes.values() if node.type == group_id), None
-            )
+        for instance_id in self._instance_path:
+            instance = nodes.get(instance_id)
             if instance is None:
                 return ""
             prefix += f"{instance.id}{SEPARATOR}"
-            group = self._root.groups.get(group_id)
+            group = self._root.groups.get(instance.type)
             nodes = {node.id: node for node in group.nodes} if group is not None else {}
         return prefix
 
@@ -206,6 +205,7 @@ class NodeCanvas(QGraphicsView):
         if index < 0 or index >= len(self._path):
             return False
         self._path = self._path[:index]
+        self._instance_path = self._instance_path[:index]
         self._graph = self._build_view()
         self.rebuild()
         self.fit_view()
@@ -218,6 +218,7 @@ class NodeCanvas(QGraphicsView):
         group = self._root.groups.get(self._path[-1])
         if group is None:
             self._path = ()
+            self._instance_path = ()
             return self._root
         nodes = {
             node.id: replace(
@@ -269,6 +270,7 @@ class NodeCanvas(QGraphicsView):
             self.status_message.emit(self.tr("不能进入正在编辑的节点组"), "warning")
             return False
         self._path = (*self._path, node.type)
+        self._instance_path = (*self._instance_path, node.id)
         self._graph = self._build_view()
         self.rebuild()
         self.fit_view()
@@ -279,6 +281,7 @@ class NodeCanvas(QGraphicsView):
         if not self._path:
             return False
         self._path = self._path[:-1]
+        self._instance_path = self._instance_path[:-1]
         self._graph = self._build_view()
         self.rebuild()
         self.fit_view()
@@ -459,6 +462,7 @@ class NodeCanvas(QGraphicsView):
     def set_graph(self, graph: WorkflowGraph) -> None:
         self._root = graph
         self._path = ()
+        self._instance_path = ()
         self._graph = graph
         self.undo_stack.clear()
         self.node_states.clear()
@@ -700,7 +704,7 @@ class NodeCanvas(QGraphicsView):
                 self._graph,
                 node_ids,
                 workflow_id=self._root.workflow_id,
-                context_path=self._path,
+                context_path=self._instance_path,
             )
             payload = encode_clipboard(selection)
         except ClipboardError as exc:
@@ -959,11 +963,20 @@ class NodeCanvas(QGraphicsView):
             for inner in group.nodes:
                 new_id = new_node_id()
                 id_map[inner.id] = new_id
-                self._graph.add_node(
-                    inner.type,
-                    position=(inner.position[0] + offset_x, inner.position[1] + offset_y),
+                self._graph.nodes[new_id] = replace(
+                    inner,
+                    id=new_id,
+                    position=(
+                        inner.position[0] + offset_x,
+                        inner.position[1] + offset_y,
+                    ),
                     parameters=dict(inner.parameters),
-                    node_id=new_id,
+                    variant_parameters={
+                        key: dict(value)
+                        for key, value in inner.variant_parameters.items()
+                    },
+                    metadata=dict(inner.metadata),
+                    extensions=dict(inner.extensions),
                 )
             for edge in group.edges:
                 if edge.source_node == GROUP_INPUT_NODE or edge.target_node == GROUP_OUTPUT_NODE:
@@ -1132,7 +1145,11 @@ class NodeCanvas(QGraphicsView):
     # ----------------------------------------------------------------- history
     def snapshot(self) -> dict:
         self._commit_view()
-        return {"path": list(self._path), "graph": self._root.to_dict()}
+        return {
+            "path": list(self._path),
+            "instance_path": list(self._instance_path),
+            "graph": self._root.to_dict(),
+        }
 
     def _push_edit(
         self, before: dict | None, text: str, merge_key: str = ""
@@ -1157,6 +1174,8 @@ class NodeCanvas(QGraphicsView):
         self._root = WorkflowGraph.from_dict(data["graph"])
         path = tuple(data.get("path") or ())
         self._path = path if path and path[-1] in self._root.groups else ()
+        instance_path = tuple(data.get("instance_path") or ())
+        self._instance_path = instance_path[: len(self._path)]
         self._graph = self._build_view()
         self.node_states.clear()
         self.node_progress.clear()
