@@ -118,6 +118,7 @@ class MainWindow(QMainWindow):
         self._node_states: dict[str, str] = {}
         self._last_report: RunReport | None = None
         self._dismissed_failures: set[str] = set()
+        self._pending_document_action: tuple[str, object] | None = None
         self._screen_connected = False
         self._bound_screen = None
 
@@ -263,9 +264,28 @@ class MainWindow(QMainWindow):
 
     def _create_actions(self) -> None:
         style = QStyle.StandardPixmap
-        self.action_new = self._action(self.tr("新建"), self.new_workflow, "Ctrl+N", style.SP_FileIcon)
-        self.action_open = self._action(self.tr("打开…"), self.open_workflow, "Ctrl+O", style.SP_DialogOpenButton)
-        self.action_demo = self._action(self.tr("载入示例工作流"), self.load_demo)
+        self.action_new = self._action(
+            self.tr("新建"),
+            lambda: self._request_document_action(
+                self.tr("新建"), self.new_workflow
+            ),
+            "Ctrl+N",
+            style.SP_FileIcon,
+        )
+        self.action_open = self._action(
+            self.tr("打开…"),
+            lambda: self._request_document_action(
+                self.tr("打开工作流"), self.open_workflow
+            ),
+            "Ctrl+O",
+            style.SP_DialogOpenButton,
+        )
+        self.action_demo = self._action(
+            self.tr("载入示例工作流"),
+            lambda: self._request_document_action(
+                self.tr("载入示例工作流"), self.load_demo
+            ),
+        )
         self.action_save = self._action(self.tr("保存"), self.save_workflow, "Ctrl+S", style.SP_DialogSaveButton)
         self.action_save_as = self._action(self.tr("另存为…"), self.save_workflow_as, "Ctrl+Shift+S")
         self.action_quit = self._action(self.tr("退出"), self.close, "Ctrl+Q")
@@ -279,6 +299,9 @@ class MainWindow(QMainWindow):
         )
         self.action_paste = self._action(
             self.tr("粘贴"), lambda: self.canvas.paste_clipboard()
+        )
+        self.action_delete_selected = self._action(
+            self.tr("删除选中"), self.canvas.delete_selected
         )
         self.action_run = self._action(self.tr("运行全部"), self.run_all, "F5", style.SP_MediaPlay)
         self.action_run_selected = self._action(
@@ -402,8 +425,7 @@ class MainWindow(QMainWindow):
         edit_menu.addAction(self.action_copy)
         edit_menu.addAction(self.action_paste)
         edit_menu.addSeparator()
-        delete_action = edit_menu.addAction(self.tr("删除选中"))
-        delete_action.triggered.connect(self.canvas.delete_selected)
+        edit_menu.addAction(self.action_delete_selected)
         edit_menu.addAction(self.action_connections)
         edit_menu.addSeparator()
         edit_menu.addAction(self.action_group_create)
@@ -455,13 +477,13 @@ class MainWindow(QMainWindow):
         toolbar.addAction(self.action_save)
         toolbar.addSeparator()
 
-        add_button = QToolButton()
-        add_button.setText(self.tr("＋ 添加节点"))
+        self.add_button = QToolButton()
+        self.add_button.setText(self.tr("＋ 添加节点"))
         self.add_menu = QMenu(self)
         self.add_menu.aboutToShow.connect(self._populate_add_menu)
-        add_button.setMenu(self.add_menu)
-        add_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        toolbar.addWidget(add_button)
+        self.add_button.setMenu(self.add_menu)
+        self.add_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        toolbar.addWidget(self.add_button)
 
         toolbar.addAction(self.action_fit)
         toolbar.addSeparator()
@@ -744,8 +766,64 @@ class MainWindow(QMainWindow):
             for node_id in self.canvas.selected_node_ids()
             if node_id not in (GROUP_INPUT_NODE, GROUP_OUTPUT_NODE)
         ]
-        self.action_copy.setEnabled(bool(selected))
-        self.action_paste.setEnabled(self.canvas.has_clipboard_payload())
+        editable = not self._running and not self.canvas.run_locked
+        self.action_copy.setEnabled(editable and bool(selected))
+        self.action_paste.setEnabled(
+            editable and self.canvas.has_clipboard_payload()
+        )
+    def _request_document_action(self, label: str, callback) -> None:
+        """Run a document-replacing action, interrupting an active run if needed."""
+        if not self._running:
+            callback()
+            return
+        if self._pending_document_action is not None:
+            self._show_hint(
+                self.tr("已有操作等待当前运行结束后执行"), "warning"
+            )
+            return
+        reply = QMessageBox.question(
+            self,
+            self.tr("运行中"),
+            self.tr(
+                "“{}”会中断当前运行。是否取消运行并继续？"
+            ).format(label),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+        self._pending_document_action = (label, callback)
+        self._show_hint(
+            self.tr("正在取消当前运行，完成后将执行“{}”").format(label),
+            "info",
+        )
+        self.cancel_run()
+
+    def _set_run_edit_lock(self, locked: bool) -> None:
+        self.canvas.set_run_locked(locked)
+        editable = not locked
+        self.action_undo.setEnabled(editable and self.canvas.undo_stack.canUndo())
+        self.action_redo.setEnabled(editable and self.canvas.undo_stack.canRedo())
+        self.action_delete_selected.setEnabled(editable)
+        self.action_group_create.setEnabled(editable)
+        self.action_group_ungroup.setEnabled(editable)
+        self.action_group_export.setEnabled(editable)
+        self.action_group_import.setEnabled(editable)
+        self.action_connections.setEnabled(
+            editable and bool(self.canvas.inactive_connection_diagnostics())
+        )
+        self.action_history.setEnabled(editable)
+        self.action_cleanup.setEnabled(editable)
+        self.action_cleanup_cache.setEnabled(editable)
+        self.action_settings.setEnabled(editable)
+        self.add_button.setEnabled(editable)
+        if not editable:
+            self.action_copy.setEnabled(False)
+            self.action_paste.setEnabled(False)
+        else:
+            self._update_edit_actions()
+            self._update_connection_action()
+            self._update_failure_actions()
 
     def create_group(self) -> None:
         selected = self.canvas.selected_node_ids()
@@ -889,6 +967,7 @@ class MainWindow(QMainWindow):
         self._node_states.clear()
         self._dismissed_failures.clear()
         self._running = True
+        self._set_run_edit_lock(True)
         self._update_failure_actions()
         self._node_total = len(plan)
         self._node_done = 0
@@ -989,6 +1068,9 @@ class MainWindow(QMainWindow):
         self.canvas.set_node_progress_text(node_id, text)
 
     def show_history(self) -> None:
+        if self._running:
+            self._show_hint(self.tr("运行期间不能打开执行历史"), "warning")
+            return
         dialog = HistoryDialog(
             self.workspace,
             self,
@@ -1024,6 +1106,9 @@ class MainWindow(QMainWindow):
             pass
 
     def restore_from_history(self, run) -> None:
+        if self._running:
+            self._show_hint(self.tr("运行期间不能恢复历史工作流"), "warning")
+            return
         if not self._maybe_save():
             return
         snapshot = run.workflow_snapshot
@@ -1071,15 +1156,19 @@ class MainWindow(QMainWindow):
             if count
             else self.tr("隐藏连接…")
         )
-        self.action_connections.setEnabled(bool(count))
+        self.action_connections.setEnabled(bool(count) and not self._running)
 
     def show_connections(self) -> None:
+        if self._running:
+            self._show_hint(self.tr("运行期间不能管理连接"), "warning")
+            return
         ConnectionsDialog(self.canvas, self).exec()
         self._update_connection_action()
         self.canvas.rebuild()
 
     def _on_run_finished(self, payload: dict) -> None:
         self._running = False
+        self._set_run_edit_lock(False)
         self.action_run.setEnabled(True)
         self.action_run_selected.setEnabled(True)
         self.action_rerun_selected.setEnabled(True)
@@ -1135,6 +1224,10 @@ class MainWindow(QMainWindow):
         self._scheduler = None
         self._thread = None
         self.canvas.setFocus()
+        pending = self._pending_document_action
+        self._pending_document_action = None
+        if pending is not None:
+            QTimer.singleShot(0, pending[1])
 
     # ---------------------------------------------------------------- failures
     def _retry_expanded_graph(self) -> WorkflowGraph:

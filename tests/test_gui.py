@@ -240,6 +240,81 @@ def test_preview_prompt_survives_the_initial_layout(app):
         close_window(window)
 
 
+def test_run_lock_makes_canvas_read_only(app):
+    from frame2x.gui.node_item import NodeItem
+
+    window = MainWindow()
+    try:
+        canvas = window.canvas
+        rife = next(node for node in canvas.graph.nodes.values() if node.type == "rife")
+        item = canvas.node_items[rife.id]
+        item.setSelected(True)
+        before_count = len(canvas.graph.nodes)
+
+        window._running = True
+        window._set_run_edit_lock(True)
+
+        assert canvas.run_locked
+        assert not item.flags() & NodeItem.GraphicsItemFlag.ItemIsMovable
+        assert all(not proxy.isEnabled() for proxy in item._param_proxies)
+        assert not canvas.copy_selection()
+        assert canvas.add_node("realcugan") is None
+        canvas.delete_selected()
+        assert len(canvas.graph.nodes) == before_count
+        assert not window.action_copy.isEnabled()
+        assert not window.action_paste.isEnabled()
+        assert not window.action_undo.isEnabled()
+        assert not window.action_redo.isEnabled()
+        assert not window.action_history.isEnabled()
+        assert not window.action_cleanup.isEnabled()
+        assert not window.action_cleanup_cache.isEnabled()
+        assert not window.add_button.isEnabled()
+        assert window.action_new.isEnabled()
+        assert window.action_open.isEnabled()
+        assert window.action_demo.isEnabled()
+
+        window._running = False
+        window._set_run_edit_lock(False)
+        assert not canvas.run_locked
+        assert canvas.add_node("realcugan") is not None
+    finally:
+        close_window(window)
+
+
+def test_run_interrupting_document_action_waits_for_finish(app, monkeypatch):
+    window = MainWindow()
+    try:
+        cancelled = []
+
+        class FakeScheduler:
+            def cancel(self):
+                cancelled.append(True)
+
+        completed = []
+        window._running = True
+        window._scheduler = FakeScheduler()
+        window._set_run_edit_lock(True)
+        monkeypatch.setattr(
+            QMessageBox,
+            "question",
+            lambda *args, **kwargs: QMessageBox.StandardButton.Yes,
+        )
+        window._request_document_action("新建", lambda: completed.append(True))
+        assert cancelled == [True]
+        assert window._pending_document_action is not None
+        assert completed == []
+
+        window._on_run_finished(
+            {"report": None, "state": "cancelled", "error": ""}
+        )
+        app.processEvents()
+        assert completed == [True]
+        assert window._pending_document_action is None
+        assert not window.canvas.run_locked
+    finally:
+        close_window(window)
+
+
 def test_add_and_delete_node(app):
     window = MainWindow()
     try:

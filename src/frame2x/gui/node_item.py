@@ -115,6 +115,7 @@ class NodeItem(QGraphicsObject):
         self._variant_combo: NodeComboBox | None = None
         self._pseudo = node.type == PSEUDO_NODE_TYPE
         self._pseudo_snapshot = pseudo_snapshot(node) if self._pseudo else None
+        self._run_locked = False
 
         self.setFlags(
             QGraphicsItem.GraphicsItemFlag.ItemIsMovable
@@ -888,7 +889,22 @@ class NodeItem(QGraphicsObject):
         self.update()
         super().hoverLeaveEvent(event)
 
+    def set_run_locked(self, locked: bool) -> None:
+        self._run_locked = bool(locked)
+        self.setFlag(
+            QGraphicsItem.GraphicsItemFlag.ItemIsMovable,
+            not self._run_locked,
+        )
+        self.setAcceptHoverEvents(not self._run_locked)
+        for proxy in self._param_proxies:
+            proxy.setEnabled(not self._run_locked)
+        if self._variant_combo is not None:
+            self._variant_combo.setEnabled(not self._run_locked)
+
     def mousePressEvent(self, event) -> None:
+        if self._run_locked:
+            super().mousePressEvent(event)
+            return
         if event.button() == Qt.MouseButton.LeftButton:
             hit = self.port_at(event.pos())
             if hit is not None:
@@ -900,6 +916,9 @@ class NodeItem(QGraphicsObject):
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event) -> None:
+        if self._run_locked:
+            super().mouseMoveEvent(event)
+            return
         if self.canvas.link_active:
             self.canvas.update_link(event.scenePos())
             event.accept()
@@ -907,6 +926,9 @@ class NodeItem(QGraphicsObject):
         super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event) -> None:
+        if self._run_locked:
+            super().mouseReleaseEvent(event)
+            return
         if self.canvas.link_active:
             self.canvas.finish_link(event.scenePos())
             event.accept()
@@ -937,6 +959,18 @@ class NodeItem(QGraphicsObject):
 
     def _build_node_menu(self) -> QMenu:
         menu = QMenu()
+        if self._run_locked:
+            if self._pseudo:
+                action_source = menu.addAction(self.tr("查看来源图…"))
+                action_source.triggered.connect(
+                    lambda: self.canvas.request_pseudo_source(self.node.id)
+                )
+                menu.addSeparator()
+            action_open = menu.addAction(self.tr("打开输出"))
+            action_open.triggered.connect(
+                lambda: self.canvas.open_output(self.node.id)
+            )
+            return menu
         action_copy = menu.addAction(self.tr("复制节点"))
         action_copy.triggered.connect(lambda: self.canvas.copy_selection())
         if self._pseudo:
@@ -978,6 +1012,9 @@ class NodeItem(QGraphicsObject):
     def contextMenuEvent(self, event) -> None:
         menu = QMenu()
         if self.node.type in (GROUP_INPUT_NODE, GROUP_OUTPUT_NODE):
+            if self._run_locked:
+                event.accept()
+                return
             hit = self.port_at(event.pos())
             if hit is not None:
                 port_id, is_input = hit

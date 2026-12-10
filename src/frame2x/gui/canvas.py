@@ -130,6 +130,7 @@ class NodeCanvas(QGraphicsView):
         self._paste_count = 0
         self._execution_signatures: dict[str, str] = {}
         self._execution_states: dict[str, tuple[str, str]] = {}
+        self._run_locked = False
 
         from PySide6.QtWidgets import QGraphicsScene
 
@@ -181,6 +182,33 @@ class NodeCanvas(QGraphicsView):
     @property
     def path(self) -> tuple[str, ...]:
         return self._path
+
+    @property
+    def run_locked(self) -> bool:
+        return self._run_locked
+
+    def set_run_locked(self, locked: bool) -> None:
+        """Switch the canvas between editable and run-time read-only modes."""
+        locked = bool(locked)
+        if self._run_locked == locked:
+            return
+        if locked:
+            self.cancel_link(record=False)
+            self._param_edit = None
+            self._move_before = None
+            self._link_before = None
+        self._run_locked = locked
+        for item in self.node_items.values():
+            item.set_run_locked(locked)
+        self.viewport().update()
+
+    def _edit_allowed(self) -> bool:
+        if not self._run_locked:
+            return True
+        self.status_message.emit(
+            self.tr("运行期间画布为只读，不能修改"), "warning"
+        )
+        return False
 
     def _instance_prefix(self) -> str:
         """Expanded id prefix of the group instance chain being edited."""
@@ -330,6 +358,8 @@ class NodeCanvas(QGraphicsView):
         return f"{prefix} {index}"
 
     def add_endpoint(self, node_type: str) -> str | None:
+        if not self._edit_allowed():
+            return
         group = self._current_group()
         if group is None:
             return None
@@ -357,6 +387,8 @@ class NodeCanvas(QGraphicsView):
         return endpoint.id
 
     def move_endpoint(self, node_type: str, endpoint_id: str, offset: int) -> bool:
+        if not self._edit_allowed():
+            return False
         group = self._current_group()
         if group is None or offset == 0:
             return False
@@ -388,6 +420,8 @@ class NodeCanvas(QGraphicsView):
         return True
 
     def rename_endpoint(self, node_type: str, endpoint_id: str, label: str) -> bool:
+        if not self._edit_allowed():
+            return False
         group = self._current_group()
         if group is None:
             return False
@@ -415,6 +449,8 @@ class NodeCanvas(QGraphicsView):
         return True
 
     def delete_endpoint(self, node_type: str, endpoint_id: str) -> bool:
+        if not self._edit_allowed():
+            return False
         group = self._current_group()
         if group is None:
             return False
@@ -479,6 +515,8 @@ class NodeCanvas(QGraphicsView):
         self.viewport().update()
 
     def set_graph(self, graph: WorkflowGraph) -> None:
+        if not self._edit_allowed():
+            return
         self._root = graph
         self._path = ()
         self._instance_path = ()
@@ -513,6 +551,7 @@ class NodeCanvas(QGraphicsView):
                 continue
             self._activate_node_variant_parameters(node, definition)
             item = NodeItem(node, definition, self)
+            item.set_run_locked(self._run_locked)
             item.setPos(QPointF(*node.position))
             self._scene.addItem(item)
             self.node_items[node.id] = item
@@ -590,6 +629,8 @@ class NodeCanvas(QGraphicsView):
         ]
 
     def restore_connection(self, edge_id: str) -> tuple[bool, str]:
+        if not self._edit_allowed():
+            return (False, self.tr("运行期间画布为只读，不能修改"))
         edge = next((item for item in self._graph.edges if item.id == edge_id), None)
         if edge is None:
             return False, self.tr("连接不存在")
@@ -613,6 +654,8 @@ class NodeCanvas(QGraphicsView):
         return True, ""
 
     def delete_connection(self, edge_id: str) -> bool:
+        if not self._edit_allowed():
+            return False
         edge = next((item for item in self._graph.edges if item.id == edge_id), None)
         if edge is None:
             return False
@@ -659,6 +702,8 @@ class NodeCanvas(QGraphicsView):
         )
 
     def add_node(self, node_type: str) -> str | None:
+        if not self._edit_allowed():
+            return
         definition = self.definition_for(node_type)
         if definition is None:
             self.status_message.emit(
@@ -687,6 +732,8 @@ class NodeCanvas(QGraphicsView):
 
     def add_pseudo_node(self, snapshot: PseudoSnapshot) -> str | None:
         """Instantiate a read-only history source into the current context."""
+        if not self._edit_allowed():
+            return
         try:
             source_workspace = Path(snapshot.source_workspace).expanduser().resolve()
         except (OSError, ValueError):
@@ -728,6 +775,8 @@ class NodeCanvas(QGraphicsView):
         self.pseudo_source_requested.emit(node_id)
 
     def delete_nodes(self, node_ids: list[str]) -> None:
+        if not self._edit_allowed():
+            return
         node_ids = [
             node_id
             for node_id in node_ids
@@ -749,6 +798,8 @@ class NodeCanvas(QGraphicsView):
         self._push_edit(before, self.tr("删除节点"))
 
     def delete_selected(self) -> None:
+        if not self._edit_allowed():
+            return
         before = self.snapshot()
         node_ids = [
             item.node.id
@@ -779,6 +830,8 @@ class NodeCanvas(QGraphicsView):
     # --------------------------------------------------------------- clipboard
     def copy_selection(self) -> bool:
         """Copy selected graph nodes as an app-private clipboard snapshot."""
+        if not self._edit_allowed():
+            return False
         node_ids = self.selected_node_ids()
         if not node_ids:
             self.status_message.emit(self.tr("没有可复制的节点"), "warning")
@@ -818,6 +871,8 @@ class NodeCanvas(QGraphicsView):
 
     def paste_clipboard(self, anchor: tuple[float, float] | None = None) -> bool:
         """Paste the current app-private graph selection into this canvas."""
+        if not self._edit_allowed():
+            return False
         clipboard = QApplication.clipboard()
         if clipboard is None:
             self.status_message.emit(self.tr("系统剪贴板不可用"), "error")
@@ -901,6 +956,8 @@ class NodeCanvas(QGraphicsView):
 
     def create_group(self, label: str, node_ids: list[str] | None = None) -> str | None:
         """Wrap the selected nodes into a group instance on the canvas."""
+        if not self._edit_allowed():
+            return
         chosen = [
             node_id
             for node_id in dict.fromkeys(node_ids or self.selected_node_ids())
@@ -1023,6 +1080,8 @@ class NodeCanvas(QGraphicsView):
 
     def instantiate_preset(self, preset: GroupPreset) -> str | None:
         """Add a private copy of a preset; later edits never touch the preset."""
+        if not self._edit_allowed():
+            return
         if not preset.groups:
             return None
         before = self.snapshot()
@@ -1042,6 +1101,8 @@ class NodeCanvas(QGraphicsView):
 
     def ungroup(self, node_ids: list[str] | None = None) -> int:
         """Replace group instances with their inner nodes and edges."""
+        if not self._edit_allowed():
+            return 0
         chosen = [
             node_id
             for node_id in dict.fromkeys(node_ids or self.selected_node_ids())
@@ -1130,6 +1191,8 @@ class NodeCanvas(QGraphicsView):
         _before: dict | None = None,
         _text: str = "",
     ) -> str | None:
+        if not self._edit_allowed():
+            return
         error = check_connection(
             self._graph,
             self._registry,
@@ -1274,6 +1337,8 @@ class NodeCanvas(QGraphicsView):
                 )
 
     def on_node_parameters_changed(self, node_id: str) -> None:
+        if not self._edit_allowed():
+            return
         self._refresh_execution_states()
         current = self.node_states.get(node_id)
         if (
@@ -1292,6 +1357,8 @@ class NodeCanvas(QGraphicsView):
             self.on_graph_changed()
 
     def set_node_variant(self, node_id: str, variant: str) -> None:
+        if not self._edit_allowed():
+            return
         node = self._graph.nodes.get(node_id)
         if node is None:
             return
@@ -1370,6 +1437,8 @@ class NodeCanvas(QGraphicsView):
             )
 
     def begin_parameter_edit(self, node_id: str, param_id: str) -> None:
+        if not self._edit_allowed():
+            return
         self._param_edit = (self.snapshot(), f"{node_id}:{param_id}")
 
     # ----------------------------------------------------------------- history
@@ -1427,6 +1496,8 @@ class NodeCanvas(QGraphicsView):
         self._emit_edit_event(kind, text, before, after)
 
     def apply_history(self, data: dict) -> None:
+        if not self._edit_allowed():
+            return
         self._root = WorkflowGraph.from_dict(data["graph"])
         path = tuple(data.get("path") or ())
         self._path = path if path and path[-1] in self._root.groups else ()
@@ -1440,9 +1511,13 @@ class NodeCanvas(QGraphicsView):
         self.on_graph_changed()
 
     def begin_move(self) -> None:
+        if not self._edit_allowed():
+            return
         self._move_before = self.snapshot()
 
     def finish_move(self) -> None:
+        if not self._edit_allowed():
+            return
         before = self._move_before
         self._move_before = None
         self._push_edit(before, self.tr("移动节点"))
@@ -1504,6 +1579,8 @@ class NodeCanvas(QGraphicsView):
         return self._link is not None
 
     def begin_link(self, item: NodeItem, port_id: str, is_input: bool) -> None:
+        if not self._edit_allowed():
+            return
         self.cancel_link()
         if is_input:
             existing = next(
@@ -1584,6 +1661,8 @@ class NodeCanvas(QGraphicsView):
         return None
 
     def finish_link(self, scene_pos: QPointF) -> None:
+        if not self._edit_allowed():
+            return
         link = self._link
         if link is None:
             return
@@ -1861,6 +1940,10 @@ class NodeCanvas(QGraphicsView):
             back.setToolTip("Alt+Up")
             back.triggered.connect(self.exit_group)
             menu.addSeparator()
+        if self._run_locked:
+            fit = menu.addAction(self.tr("适应视图"))
+            fit.triggered.connect(self.fit_view)
+            return menu
         self._build_add_menu(menu)
         menu.addSeparator()
         paste = menu.addAction(self.tr("粘贴节点"))
@@ -1900,6 +1983,9 @@ class NodeCanvas(QGraphicsView):
             super().contextMenuEvent(event)
             return
         if isinstance(item, EdgeItem):
+            if self._run_locked:
+                event.accept()
+                return
             menu = QMenu(self)
             action = menu.addAction(self.tr("删除连线"))
             action.triggered.connect(lambda: self._delete_edge(item.edge))
@@ -1908,6 +1994,8 @@ class NodeCanvas(QGraphicsView):
         self._build_blank_menu().exec(event.globalPos())
 
     def _delete_edge(self, edge: Edge) -> None:
+        if not self._edit_allowed():
+            return
         before = self.snapshot()
         self._graph.disconnect(edge)
         self._rebuild_edges()
