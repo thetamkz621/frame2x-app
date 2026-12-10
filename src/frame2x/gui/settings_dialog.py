@@ -432,6 +432,7 @@ class SettingsDialog(QDialog):
             ui=UiSettings(
                 language=self.language_combo.currentData() or "system",
                 theme=self._original.ui.theme,
+                snap_to_nodes=self._original.ui.snap_to_nodes,
             ),
             performance=self._original.performance,
         )

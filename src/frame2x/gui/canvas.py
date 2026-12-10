@@ -131,6 +131,14 @@ class NodeCanvas(QGraphicsView):
         self._execution_signatures: dict[str, str] = {}
         self._execution_states: dict[str, tuple[str, str]] = {}
         self._run_locked = False
+        self._snap_enabled = True
+        self._snap_x: float | None = None
+        self._snap_y: float | None = None
+        self._snap_x_target: NodeItem | None = None
+        self._snap_y_target: NodeItem | None = None
+        self._snap_x_line: int | None = None
+        self._snap_y_line: int | None = None
+        self._snap_selection_rect: QRectF | None = None
 
         from PySide6.QtWidgets import QGraphicsScene
 
@@ -186,6 +194,15 @@ class NodeCanvas(QGraphicsView):
     @property
     def run_locked(self) -> bool:
         return self._run_locked
+
+    @property
+    def snap_enabled(self) -> bool:
+        return self._snap_enabled
+
+    def set_snap_enabled(self, enabled: bool) -> None:
+        self._snap_enabled = bool(enabled)
+        if not self._snap_enabled:
+            self.clear_snap_guides()
 
     def set_run_locked(self, locked: bool) -> None:
         """Switch the canvas between editable and run-time read-only modes."""
@@ -1336,6 +1353,120 @@ class NodeCanvas(QGraphicsView):
                     self.tr("参数或输入已修改，需重新运行"),
                 )
 
+    def selected_layout_items(self) -> list[NodeItem]:
+        return [
+            item
+            for item in self._scene.selectedItems()
+            if isinstance(item, NodeItem)
+            and item.node.id not in (GROUP_INPUT_NODE, GROUP_OUTPUT_NODE)
+        ]
+
+    def align_selected(self, mode: str) -> bool:
+        """Align selected nodes to a shared edge or center line."""
+        if not self._edit_allowed():
+            return False
+        items = self.selected_layout_items()
+        if len(items) < 2:
+            self.status_message.emit(
+                self.tr("请选择至少两个节点进行对齐"), "warning"
+            )
+            return False
+        rects = {item: item.sceneBoundingRect() for item in items}
+        left = min(rect.left() for rect in rects.values())
+        right = max(rect.right() for rect in rects.values())
+        top = min(rect.top() for rect in rects.values())
+        bottom = max(rect.bottom() for rect in rects.values())
+        targets = {
+            "left": left,
+            "hcenter": (left + right) / 2.0,
+            "right": right,
+            "top": top,
+            "vcenter": (top + bottom) / 2.0,
+            "bottom": bottom,
+        }
+        if mode not in targets:
+            return False
+        before = self.snapshot()
+        target = targets[mode]
+        for item, rect in rects.items():
+            if mode == "left":
+                offset = QPointF(target - rect.left(), 0.0)
+            elif mode == "hcenter":
+                offset = QPointF(target - rect.center().x(), 0.0)
+            elif mode == "right":
+                offset = QPointF(target - rect.right(), 0.0)
+            elif mode == "top":
+                offset = QPointF(0.0, target - rect.top())
+            elif mode == "vcenter":
+                offset = QPointF(0.0, target - rect.center().y())
+            else:
+                offset = QPointF(0.0, target - rect.bottom())
+            item.setPos(item.pos() + offset)
+        self.update_edges()
+        labels = {
+            "left": self.tr("左对齐"),
+            "hcenter": self.tr("水平居中"),
+            "right": self.tr("右对齐"),
+            "top": self.tr("上对齐"),
+            "vcenter": self.tr("垂直居中"),
+            "bottom": self.tr("下对齐"),
+        }
+        self._push_edit(before, labels[mode])
+        return True
+
+    def distribute_selected(self, axis: str) -> bool:
+        """Distribute selected nodes with equal gaps between their bounds."""
+        if not self._edit_allowed():
+            return False
+        items = self.selected_layout_items()
+        if len(items) < 3:
+            self.status_message.emit(
+                self.tr("请选择至少三个节点进行等距分布"), "warning"
+            )
+            return False
+        if axis not in {"horizontal", "vertical"}:
+            return False
+        before = self.snapshot()
+        rects = {item: item.sceneBoundingRect() for item in items}
+        if axis == "horizontal":
+            ordered = sorted(items, key=lambda item: rects[item].center().x())
+            first = rects[ordered[0]]
+            last = rects[ordered[-1]]
+            total_width = sum(rect.width() for rect in rects.values())
+            gap = (
+                last.right() - first.left() - total_width
+            ) / (len(ordered) - 1)
+            cursor = first.right()
+            for item in ordered[1:-1]:
+                target_left = cursor + gap
+                item.setPos(
+                    item.pos()
+                    + QPointF(target_left - rects[item].left(), 0.0)
+                )
+                cursor = target_left + rects[item].width()
+        else:
+            ordered = sorted(items, key=lambda item: rects[item].center().y())
+            first = rects[ordered[0]]
+            last = rects[ordered[-1]]
+            total_height = sum(rect.height() for rect in rects.values())
+            gap = (
+                last.bottom() - first.top() - total_height
+            ) / (len(ordered) - 1)
+            cursor = first.bottom()
+            for item in ordered[1:-1]:
+                target_top = cursor + gap
+                item.setPos(
+                    item.pos()
+                    + QPointF(0.0, target_top - rects[item].top())
+                )
+                cursor = target_top + rects[item].height()
+        self.update_edges()
+        self._push_edit(
+            before,
+            self.tr("水平等距") if axis == "horizontal" else self.tr("垂直等距"),
+        )
+        return True
+
     def on_node_parameters_changed(self, node_id: str) -> None:
         if not self._edit_allowed():
             return
@@ -1510,12 +1641,160 @@ class NodeCanvas(QGraphicsView):
         self.context_changed.emit(self.breadcrumb())
         self.on_graph_changed()
 
+    def clear_snap_guides(self) -> None:
+        self._snap_x = None
+        self._snap_y = None
+        self._snap_x_target = None
+        self._snap_y_target = None
+        self._snap_x_line = None
+        self._snap_y_line = None
+        self._snap_selection_rect = None
+        self.viewport().update()
+
+    def snap_node_positions(
+        self,
+        proposed: dict[NodeItem, QPointF],
+        *,
+        bypass: bool = False,
+    ) -> dict[NodeItem, QPointF]:
+        """Snap a dragged node group to other node edges and centers.
+
+        A snap is latched until the group moves beyond a larger release
+        threshold, avoiding guide flicker when several candidates are close.
+        Same-kind edge/center matches win ties over cross-kind matches.
+        """
+        selected = list(proposed)
+        if bypass or not selected or not self._snap_enabled:
+            self.clear_snap_guides()
+            return dict(proposed)
+        others = [
+            item for item in self.node_items.values() if item not in proposed
+        ]
+        if not others:
+            self.clear_snap_guides()
+            return dict(proposed)
+
+        selected_rect = QRectF()
+        for item in selected:
+            rect = item.boundingRect().translated(proposed[item])
+            selected_rect = (
+                rect if selected_rect.isNull() else selected_rect.united(rect)
+            )
+
+        scale = max(self.transform().m11(), 0.01)
+        activate = 6.0 / scale
+        release = 10.0 / scale
+        x_lines = (
+            selected_rect.left(),
+            selected_rect.center().x(),
+            selected_rect.right(),
+        )
+        y_lines = (
+            selected_rect.top(),
+            selected_rect.center().y(),
+            selected_rect.bottom(),
+        )
+
+        def keep_latched(
+            lines: tuple[float, float, float],
+            target: NodeItem | None,
+            target_coord: float | None,
+            line_index: int | None,
+        ):
+            if (
+                target is None
+                or target not in others
+                or target_coord is None
+                or line_index is None
+            ):
+                return None
+            distance = abs(target_coord - lines[line_index])
+            if distance > release:
+                return None
+            return target_coord - lines[line_index], target_coord, target, line_index
+
+        x_match = keep_latched(
+            x_lines,
+            self._snap_x_target,
+            self._snap_x,
+            self._snap_x_line,
+        )
+        y_match = keep_latched(
+            y_lines,
+            self._snap_y_target,
+            self._snap_y,
+            self._snap_y_line,
+        )
+
+        x_candidates = []
+        y_candidates = []
+        for item in others:
+            rect = item.sceneBoundingRect()
+            x_targets = (rect.left(), rect.center().x(), rect.right())
+            y_targets = (rect.top(), rect.center().y(), rect.bottom())
+            for line_index, line in enumerate(x_lines):
+                for target_index, target in enumerate(x_targets):
+                    distance = abs(target - line)
+                    if distance > activate:
+                        continue
+                    score = distance + (0.0 if line_index == target_index else activate * 0.35)
+                    x_candidates.append(
+                        (score, distance, target - line, target, item, line_index)
+                    )
+            for line_index, line in enumerate(y_lines):
+                for target_index, target in enumerate(y_targets):
+                    distance = abs(target - line)
+                    if distance > activate:
+                        continue
+                    score = distance + (0.0 if line_index == target_index else activate * 0.35)
+                    y_candidates.append(
+                        (score, distance, target - line, target, item, line_index)
+                    )
+
+        if x_match is None and x_candidates:
+            _score, _distance, dx, target, item, line_index = min(
+                x_candidates, key=lambda candidate: (candidate[0], candidate[1])
+            )
+            x_match = (dx, target, item, line_index)
+        if y_match is None and y_candidates:
+            _score, _distance, dy, target, item, line_index = min(
+                y_candidates, key=lambda candidate: (candidate[0], candidate[1])
+            )
+            y_match = (dy, target, item, line_index)
+
+        if x_match is None:
+            self._snap_x = None
+            self._snap_x_target = None
+            self._snap_x_line = None
+        else:
+            dx, self._snap_x, self._snap_x_target, self._snap_x_line = x_match
+        if y_match is None:
+            self._snap_y = None
+            self._snap_y_target = None
+            self._snap_y_line = None
+        else:
+            dy, self._snap_y, self._snap_y_target, self._snap_y_line = y_match
+
+        offset = QPointF(
+            x_match[0] if x_match is not None else 0.0,
+            y_match[0] if y_match is not None else 0.0,
+        )
+        self._snap_selection_rect = selected_rect.translated(offset)
+        self.viewport().update()
+        if x_match is None and y_match is None:
+            return dict(proposed)
+        return {
+            item: position + offset for item, position in proposed.items()
+        }
+
     def begin_move(self) -> None:
         if not self._edit_allowed():
             return
+        self.clear_snap_guides()
         self._move_before = self.snapshot()
 
     def finish_move(self) -> None:
+        self.clear_snap_guides()
         if not self._edit_allowed():
             return
         before = self._move_before
@@ -1896,6 +2175,31 @@ class NodeCanvas(QGraphicsView):
             event.accept()
             return
         super().keyPressEvent(event)
+
+    def drawForeground(self, painter: QPainter, rect: QRectF) -> None:
+        super().drawForeground(painter, rect)
+        if self._snap_x is None and self._snap_y is None:
+            return
+        selected = self._snap_selection_rect
+        if selected is None:
+            return
+        color = QColor(theme.NODE_SELECTED)
+        guide_pen = QPen(color, 1.3, Qt.PenStyle.DashLine)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+
+        if self._snap_x is not None and self._snap_x_target is not None:
+            target_rect = self._snap_x_target.sceneBoundingRect()
+            top = min(selected.top(), target_rect.top())
+            bottom = max(selected.bottom(), target_rect.bottom())
+            painter.setPen(guide_pen)
+            painter.drawLine(QLineF(self._snap_x, top, self._snap_x, bottom))
+
+        if self._snap_y is not None and self._snap_y_target is not None:
+            target_rect = self._snap_y_target.sceneBoundingRect()
+            left = min(selected.left(), target_rect.left())
+            right = max(selected.right(), target_rect.right())
+            painter.setPen(guide_pen)
+            painter.drawLine(QLineF(left, self._snap_y, right, self._snap_y))
 
     def drawBackground(self, painter: QPainter, rect: QRectF) -> None:
         painter.fillRect(rect, QColor(theme.BACKGROUND))

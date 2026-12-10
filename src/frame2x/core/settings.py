@@ -35,6 +35,7 @@ DEFAULT_KEEP_RUNS = 1
 DEFAULT_CPU_WORKERS = 3
 DEFAULT_LANGUAGE = "system"
 DEFAULT_THEME = "dark"
+DEFAULT_SNAP_TO_NODES = True
 DEFAULT_REALCUGAN_TILE = 0
 
 _THEMES = {"dark", "light"}
@@ -63,6 +64,10 @@ def _integer(value: Any, default: int, minimum: int | None = None) -> int:
     if minimum is not None and result < minimum:
         return default
     return result
+
+
+def _boolean(value: Any, default: bool) -> bool:
+    return value if isinstance(value, bool) else default
 
 
 def _theme(value: Any) -> str:
@@ -140,15 +145,26 @@ class RuntimeSettings:
 class UiSettings:
     language: str = DEFAULT_LANGUAGE
     theme: str = DEFAULT_THEME
+    snap_to_nodes: bool = DEFAULT_SNAP_TO_NODES
 
-    def to_dict(self) -> dict[str, str]:
-        return {"language": self.language, "theme": self.theme}
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "language": self.language,
+            "theme": self.theme,
+            "snap_to_nodes": self.snap_to_nodes,
+        }
 
     @classmethod
     def from_dict(cls, payload: Any) -> UiSettings:
         data = payload if isinstance(payload, dict) else {}
         language = _text(data.get("language"), DEFAULT_LANGUAGE).strip() or DEFAULT_LANGUAGE
-        return cls(language=language, theme=_theme(data.get("theme")))
+        return cls(
+            language=language,
+            theme=_theme(data.get("theme")),
+            snap_to_nodes=_boolean(
+                data.get("snap_to_nodes"), DEFAULT_SNAP_TO_NODES
+            ),
+        )
 
 
 @dataclass

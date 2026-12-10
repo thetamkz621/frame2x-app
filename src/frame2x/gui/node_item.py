@@ -106,7 +106,9 @@ class NodeItem(QGraphicsObject):
         self._progress: float | None = None
         self._progress_detail = ""
         self._hover_port: tuple[str, bool] | None = None
-        self._press_pos: QPointF | None = None
+        self._drag_active = False
+        self._drag_start_scene = QPointF()
+        self._drag_start_positions: dict[NodeItem, QPointF] = {}
         self.interface = definition.interface(node.variant)
         self._inputs = self.interface.inputs
         self._outputs = self.interface.outputs
@@ -118,8 +120,7 @@ class NodeItem(QGraphicsObject):
         self._run_locked = False
 
         self.setFlags(
-            QGraphicsItem.GraphicsItemFlag.ItemIsMovable
-            | QGraphicsItem.GraphicsItemFlag.ItemIsSelectable
+            QGraphicsItem.GraphicsItemFlag.ItemIsSelectable
             | QGraphicsItem.GraphicsItemFlag.ItemSendsGeometryChanges
         )
         self.setAcceptHoverEvents(True)
@@ -893,7 +894,7 @@ class NodeItem(QGraphicsObject):
         self._run_locked = bool(locked)
         self.setFlag(
             QGraphicsItem.GraphicsItemFlag.ItemIsMovable,
-            not self._run_locked,
+            False,
         )
         self.setAcceptHoverEvents(not self._run_locked)
         for proxy in self._param_proxies:
@@ -911,13 +912,43 @@ class NodeItem(QGraphicsObject):
                 self.canvas.begin_link(self, hit[0], hit[1])
                 event.accept()
                 return
-            self._press_pos = self.pos()
-            self.canvas.begin_move()
         super().mousePressEvent(event)
+        if event.button() != Qt.MouseButton.LeftButton or not self.isSelected():
+            return
+        selected = [
+            item
+            for item in self.scene().selectedItems()
+            if isinstance(item, NodeItem)
+        ]
+        if not selected:
+            return
+        self._drag_active = True
+        self._drag_start_scene = event.scenePos()
+        self._drag_start_positions = {
+            item: QPointF(item.pos()) for item in selected
+        }
+        self.canvas.begin_move()
+        event.accept()
 
     def mouseMoveEvent(self, event) -> None:
         if self._run_locked:
             super().mouseMoveEvent(event)
+            return
+        if self._drag_active:
+            delta = event.scenePos() - self._drag_start_scene
+            proposed = {
+                item: position + delta
+                for item, position in self._drag_start_positions.items()
+            }
+            snapped = self.canvas.snap_node_positions(
+                proposed,
+                bypass=bool(
+                    event.modifiers() & Qt.KeyboardModifier.AltModifier
+                ),
+            )
+            for item, position in snapped.items():
+                item.setPos(position)
+            event.accept()
             return
         if self.canvas.link_active:
             self.canvas.update_link(event.scenePos())
@@ -929,14 +960,17 @@ class NodeItem(QGraphicsObject):
         if self._run_locked:
             super().mouseReleaseEvent(event)
             return
+        if self._drag_active:
+            self._drag_active = False
+            self._drag_start_positions.clear()
+            self.canvas.finish_move()
+            event.accept()
+            return
         if self.canvas.link_active:
             self.canvas.finish_link(event.scenePos())
             event.accept()
             return
         super().mouseReleaseEvent(event)
-        if self._press_pos is not None:
-            self.canvas.finish_move()
-        self._press_pos = None
 
     def itemChange(self, change, value):
         if change == QGraphicsItem.GraphicsItemChange.ItemPositionHasChanged:

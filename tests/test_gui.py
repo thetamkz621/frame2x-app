@@ -45,6 +45,7 @@ from frame2x.core.groups import (
 )
 from frame2x.core.registry import REGISTRY
 from frame2x.core.scheduler import NodeRecord, NodeState, RunReport
+from frame2x.core.settings import Settings, SettingsStore, UiSettings
 from frame2x.gui import node_info, theme
 from frame2x.gui.connections_dialog import ConnectionsDialog
 from frame2x.gui.history import HistoryDialog
@@ -266,6 +267,8 @@ def test_run_lock_makes_canvas_read_only(app):
         assert not window.action_undo.isEnabled()
         assert not window.action_redo.isEnabled()
         assert not window.action_history.isEnabled()
+        assert not window.action_align_left.isEnabled()
+        assert not window.action_distribute_h.isEnabled()
         assert not window.action_cleanup.isEnabled()
         assert not window.action_cleanup_cache.isEnabled()
         assert not window.add_button.isEnabled()
@@ -1331,6 +1334,147 @@ def test_parameter_edit_merges_into_one_undo(app):
 
         canvas.undo_stack.undo()
         assert canvas.graph.nodes[rife.id].parameters["multiplier"] == original
+    finally:
+        close_window(window)
+
+
+def test_layout_align_distribute_and_undo(app):
+    window = MainWindow()
+    try:
+        canvas = window.canvas
+        graph = WorkflowGraph()
+        graph.add_node("rife", node_id="a", position=(0, 0))
+        graph.add_node("rife", node_id="b", position=(180, 80))
+        graph.add_node("rife", node_id="c", position=(420, 160))
+        canvas.set_graph(graph)
+
+        for item in canvas.node_items.values():
+            item.setSelected(True)
+        assert canvas.align_selected("left")
+        aligned_left = sorted(
+            item.sceneBoundingRect().left()
+            for item in canvas.node_items.values()
+        )
+        assert aligned_left[0] == pytest.approx(aligned_left[1])
+        assert aligned_left[1] == pytest.approx(aligned_left[2])
+
+        canvas.undo_stack.undo()
+        assert canvas.graph.nodes["a"].position == (0.0, 0.0)
+        assert canvas.graph.nodes["b"].position == (180.0, 80.0)
+        assert canvas.graph.nodes["c"].position == (420.0, 160.0)
+
+        for item in canvas.node_items.values():
+            item.setSelected(True)
+        assert canvas.distribute_selected("horizontal")
+        rects = sorted(
+            (item.sceneBoundingRect() for item in canvas.node_items.values()),
+            key=lambda rect: rect.left(),
+        )
+        gaps = [
+            rects[index + 1].left() - rects[index].right()
+            for index in range(len(rects) - 1)
+        ]
+        assert gaps[0] == pytest.approx(gaps[1])
+        canvas.undo_stack.undo()
+        assert canvas.graph.nodes["b"].position == (180.0, 80.0)
+    finally:
+        close_window(window)
+
+
+def test_layout_snap_geometry_and_alt_bypass(app):
+    window = MainWindow()
+    try:
+        canvas = window.canvas
+        graph = WorkflowGraph()
+        graph.add_node("rife", node_id="moving", position=(0, 0))
+        graph.add_node("rife", node_id="target", position=(400, 100))
+        canvas.set_graph(graph)
+        moving = canvas.node_items["moving"]
+        target = canvas.node_items["target"]
+        proposed = {moving: QPointF(395.0, 104.0)}
+        snapped = canvas.snap_node_positions(proposed)
+        assert snapped[moving] == QPointF(400.0, 100.0)
+        assert canvas._snap_x_target is target
+        assert canvas._snap_y_target is target
+
+        latched = canvas.snap_node_positions({moving: QPointF(391.0, 106.0)})
+        assert latched[moving] == QPointF(400.0, 100.0)
+
+        released = canvas.snap_node_positions({moving: QPointF(380.0, 120.0)})
+        assert released[moving] == QPointF(380.0, 120.0)
+        assert canvas._snap_x is None
+        assert canvas._snap_y is None
+
+        bypassed = canvas.snap_node_positions(proposed, bypass=True)
+        assert bypassed[moving] == QPointF(395.0, 104.0)
+        assert canvas._snap_x is None
+        assert canvas._snap_y is None
+
+        assert window.action_snap_to_nodes.isCheckable()
+        assert window.action_snap_to_nodes.isChecked()
+        assert window.action_snap_to_nodes.text() == "节点吸附"
+        window.action_snap_to_nodes.setChecked(False)
+        assert not canvas.snap_enabled
+        assert not SettingsStore().load().ui.snap_to_nodes
+        disabled = canvas.snap_node_positions(proposed)
+        assert disabled[moving] == QPointF(395.0, 104.0)
+        window.action_snap_to_nodes.setChecked(True)
+        assert canvas.snap_enabled
+        assert SettingsStore().load().ui.snap_to_nodes
+    finally:
+        close_window(window)
+
+
+def test_main_window_restores_disabled_snapping(app, tmp_path):
+    settings_path = tmp_path / "settings.json"
+    SettingsStore(settings_path).save(
+        Settings(ui=UiSettings(snap_to_nodes=False))
+    )
+
+    window = MainWindow()
+    try:
+        assert not window.action_snap_to_nodes.isChecked()
+        assert not window.canvas.snap_enabled
+    finally:
+        close_window(window)
+
+
+def test_node_drag_moves_selected_group(app):
+    window = MainWindow()
+    try:
+        window.show()
+        app.processEvents()
+        canvas = window.canvas
+        graph = WorkflowGraph()
+        graph.add_node("rife", node_id="a", position=(0, 0))
+        graph.add_node("rife", node_id="b", position=(240, 0))
+        canvas.set_graph(graph)
+        app.processEvents()
+        first = canvas.node_items["a"]
+        second = canvas.node_items["b"]
+        first.setSelected(True)
+        second.setSelected(True)
+        start_a = first.pos()
+        start_b = second.pos()
+        header = first.mapToScene(QPointF(30, 10))
+        start = canvas.mapFromScene(header)
+        end = start + QPoint(70, 45)
+        QTest.mousePress(
+            canvas.viewport(), Qt.MouseButton.LeftButton, pos=start
+        )
+        QTest.mouseMove(canvas.viewport(), end, delay=10)
+        QTest.mouseRelease(
+            canvas.viewport(), Qt.MouseButton.LeftButton, pos=end
+        )
+        app.processEvents()
+        assert first.pos() != start_a
+        assert second.pos() != start_b
+        assert first.pos().x() - start_a.x() == pytest.approx(
+            second.pos().x() - start_b.x()
+        )
+        assert first.pos().y() - start_a.y() == pytest.approx(
+            second.pos().y() - start_b.y()
+        )
     finally:
         close_window(window)
 

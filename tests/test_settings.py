@@ -12,6 +12,7 @@ from frame2x.core.settings import (
     DEFAULT_CPU_WORKERS,
     DEFAULT_KEEP_RUNS,
     DEFAULT_MAX_RUNS,
+    DEFAULT_SNAP_TO_NODES,
     DEFAULT_THEME,
     SETTINGS_FORMAT,
     SETTINGS_VERSION,
@@ -80,6 +81,7 @@ def test_missing_file_returns_defaults(tmp_path):
     assert settings.runtime.cache_max_bytes == DEFAULT_CACHE_LIMIT_BYTES
     assert settings.runtime.history_max_runs == DEFAULT_MAX_RUNS
     assert settings.ui.theme == DEFAULT_THEME
+    assert settings.ui.snap_to_nodes is DEFAULT_SNAP_TO_NODES
 
 
 def test_round_trip_and_atomic_save(tmp_path):
@@ -100,7 +102,7 @@ def test_round_trip_and_atomic_save(tmp_path):
             history_max_runs=7,
             keep_runs=2,
         ),
-        ui=UiSettings(language="en", theme="light"),
+        ui=UiSettings(language="en", theme="light", snap_to_nodes=False),
         performance=PerformanceSettings(realcugan_tile=128),
     )
 
@@ -110,6 +112,7 @@ def test_round_trip_and_atomic_save(tmp_path):
     assert payload["format"] == SETTINGS_FORMAT
     assert payload["version"] == SETTINGS_VERSION
     assert payload["tools"]["rife"] == "/opt/rife/rife-ncnn-vulkan"
+    assert payload["ui"]["snap_to_nodes"] is False
     assert store.load() == settings
     assert [item.name for item in tmp_path.iterdir()] == ["settings.json"]
 
@@ -124,7 +127,7 @@ def test_partial_payload_fills_defaults(tmp_path):
                 "runtime": {"cpu_workers": 8},
                 "tools": {"rife": "/opt/rife"},
                 "models": {"rife": "/opt/rife/model"},
-                "ui": {"theme": "blue"},
+                "ui": {"theme": "blue", "snap_to_nodes": "false"},
                 "unknown": {"keep": True},
             }
         ),
@@ -138,6 +141,7 @@ def test_partial_payload_fills_defaults(tmp_path):
     assert settings.tools.rife == "/opt/rife"
     assert settings.models.rife == "/opt/rife/model"
     assert settings.ui.theme == DEFAULT_THEME
+    assert settings.ui.snap_to_nodes is DEFAULT_SNAP_TO_NODES
     assert settings.workspace is None
 
 

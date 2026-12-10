@@ -303,6 +303,30 @@ class MainWindow(QMainWindow):
         self.action_delete_selected = self._action(
             self.tr("删除选中"), self.canvas.delete_selected
         )
+        self.action_align_left = self._action(
+            self.tr("左对齐"), lambda: self.canvas.align_selected("left")
+        )
+        self.action_align_hcenter = self._action(
+            self.tr("水平居中"), lambda: self.canvas.align_selected("hcenter")
+        )
+        self.action_align_right = self._action(
+            self.tr("右对齐"), lambda: self.canvas.align_selected("right")
+        )
+        self.action_align_top = self._action(
+            self.tr("上对齐"), lambda: self.canvas.align_selected("top")
+        )
+        self.action_align_vcenter = self._action(
+            self.tr("垂直居中"), lambda: self.canvas.align_selected("vcenter")
+        )
+        self.action_align_bottom = self._action(
+            self.tr("下对齐"), lambda: self.canvas.align_selected("bottom")
+        )
+        self.action_distribute_h = self._action(
+            self.tr("水平等距"), lambda: self.canvas.distribute_selected("horizontal")
+        )
+        self.action_distribute_v = self._action(
+            self.tr("垂直等距"), lambda: self.canvas.distribute_selected("vertical")
+        )
         self.action_run = self._action(self.tr("运行全部"), self.run_all, "F5", style.SP_MediaPlay)
         self.action_run_selected = self._action(
             self.tr("运行选中节点"), self.run_selected, "Shift+F5"
@@ -357,6 +381,12 @@ class MainWindow(QMainWindow):
         )
         self.action_back.setEnabled(False)
         self.action_fit = self._action(self.tr("适应视图"), self.canvas.fit_view, "Ctrl+0")
+        self.action_snap_to_nodes = QAction(self.tr("节点吸附"), self)
+        self.action_snap_to_nodes.setCheckable(True)
+        snap_enabled = bool(self.settings.ui.snap_to_nodes)
+        self.action_snap_to_nodes.setChecked(snap_enabled)
+        self.canvas.set_snap_enabled(snap_enabled)
+        self.action_snap_to_nodes.toggled.connect(self._set_snapping_enabled)
         self.action_zoom_in = self._action(self.tr("放大"), self.canvas.zoom_in, "Ctrl+=")
         self.action_zoom_out = self._action(self.tr("缩小"), self.canvas.zoom_out, "Ctrl+-")
         self.action_open_workspace = self._action(
@@ -428,6 +458,18 @@ class MainWindow(QMainWindow):
         edit_menu.addAction(self.action_delete_selected)
         edit_menu.addAction(self.action_connections)
         edit_menu.addSeparator()
+        layout_menu = edit_menu.addMenu(self.tr("对齐与分布"))
+        layout_menu.addAction(self.action_align_left)
+        layout_menu.addAction(self.action_align_hcenter)
+        layout_menu.addAction(self.action_align_right)
+        layout_menu.addSeparator()
+        layout_menu.addAction(self.action_align_top)
+        layout_menu.addAction(self.action_align_vcenter)
+        layout_menu.addAction(self.action_align_bottom)
+        layout_menu.addSeparator()
+        layout_menu.addAction(self.action_distribute_h)
+        layout_menu.addAction(self.action_distribute_v)
+        edit_menu.addSeparator()
         edit_menu.addAction(self.action_group_create)
         edit_menu.addAction(self.action_group_ungroup)
         edit_menu.addSeparator()
@@ -442,6 +484,8 @@ class MainWindow(QMainWindow):
         self.view_menu.addAction(self.action_fit)
         self.view_menu.addAction(self.action_zoom_in)
         self.view_menu.addAction(self.action_zoom_out)
+        self.view_menu.addSeparator()
+        self.view_menu.addAction(self.action_snap_to_nodes)
         self.view_menu.addSeparator()
         appearance_menu = self.view_menu.addMenu(self.tr("外观"))
         appearance_menu.addAction(self.action_theme_dark)
@@ -758,6 +802,21 @@ class MainWindow(QMainWindow):
         self._update_failure_actions()
         self._update_edit_actions()
 
+    def _set_snapping_enabled(self, enabled: bool) -> None:
+        enabled = bool(enabled)
+        self.canvas.set_snap_enabled(enabled)
+        self.settings.ui.snap_to_nodes = enabled
+        try:
+            self.settings_store.save(self.settings)
+        except OSError as exc:
+            LOGGER.warning("Could not persist node snapping preference: %s", exc)
+        self._show_hint(
+            self.tr("节点吸附已开启")
+            if enabled
+            else self.tr("节点吸附已关闭"),
+            "info",
+        )
+
     def _update_edit_actions(self) -> None:
         if not hasattr(self, "action_copy"):
             return
@@ -771,6 +830,25 @@ class MainWindow(QMainWindow):
         self.action_paste.setEnabled(
             editable and self.canvas.has_clipboard_payload()
         )
+        self._update_layout_actions()
+
+    def _update_layout_actions(self) -> None:
+        if not hasattr(self, "action_align_left"):
+            return
+        selected = len(self.canvas.selected_layout_items())
+        editable = not self._running and not self.canvas.run_locked
+        for action in (
+            self.action_align_left,
+            self.action_align_hcenter,
+            self.action_align_right,
+            self.action_align_top,
+            self.action_align_vcenter,
+            self.action_align_bottom,
+        ):
+            action.setEnabled(editable and selected >= 2)
+        self.action_distribute_h.setEnabled(editable and selected >= 3)
+        self.action_distribute_v.setEnabled(editable and selected >= 3)
+
     def _request_document_action(self, label: str, callback) -> None:
         """Run a document-replacing action, interrupting an active run if needed."""
         if not self._running:
@@ -817,6 +895,17 @@ class MainWindow(QMainWindow):
         self.action_cleanup_cache.setEnabled(editable)
         self.action_settings.setEnabled(editable)
         self.add_button.setEnabled(editable)
+        for action in (
+            self.action_align_left,
+            self.action_align_hcenter,
+            self.action_align_right,
+            self.action_align_top,
+            self.action_align_vcenter,
+            self.action_align_bottom,
+            self.action_distribute_h,
+            self.action_distribute_v,
+        ):
+            action.setEnabled(False)
         if not editable:
             self.action_copy.setEnabled(False)
             self.action_paste.setEnabled(False)
