@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import node_text
+from .node_combo import NodeComboBox
 
 _MAX_HEIGHT = 120
 
@@ -48,7 +49,7 @@ class GpuSelector(QWidget):
         self._multi = False
         self._rows: list[tuple[str, QCheckBox]] = []
 
-        self._combo = QComboBox()
+        self._combo = NodeComboBox()
         self._combo.setSizeAdjustPolicy(
             QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
         )

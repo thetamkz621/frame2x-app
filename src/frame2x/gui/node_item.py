@@ -41,53 +41,8 @@ from ..core.pseudo import PSEUDO_NODE_TYPE, pseudo_snapshot
 from ..core.registry import NodeDefinition, NodeRegistry, ParamDef
 from . import node_text, theme
 from .gpu_selector import GpuSelector
+from .node_combo import NodeComboBox
 from .node_info import NodeInfoPanel, create_node_info
-
-
-class NodeComboBox(QComboBox):
-    """Combo box whose proxy popup stays above sibling node widgets."""
-
-    def __init__(self) -> None:
-        super().__init__()
-        self._raised_proxy = None
-        self._previous_z = 0.0
-
-    def _owner_proxy(self):
-        widget = self.parentWidget()
-        while widget is not None:
-            proxy = widget.graphicsProxyWidget()
-            if proxy is not None:
-                return proxy
-            widget = widget.parentWidget()
-        return None
-
-    def _restore_proxy(self) -> None:
-        if self._raised_proxy is not None:
-            try:
-                self._raised_proxy.setZValue(self._previous_z)
-            except RuntimeError:
-                pass
-            self._raised_proxy = None
-
-    def showPopup(self) -> None:
-        self._restore_proxy()
-        proxy = self._owner_proxy()
-        scene = proxy.scene() if proxy is not None else None
-        if proxy is not None and scene is not None:
-            highest = max(
-                (item.zValue() for item in scene.items() if item is not proxy),
-                default=0.0,
-            )
-            self._raised_proxy = proxy
-            self._previous_z = proxy.zValue()
-            proxy.setZValue(highest + 1.0)
-        super().showPopup()
-
-    def hidePopup(self) -> None:
-        try:
-            super().hidePopup()
-        finally:
-            self._restore_proxy()
 
 
 class NodeItem(QGraphicsObject):
@@ -96,6 +51,8 @@ class NodeItem(QGraphicsObject):
     PORT_ROW = 21.0
     PORT_HIT_RADIUS = 18.0
     FOOTER_H = 26.0
+    Z_BASE = 1.0
+    Z_SELECTED = 2.0
 
     def __init__(self, node: NodeInstance, definition: NodeDefinition, canvas) -> None:
         super().__init__()
@@ -125,7 +82,7 @@ class NodeItem(QGraphicsObject):
             | QGraphicsItem.GraphicsItemFlag.ItemSendsGeometryChanges
         )
         self.setAcceptHoverEvents(True)
-        self.setZValue(1.0)
+        self.setZValue(self.Z_BASE)
         tooltip = " · ".join(
             part
             for part in (
@@ -911,6 +868,11 @@ class NodeItem(QGraphicsObject):
         if self._variant_combo is not None:
             self._variant_combo.setEnabled(not self._run_locked)
 
+    def _sync_z_value(self, selected: bool | None = None) -> None:
+        if selected is None:
+            selected = self.isSelected()
+        self.setZValue(self.Z_SELECTED if selected else self.Z_BASE)
+
     def mousePressEvent(self, event) -> None:
         if self._run_locked:
             super().mousePressEvent(event)
@@ -986,6 +948,8 @@ class NodeItem(QGraphicsObject):
             self.node.position = (float(self.pos().x()), float(self.pos().y()))
             if self.scene() is not None:
                 self.canvas.update_edges()
+        elif change == QGraphicsItem.GraphicsItemChange.ItemSelectedHasChanged:
+            self._sync_z_value(selected=bool(value))
         return super().itemChange(change, value)
 
     def mouseDoubleClickEvent(self, event) -> None:

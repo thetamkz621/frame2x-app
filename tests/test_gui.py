@@ -543,6 +543,35 @@ def test_connection_guide_snaps_to_a_nearby_compatible_port(app):
         close_window(window)
 
 
+def test_connection_guide_and_edges_use_opposite_node_stacking(app):
+    window = MainWindow()
+    try:
+        canvas = window.canvas
+        graph = WorkflowGraph()
+        graph.add_node("video_source", node_id="source", position=(0, 0))
+        graph.add_node("frame_extract", node_id="split", position=(400, 0))
+        canvas.set_graph(graph)
+        app.processEvents()
+
+        source = canvas.node_items["source"]
+        split = canvas.node_items["split"]
+        source.setSelected(True)
+        canvas.begin_link(source, "video", False)
+        assert canvas._link_item is not None
+        assert canvas._link_item.zValue() > max(
+            source.zValue(), split.zValue()
+        )
+
+        target = split.port_center("video", True)
+        assert target is not None
+        canvas.finish_link(split.mapToScene(target))
+        assert len(canvas.edge_items) == 1
+        edge = canvas.edge_items[0]
+        assert edge.zValue() < min(source.zValue(), split.zValue())
+    finally:
+        close_window(window)
+
+
 def test_parameter_edit_marks_node_stale(app):
     window = MainWindow()
     try:
@@ -1548,6 +1577,41 @@ def test_node_drag_moves_selected_group(app):
         close_window(window)
 
 
+def test_selected_node_stays_on_top_while_dragging(app):
+    window = MainWindow()
+    try:
+        window.show()
+        app.processEvents()
+        canvas = window.canvas
+        graph = WorkflowGraph()
+        graph.add_node("rife", node_id="selected", position=(0, 0))
+        graph.add_node("rife", node_id="other", position=(400, 0))
+        canvas.set_graph(graph)
+        app.processEvents()
+        selected = canvas.node_items["selected"]
+        other = canvas.node_items["other"]
+
+        selected.setSelected(True)
+        assert selected.zValue() > other.zValue()
+        header = canvas.mapFromScene(selected.mapToScene(QPointF(30, 10)))
+        QTest.mousePress(
+            canvas.viewport(), Qt.MouseButton.LeftButton, pos=header
+        )
+        assert selected.zValue() > other.zValue()
+        moved = header + QPoint(40, 30)
+        QTest.mouseMove(canvas.viewport(), moved, delay=10)
+        assert selected.zValue() > other.zValue()
+        QTest.mouseRelease(
+            canvas.viewport(), Qt.MouseButton.LeftButton, pos=moved
+        )
+        assert selected.zValue() > other.zValue()
+
+        selected.setSelected(False)
+        assert selected.zValue() == other.zValue()
+    finally:
+        close_window(window)
+
+
 def test_undo_node_move(app):
     window = MainWindow()
     try:
@@ -1797,21 +1861,39 @@ def test_choice_popup_stays_above_sibling_proxies(app):
         split = next(
             node for node in window.canvas.graph.nodes.values() if node.type == "frame_extract"
         )
-        combo = window.canvas.node_items[split.id].param_editor("vfr_policy")
+        item = window.canvas.node_items[split.id]
+        combo = item.param_editor("vfr_policy")
         assert combo is not None
 
-        proxy = window.canvas.node_items[split.id]._section_layout["main"]["proxy"]
+        proxy = item._section_layout["main"]["proxy"]
+        item.setSelected(True)
+        selected_z = item.zValue()
         combo.showPopup()
-        assert proxy.zValue() > max(
+        popup = combo._popup_proxy
+        assert popup is not None
+        assert item.zValue() == selected_z
+        assert proxy.zValue() == 0.0
+        assert popup.parentItem() is None
+        assert popup.zValue() > max(
             (
-                item.zValue()
-                for item in window.canvas.scene().items()
-                if item is not proxy
+                other.zValue()
+                for other in window.canvas.scene().items()
+                if other is not popup
             ),
             default=0.0,
         )
+        popup_point = popup.sceneBoundingRect().center().toPoint()
+        assert window.canvas.scene().items(popup_point)[0] is popup
         combo.hidePopup()
+        assert item.zValue() == selected_z
         assert proxy.zValue() == 0.0
+        assert not popup.isVisible()
+
+        combo.showPopup()
+        assert popup.parentItem() is None
+        assert item.zValue() == selected_z
+        combo.hidePopup()
+        assert popup.parentItem() is proxy
     finally:
         close_window(window)
 
