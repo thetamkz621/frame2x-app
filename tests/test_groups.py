@@ -130,6 +130,32 @@ def test_expansion_rewires_boundary_edges():
     assert targets["group"] == ["group::n2"]
 
 
+def test_expansion_preserves_node_envelope():
+    graph = WorkflowGraph()
+    graph.groups["g1"] = GroupDefinition(
+        id="g1",
+        label="封装",
+        nodes=(
+            NodeInstance(
+                "inside",
+                "task",
+                variant="frames",
+                variant_parameters={"frames": {"amount": 2}},
+                metadata={"note": "keep"},
+                extensions={"vendor.example": {"flag": True}},
+            ),
+        ),
+    )
+    graph.add_node("g1", node_id="group")
+
+    expanded, _ = expand_workflow(graph)
+    clone = expanded.nodes["group::inside"]
+    assert clone.variant == "frames"
+    assert clone.variant_parameters == {"frames": {"amount": 2}}
+    assert clone.metadata == {"note": "keep"}
+    assert clone.extensions == {"vendor.example": {"flag": True}}
+
+
 def test_input_endpoint_can_feed_several_inner_nodes():
     split = NodeInstance("n1", "task")
     copy = NodeInstance("n2", "task")

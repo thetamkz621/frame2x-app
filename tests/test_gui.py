@@ -1269,6 +1269,73 @@ def test_default_variant_connection_restores_after_round_trip(app):
         close_window(window)
 
 
+def test_copy_paste_across_workflows_uses_private_mime(app):
+    window = MainWindow()
+    try:
+        graph = WorkflowGraph()
+        source = graph.add_node("video_source", node_id="source", position=(0, 0))
+        split = graph.add_node("frame_extract", node_id="split", position=(120, 30))
+        graph.connect(source.id, "video", split.id, "video", REGISTRY)
+        window.canvas.set_graph(graph)
+        window.canvas.node_items[source.id].setSelected(True)
+        window.canvas.node_items[split.id].setSelected(True)
+        assert window.action_copy.isEnabled()
+        assert window.canvas.copy_selection()
+        assert window.action_paste.isEnabled()
+
+        mime = QApplication.clipboard().mimeData()
+        assert mime.hasFormat("application/x-frame2x-nodes+json")
+        assert not mime.hasText()
+
+        target = WorkflowGraph()
+        window.canvas.set_graph(target)
+        assert window.canvas.paste_clipboard(anchor=(300, 200))
+        assert len(window.canvas.graph.nodes) == 2
+        assert len(window.canvas.graph.edges) == 1
+        first_ids = set(window.canvas.graph.nodes)
+        positions = sorted(node.position for node in window.canvas.graph.nodes.values())
+        assert positions[0][0] < positions[1][0]
+
+        assert window.canvas.paste_clipboard(anchor=(300, 200))
+        second_ids = set(window.canvas.graph.nodes) - first_ids
+        assert len(second_ids) == 2
+        second_positions = sorted(
+            window.canvas.graph.nodes[node_id].position for node_id in second_ids
+        )
+        assert second_positions[0][0] == positions[0][0] + 24.0
+        assert second_positions[0][1] == positions[0][1] + 24.0
+        window.canvas.undo_stack.undo()
+        assert len(window.canvas.graph.nodes) == 2
+        window.canvas.undo_stack.redo()
+        assert len(window.canvas.graph.nodes) == 4
+    finally:
+        QApplication.clipboard().clear()
+        close_window(window)
+
+
+def test_copy_shortcut_does_not_steal_text_editor_selection(app):
+    window = MainWindow()
+    try:
+        rife = next(
+            node for node in window.canvas.graph.nodes.values() if node.type == "rife"
+        )
+        editor = window.canvas.node_items[rife.id].param_editor("jobs")
+        assert editor is not None
+        editor.setText("1:2:2")
+        editor.selectAll()
+        editor.setFocus()
+        app.processEvents()
+        QTest.keyClick(editor, Qt.Key.Key_C, Qt.KeyboardModifier.ControlModifier)
+        app.processEvents()
+        mime = QApplication.clipboard().mimeData()
+        assert mime is not None
+        assert mime.text() == "1:2:2"
+        assert not mime.hasFormat("application/x-frame2x-nodes+json")
+    finally:
+        QApplication.clipboard().clear()
+        close_window(window)
+
+
 def test_unknown_node_is_rendered_as_missing_placeholder(app):
     window = MainWindow()
     try:

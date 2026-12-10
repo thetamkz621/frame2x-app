@@ -705,7 +705,12 @@ class NodeItem(QGraphicsObject):
         painter.setFont(title_font)
         painter.setPen(QColor(theme.HEADER_TEXT))
         painter.drawText(
-            QRectF(12.0, 0.0, self.WIDTH - 42.0, self.HEADER_H),
+            QRectF(
+                12.0,
+                0.0,
+                self.WIDTH - 42.0,
+                self.HEADER_H,
+            ),
             int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft),
             node_text.translate(self.definition.label),
         )
@@ -887,6 +892,9 @@ class NodeItem(QGraphicsObject):
 
     def _build_node_menu(self) -> QMenu:
         menu = QMenu()
+        action_copy = menu.addAction(self.tr("复制节点"))
+        action_copy.triggered.connect(lambda: self.canvas.copy_selection())
+        menu.addSeparator()
         action_run = menu.addAction(self.tr("运行到此节点"))
         action_run.triggered.connect(lambda: self.canvas.request_run_node(self.node.id))
         action_rerun = menu.addAction(self.tr("重跑此节点（忽略缓存）"))

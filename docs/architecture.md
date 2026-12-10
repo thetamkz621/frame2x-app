@@ -10,7 +10,7 @@ GUI / PySide6                 编辑、展示、运行观察
         │ WorkflowGraph + 回调
         ▼
 Core（不依赖 Qt）             图模型、调度、数据、进程
-  graph / registry / data
+  graph / registry / data / clipboard
   executor / scheduler
         │
         ▼
@@ -304,7 +304,11 @@ libx264 与 10-bit 组合会在执行前拒绝。MP4/MOV 输出且音轨编码�
   `FRAME2X_GROUP_PRESETS`。预设文件包含根组及所有嵌套组定义；实例化时克隆全部定义
   并重映射 id，因此修改一个实例不会影响预设或其他实例。
 
-当前不支持复制粘贴、节点搜索和多视图。
+复制粘贴使用 Qt `QClipboard` 和 `application/x-frame2x-nodes+json` 私有 MIME；payload 是
+版本化的节点、选区内边和节点组定义快照，不写普通文本格式。粘贴会重新生成节点、边和组 ID，
+保留 active/disabled 内部连接，跨工作流仅依赖快照本身。未知节点类型继续显示缺失占位。
+
+当前仍不支持节点搜索和多视图。
 
 ## 8. 外部工具与 Vulkan
 
@@ -349,5 +353,5 @@ vendor/device ID。枚举顺序与 ncnn 的 `-g` 下标一致。
 - 失败只阻断下游，独立分支继续。
 - 取消应终止外部进程树。
 
-当前未实现：Fork、自定义命令节点、音频处理节点、VFR 原生时间戳保留、分块流水线、
+当前未实现：自定义命令节点、音频处理节点、VFR 原生时间戳保留、分块流水线、
 按设备区分的并发调度。

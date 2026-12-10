@@ -31,7 +31,7 @@ from ..core.cache import OutputCache
 from ..core.data_types import DATA_TYPES
 from ..core.demo import demo_graph
 from ..core.failures import migrate_legacy_failures
-from ..core.graph import GraphError, WorkflowGraph
+from ..core.graph import GROUP_INPUT_NODE, GROUP_OUTPUT_NODE, GraphError, WorkflowGraph
 from ..core.groups import (
     expand_workflow,
     load_group_preset,
@@ -114,6 +114,7 @@ class MainWindow(QMainWindow):
         self.notices = NoticeStack(self.canvas)
         self.notices.log_requested.connect(self._show_log)
         self.canvas.graph_changed.connect(self._on_graph_changed)
+        self.canvas.clipboard_changed.connect(self._update_edit_actions)
         self.canvas.status_message.connect(self._show_hint)
         self.canvas.run_node_requested.connect(self._run_node)
         self.canvas.rerun_node_requested.connect(self._rerun_node)
@@ -128,6 +129,9 @@ class MainWindow(QMainWindow):
         self._bridge.node_progress_text.connect(self._on_node_progress_text)
         self._bridge.log.connect(self._on_log)
         self._bridge.finished.connect(self._on_run_finished)
+        clipboard = QApplication.clipboard()
+        if clipboard is not None:
+            clipboard.dataChanged.connect(self._update_edit_actions)
 
         self._create_actions()
         self._create_menus()
@@ -252,7 +256,12 @@ class MainWindow(QMainWindow):
         self.action_undo.setShortcut(QKeySequence(QKeySequence.StandardKey.Undo))
         self.action_redo = self.canvas.undo_stack.createRedoAction(self, self.tr("重做"))
         self.action_redo.setShortcut(QKeySequence(QKeySequence.StandardKey.Redo))
-
+        self.action_copy = self._action(
+            self.tr("复制"), lambda: self.canvas.copy_selection()
+        )
+        self.action_paste = self._action(
+            self.tr("粘贴"), lambda: self.canvas.paste_clipboard()
+        )
         self.action_run = self._action(self.tr("运行全部"), self.run_all, "F5", style.SP_MediaPlay)
         self.action_run_selected = self._action(
             self.tr("运行选中节点"), self.run_selected, "Shift+F5"
@@ -331,6 +340,7 @@ class MainWindow(QMainWindow):
         self.theme_group.addAction(self.action_theme_light)
         self._sync_theme_actions()
         self._update_connection_action()
+        self._update_edit_actions()
 
     def _sync_theme_actions(self) -> None:
         light = theme.current_mode() == "light"
@@ -370,6 +380,9 @@ class MainWindow(QMainWindow):
         edit_menu = bar.addMenu(self.tr("编辑"))
         edit_menu.addAction(self.action_undo)
         edit_menu.addAction(self.action_redo)
+        edit_menu.addSeparator()
+        edit_menu.addAction(self.action_copy)
+        edit_menu.addAction(self.action_paste)
         edit_menu.addSeparator()
         delete_action = edit_menu.addAction(self.tr("删除选中"))
         delete_action.triggered.connect(self.canvas.delete_selected)
@@ -577,6 +590,7 @@ class MainWindow(QMainWindow):
         self.action_back.setEnabled(bool(self.canvas.path))
         self._update_connection_action()
         self._update_failure_actions()
+        self._update_edit_actions()
         self._update_preview()
 
     def _create_status_bar(self) -> None:
@@ -702,6 +716,18 @@ class MainWindow(QMainWindow):
     def _on_selection_changed(self) -> None:
         self._update_preview()
         self._update_failure_actions()
+        self._update_edit_actions()
+
+    def _update_edit_actions(self) -> None:
+        if not hasattr(self, "action_copy"):
+            return
+        selected = [
+            node_id
+            for node_id in self.canvas.selected_node_ids()
+            if node_id not in (GROUP_INPUT_NODE, GROUP_OUTPUT_NODE)
+        ]
+        self.action_copy.setEnabled(bool(selected))
+        self.action_paste.setEnabled(self.canvas.has_clipboard_payload())
 
     def create_group(self) -> None:
         selected = self.canvas.selected_node_ids()
@@ -1256,6 +1282,7 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------ files
     def _on_graph_changed(self) -> None:
         self._update_connection_action()
+        self._update_edit_actions()
         if not self._dirty:
             self._dirty = True
             self._update_title()

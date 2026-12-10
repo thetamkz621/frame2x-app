@@ -6,10 +6,20 @@ import math
 from dataclasses import replace
 from pathlib import Path
 
-from PySide6.QtCore import QLineF, QPointF, QRectF, Qt, QUrl, Signal
+from PySide6.QtCore import (
+    QByteArray,
+    QLineF,
+    QMimeData,
+    QPointF,
+    QRectF,
+    Qt,
+    QUrl,
+    Signal,
+)
 from PySide6.QtGui import (
     QColor,
     QDesktopServices,
+    QKeySequence,
     QPainter,
     QPen,
     QTransform,
@@ -26,6 +36,14 @@ from PySide6.QtWidgets import (
     QScrollArea,
 )
 
+from ..core.clipboard import (
+    NODE_CLIPBOARD_MIME,
+    ClipboardError,
+    capture_selection,
+    decode_clipboard,
+    encode_clipboard,
+    paste_selection,
+)
 from ..core.data_types import DATA_TYPES
 from ..core.graph import (
     GROUP_INPUT_NODE,
@@ -57,6 +75,7 @@ from .node_item import NodeItem
 
 class NodeCanvas(QGraphicsView):
     graph_changed = Signal()
+    clipboard_changed = Signal()
     status_message = Signal(str, str)
     context_changed = Signal(str)
     run_node_requested = Signal(str)
@@ -91,6 +110,9 @@ class NodeCanvas(QGraphicsView):
         self._param_edit: tuple[dict, str] | None = None
         self._move_before: dict | None = None
         self._link_before: dict | None = None
+        self._last_scene_pos: QPointF | None = None
+        self._last_clipboard_payload: bytes | None = None
+        self._paste_count = 0
 
         from PySide6.QtWidgets import QGraphicsScene
 
@@ -666,6 +688,101 @@ class NodeCanvas(QGraphicsView):
             self.tr("删除") if edges and not node_ids else self.tr("删除节点"),
         )
 
+    # --------------------------------------------------------------- clipboard
+    def copy_selection(self) -> bool:
+        """Copy selected graph nodes as an app-private clipboard snapshot."""
+        node_ids = self.selected_node_ids()
+        if not node_ids:
+            self.status_message.emit(self.tr("没有可复制的节点"), "warning")
+            return False
+        try:
+            selection = capture_selection(
+                self._graph,
+                node_ids,
+                workflow_id=self._root.workflow_id,
+                context_path=self._path,
+            )
+            payload = encode_clipboard(selection)
+        except ClipboardError as exc:
+            self.status_message.emit(str(exc), "warning")
+            return False
+        mime = QMimeData()
+        mime.setData(NODE_CLIPBOARD_MIME, QByteArray(payload))
+        clipboard = QApplication.clipboard()
+        if clipboard is None:
+            self.status_message.emit(self.tr("系统剪贴板不可用"), "error")
+            return False
+        clipboard.setMimeData(mime)
+        self._last_clipboard_payload = payload
+        self._paste_count = 0
+        self.clipboard_changed.emit()
+        self.status_message.emit(
+            self.tr("已复制 {} 个节点").format(len(selection.nodes)), "success"
+        )
+        return True
+
+    def has_clipboard_payload(self) -> bool:
+        clipboard = QApplication.clipboard()
+        if clipboard is None:
+            return False
+        mime = clipboard.mimeData()
+        return bool(mime is not None and mime.hasFormat(NODE_CLIPBOARD_MIME))
+
+    def paste_clipboard(self, anchor: tuple[float, float] | None = None) -> bool:
+        """Paste the current app-private graph selection into this canvas."""
+        clipboard = QApplication.clipboard()
+        if clipboard is None:
+            self.status_message.emit(self.tr("系统剪贴板不可用"), "error")
+            return False
+        mime = clipboard.mimeData()
+        if mime is None or not mime.hasFormat(NODE_CLIPBOARD_MIME):
+            self.status_message.emit(self.tr("剪贴板中没有可粘贴的节点"), "warning")
+            return False
+        payload = bytes(mime.data(NODE_CLIPBOARD_MIME))
+        try:
+            selection = decode_clipboard(payload)
+        except ClipboardError as exc:
+            self.status_message.emit(str(exc), "warning")
+            return False
+        if self._last_clipboard_payload != payload:
+            self._last_clipboard_payload = payload
+            self._paste_count = 0
+        if anchor is None:
+            anchor_point = self._paste_anchor()
+            anchor = (anchor_point.x(), anchor_point.y())
+        offset = (24.0 * self._paste_count, 24.0 * self._paste_count)
+        before = self.snapshot()
+        try:
+            result = paste_selection(
+                self._graph,
+                selection,
+                anchor=anchor,
+                offset=offset,
+            )
+        except ClipboardError as exc:
+            self.status_message.emit(str(exc), "warning")
+            return False
+        self.rebuild()
+        for item in self._scene.selectedItems():
+            item.setSelected(False)
+        for node in result.nodes:
+            item = self.node_items.get(node.id)
+            if item is not None:
+                item.setSelected(True)
+        self._paste_count += 1
+        self._push_edit(before, self.tr("粘贴节点"))
+        self.status_message.emit(
+            self.tr("已粘贴 {} 个节点").format(len(result.nodes)), "success"
+        )
+        return True
+
+    def _paste_anchor(self) -> QPointF:
+        if self._last_scene_pos is not None:
+            viewport_point = self.mapFromScene(self._last_scene_pos)
+            if self.viewport().rect().contains(viewport_point):
+                return self._last_scene_pos
+        return self.mapToScene(self.viewport().rect().center())
+
     # -------------------------------------------------------------- group edit
     def selected_node_ids(self) -> list[str]:
         return [
@@ -687,9 +804,15 @@ class NodeCanvas(QGraphicsView):
         selected = set(chosen)
         graph = self._graph
         inner_nodes = tuple(
-            NodeInstance(
-                node.id, node.type, (float(node.position[0]), float(node.position[1])),
-                dict(node.parameters),
+            replace(
+                node,
+                position=(float(node.position[0]), float(node.position[1])),
+                parameters=dict(node.parameters),
+                variant_parameters={
+                    key: dict(value) for key, value in node.variant_parameters.items()
+                },
+                metadata=dict(node.metadata),
+                extensions=dict(node.extensions),
             )
             for node in (graph.nodes[node_id] for node_id in chosen)
         )
@@ -1362,6 +1485,7 @@ class NodeCanvas(QGraphicsView):
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event) -> None:
+        self._last_scene_pos = self.mapToScene(event.position().toPoint())
         if self._panning:
             delta = event.position().toPoint() - self._pan_origin
             self._pan_origin = event.position().toPoint()
@@ -1384,6 +1508,14 @@ class NodeCanvas(QGraphicsView):
         # remove text, not the selected node.
         if isinstance(self.scene().focusItem(), QGraphicsProxyWidget):
             super().keyPressEvent(event)
+            return
+        if event.matches(QKeySequence.StandardKey.Copy):
+            self.copy_selection()
+            event.accept()
+            return
+        if event.matches(QKeySequence.StandardKey.Paste):
+            self.paste_clipboard()
+            event.accept()
             return
         if event.key() == Qt.Key.Key_Escape:
             self.cancel_link()
@@ -1443,6 +1575,10 @@ class NodeCanvas(QGraphicsView):
             back.triggered.connect(self.exit_group)
             menu.addSeparator()
         self._build_add_menu(menu)
+        menu.addSeparator()
+        paste = menu.addAction(self.tr("粘贴节点"))
+        paste.setEnabled(self.has_clipboard_payload())
+        paste.triggered.connect(lambda: self.paste_clipboard())
         menu.addSeparator()
         fit = menu.addAction(self.tr("适应视图"))
         fit.triggered.connect(self.fit_view)

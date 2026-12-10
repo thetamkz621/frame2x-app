@@ -72,11 +72,16 @@ class _Expanded:
 
 
 def _clone(node: NodeInstance, prefix: str) -> NodeInstance:
-    return NodeInstance(
+    return replace(
+        node,
         id=prefix + node.id,
-        type=node.type,
         position=(float(node.position[0]), float(node.position[1])),
         parameters=dict(node.parameters),
+        variant_parameters={
+            key: dict(value) for key, value in node.variant_parameters.items()
+        },
+        metadata=dict(node.metadata),
+        extensions=dict(node.extensions),
     )
 
 
