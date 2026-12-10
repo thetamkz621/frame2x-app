@@ -38,7 +38,11 @@ from ..core.history import (
     HistoryStore,
     RunHistory,
 )
-from ..core.pseudo import PseudoError, PseudoSnapshot
+from ..core.pseudo import (
+    PseudoError,
+    PseudoSnapshot,
+    pseudo_output_is_optional,
+)
 from ..core.run_log import format_run_log
 
 
@@ -657,8 +661,13 @@ class HistoryDialog(QDialog):
             and isinstance(run.execution_snapshot, dict)
             and all(
                 detail.get("value") is not None
-                for detail in record.outputs.values()
-                if isinstance(detail, dict) and not detail.get("optional")
+                or pseudo_output_is_optional(
+                    record,
+                    str(port),
+                    detail,
+                )
+                for port, detail in record.outputs.items()
+                if isinstance(detail, dict)
             )
         )
 

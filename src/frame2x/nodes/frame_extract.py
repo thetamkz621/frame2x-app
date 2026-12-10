@@ -342,7 +342,7 @@ REGISTRY.register(
         inputs=(PortDef("video", "视频", VIDEO),),
         outputs=(
             PortDef("frames", "帧序列", FRAME_SEQUENCE),
-            PortDef("audio", "音频", AUDIO),
+            PortDef("audio", "音频", AUDIO, optional=True),
         ),
         sections=("main", "command"),
         params=(

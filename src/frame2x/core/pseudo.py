@@ -18,7 +18,7 @@ from .data_types import DATA_TYPES
 from .graph import GraphError, NodeInstance, WorkflowGraph
 from .history import RunHistory
 from .i18n import tr
-from .registry import NodeDefinition, PortDef
+from .registry import REGISTRY, NodeDefinition, NodeRegistry, PortDef
 
 PSEUDO_NODE_TYPE = "frame2x.pseudo"
 PSEUDO_EXTENSION_KEY = "frame2x.pseudo"
@@ -30,6 +30,23 @@ PSEUDO_PIN_VERSION = 1
 
 class PseudoError(ValueError):
     """A history record cannot be represented by a Pseudo node."""
+
+
+def pseudo_output_is_optional(
+    record,
+    port_id: str,
+    detail: dict[str, Any],
+    *,
+    registry: NodeRegistry = REGISTRY,
+) -> bool:
+    """Honor current output optionality when older history mislabeled it."""
+    if bool(detail.get("optional")):
+        return True
+    definition = registry.get(record.node_type, record.definition_version)
+    if definition is None:
+        return False
+    port = definition.output_port(port_id, record.variant)
+    return bool(port is not None and port.optional)
 
 
 @dataclass(frozen=True)
@@ -88,6 +105,7 @@ class PseudoSnapshot:
         node_id: str,
         *,
         workspace: str | Path,
+        registry: NodeRegistry = REGISTRY,
     ) -> PseudoSnapshot:
         if not isinstance(run.execution_snapshot, dict):
             raise PseudoError(tr("该历史记录没有可用的执行图快照"))
@@ -125,7 +143,12 @@ class PseudoSnapshot:
                 continue
             payload = detail.get("value")
             if payload is None:
-                if detail.get("optional"):
+                if pseudo_output_is_optional(
+                    record,
+                    str(port),
+                    detail,
+                    registry=registry,
+                ):
                     continue
                 raise PseudoError(tr("历史节点缺少必需输出: {}", port))
             try:

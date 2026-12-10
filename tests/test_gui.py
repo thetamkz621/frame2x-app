@@ -120,6 +120,8 @@ def test_window_builds_demo(app):
         assert window.canvas.graph.validate(window.registry) == []
         split_def = window.registry.require("frame_extract")
         assert [port.type for port in split_def.outputs] == ["frame_sequence", "audio"]
+        assert split_def.output_port("frames").optional is False
+        assert split_def.output_port("audio").optional is True
         encode_def = window.registry.require("encode_video")
         assert encode_def.input_port("audio").type == "audio"
         encode = next(n for n in window.canvas.graph.nodes.values() if n.type == "encode_video")
@@ -2125,6 +2127,80 @@ def test_pseudo_provenance_canvas_shows_labels_and_edges(app):
         assert (
             dialog.view.viewport().cursor().shape() == Qt.CursorShape.ArrowCursor
         )
+    finally:
+        dialog.close()
+
+
+def test_history_can_instantiate_video_split_without_audio(app, tmp_path):
+    from frame2x.core.cache import serialize_data_value
+    from frame2x.core.history import ExecutionRecord, HistoryStore, RunHistory
+    from frame2x.gui.history import HistoryDialog
+
+    frames_dir = tmp_path / "frames"
+    frames_dir.mkdir()
+    (frames_dir / "frame_00000001.png").write_bytes(b"frame")
+    frames = FrameSequence(
+        directory=frames_dir,
+        fps=25.0,
+        width=320,
+        height=240,
+        frame_count=1,
+        pattern="frame_%08d.png",
+        first_number=1,
+    )
+    split_definition = REGISTRY.require("frame_extract")
+    graph = WorkflowGraph()
+    graph.add_node("frame_extract", node_id="split")
+    run = RunHistory(
+        run_id="split-without-audio",
+        state="succeeded",
+        started_at=1.0,
+        ended_at=2.0,
+        workflow_id=graph.workflow_id,
+        workflow_revision=1,
+        graph_digest=graph.digest(),
+        workflow_snapshot=graph.to_dict(),
+        execution_snapshot=graph.to_dict(),
+        records=[
+            ExecutionRecord(
+                node_id="split",
+                node_type="frame_extract",
+                label="视频拆分",
+                state="succeeded",
+                cache_key="split-cache",
+                outputs={
+                    "frames": {
+                        "label": "帧序列",
+                        "type": "frame_sequence",
+                        "optional": split_definition.output_port("frames").optional,
+                        "value": serialize_data_value(frames),
+                        "artifact_id": "split-without-audio:split:frames",
+                    },
+                    "audio": {
+                        "label": "音频",
+                        "type": "audio",
+                        "optional": False,
+                        "value": None,
+                        "artifact_id": "",
+                    },
+                },
+            )
+        ],
+    )
+    HistoryStore(tmp_path).save(run)
+    dialog = HistoryDialog(
+        tmp_path,
+        workflow_id=run.workflow_id,
+    )
+    try:
+        dialog.run_list.setCurrentRow(0)
+        dialog.tree.setCurrentItem(dialog.tree.topLevelItem(0))
+        assert dialog.pseudo_button.isEnabled()
+        dialog._instantiate_pseudo()
+        assert dialog.pseudo_snapshot is not None
+        assert [output.port for output in dialog.pseudo_snapshot.outputs] == [
+            "frames"
+        ]
     finally:
         dialog.close()
 
