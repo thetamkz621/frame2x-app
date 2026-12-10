@@ -567,8 +567,8 @@ class NodeItem(QGraphicsObject):
             self.node.parameters[dependent_id] = dependent_value
         if param_id == "template_mode" and value:
             self._prefill_template()
-        self.canvas.on_node_parameters_changed(self.node.id)
         self._store_variant_parameters()
+        self.canvas.on_node_parameters_changed(self.node.id)
         self._apply_command_mode()
         self._refresh_dependents(param_id)
         if self._info_panel is not None:

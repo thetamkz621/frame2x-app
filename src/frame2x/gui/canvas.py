@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import math
 from dataclasses import replace
 from pathlib import Path
@@ -45,10 +46,12 @@ from ..core.clipboard import (
     paste_selection,
 )
 from ..core.data_types import DATA_TYPES
+from ..core.execution_signature import execution_signatures
 from ..core.graph import (
     GROUP_INPUT_NODE,
     GROUP_OUTPUT_NODE,
     Edge,
+    GraphError,
     GroupDefinition,
     GroupEndpoint,
     NodeInstance,
@@ -62,6 +65,7 @@ from ..core.groups import (
     GroupPreset,
     clone_preset,
     discover_group_presets,
+    expand_workflow,
     prune_group_edges,
     resolve_group_output,
 )
@@ -114,6 +118,8 @@ class NodeCanvas(QGraphicsView):
         self._last_scene_pos: QPointF | None = None
         self._last_clipboard_payload: bytes | None = None
         self._paste_count = 0
+        self._execution_signatures: dict[str, str] = {}
+        self._execution_states: dict[str, tuple[str, str]] = {}
 
         from PySide6.QtWidgets import QGraphicsScene
 
@@ -208,6 +214,7 @@ class NodeCanvas(QGraphicsView):
         self._instance_path = self._instance_path[:index]
         self._graph = self._build_view()
         self.rebuild()
+        self._refresh_execution_states()
         self.fit_view()
         self.context_changed.emit(self.breadcrumb())
         return True
@@ -273,6 +280,7 @@ class NodeCanvas(QGraphicsView):
         self._instance_path = (*self._instance_path, node.id)
         self._graph = self._build_view()
         self.rebuild()
+        self._refresh_execution_states()
         self.fit_view()
         self.context_changed.emit(self.breadcrumb())
         return True
@@ -284,6 +292,7 @@ class NodeCanvas(QGraphicsView):
         self._instance_path = self._instance_path[:-1]
         self._graph = self._build_view()
         self.rebuild()
+        self._refresh_execution_states()
         self.fit_view()
         self.context_changed.emit(self.breadcrumb())
         return True
@@ -464,6 +473,7 @@ class NodeCanvas(QGraphicsView):
         self._path = ()
         self._instance_path = ()
         self._graph = graph
+        self.clear_execution_snapshots()
         self.undo_stack.clear()
         self.node_states.clear()
         self.node_progress.clear()
@@ -889,9 +899,9 @@ class NodeCanvas(QGraphicsView):
             nodes=inner_nodes,
             edges=tuple(endpoint_edges),
         )
+        node = graph.add_node(group_id, position=(center_x, center_y))
         for node_id in chosen:
             graph.remove_node(node_id)
-        node = graph.add_node(group_id, position=(center_x, center_y))
         for port, edge in zip(inputs, input_edges):
             graph.edges.append(Edge(edge.source_node, edge.source_port, node.id, port.id))
         for edge in outgoing:
@@ -1046,14 +1056,139 @@ class NodeCanvas(QGraphicsView):
         self._push_edit(before, _text or self.tr("连接"))
         return None
 
+    def record_execution_snapshots(self, records) -> None:
+        """Remember signatures and terminal states from the latest run."""
+        self._execution_signatures = {
+            str(node_id): str(record.execution_signature)
+            for node_id, record in records.items()
+            if getattr(record, "execution_signature", "")
+        }
+        self._execution_states = {
+            str(node_id): (
+                record.state.value if hasattr(record.state, "value") else str(record.state),
+                str(record.message),
+            )
+            for node_id, record in records.items()
+        }
+
+    def clear_execution_snapshots(self) -> None:
+        self._execution_signatures.clear()
+        self._execution_states.clear()
+
+    def _current_execution_signatures(self) -> dict[str, str]:
+        self._commit_view()
+        graph = self._root
+        if graph.groups:
+            graph, _targets = expand_workflow(graph)
+        return execution_signatures(graph, self._registry)
+
+    def _visible_signature(
+        self, node_id: str, signatures: dict[str, str]
+    ) -> str | None:
+        node = self._graph.nodes.get(node_id)
+        if node is None:
+            return None
+        expanded = self.expanded_node_id(node_id)
+        if node.type in self._root.groups:
+            parts = sorted(
+                value
+                for key, value in signatures.items()
+                if key == expanded or key.startswith(f"{expanded}::")
+            )
+            if not parts:
+                return None
+            return hashlib.sha256("|".join(parts).encode("utf-8")).hexdigest()[:32]
+        return signatures.get(expanded)
+
+    def _visible_snapshot_state(self, node_id: str) -> tuple[str, str] | None:
+        node = self._graph.nodes.get(node_id)
+        if node is None:
+            return None
+        expanded = self.expanded_node_id(node_id)
+        if node.type not in self._root.groups:
+            return self._execution_states.get(expanded)
+        records = [
+            (key, state)
+            for key, state in self._execution_states.items()
+            if key == expanded or key.startswith(f"{expanded}::")
+        ]
+        if not records:
+            return None
+        states = {state for _key, (state, _message) in records}
+        if "failed" in states:
+            return next(
+                (state for _key, state in records if state[0] == "failed"),
+                ("failed", ""),
+            )
+        if "cancelling" in states:
+            return ("cancelling", self.tr("正在取消…"))
+        if "cancelled" in states:
+            return ("cancelled", self.tr("已取消"))
+        if "blocked" in states:
+            return ("blocked", self.tr("上游失败，已阻断"))
+        if states == {"skipped"}:
+            return ("skipped", self.tr("已跳过"))
+        if states & {"succeeded", "cached"}:
+            return (
+                "succeeded",
+                self.tr("{} 个内部节点完成").format(len(records)),
+            )
+        return ("idle", "")
+
+    def _refresh_execution_states(self) -> None:
+        if not self._execution_signatures:
+            return
+        try:
+            signatures = self._current_execution_signatures()
+        except (GraphError, KeyError, ValueError):
+            return
+        for node_id in list(self.node_items):
+            if node_id in (GROUP_INPUT_NODE, GROUP_OUTPUT_NODE):
+                continue
+            current = self.node_states.get(node_id)
+            if current is None or current[0] in {
+                "queued",
+                "running",
+                "cancelling",
+            }:
+                continue
+            current_signature = self._visible_signature(node_id, signatures)
+            previous_signature = self._visible_signature(
+                node_id, self._execution_signatures
+            )
+            if current_signature is None or previous_signature is None:
+                continue
+            if current_signature == previous_signature:
+                if current[0] == "stale":
+                    snapshot = self._visible_snapshot_state(node_id)
+                    if snapshot is not None:
+                        self.set_node_state(node_id, *snapshot)
+                continue
+            if current[0] in {
+                "succeeded",
+                "cached",
+                "failed",
+                "cancelled",
+                "skipped",
+                "stale",
+            }:
+                self.set_node_state(
+                    node_id,
+                    "stale",
+                    self.tr("参数或输入已修改，需重新运行"),
+                )
+
     def on_node_parameters_changed(self, node_id: str) -> None:
+        self._refresh_execution_states()
         current = self.node_states.get(node_id)
-        if current is not None and current[0] in {"succeeded", "cached", "failed", "cancelled"}:
-            message = self.tr("参数已修改，需重新运行")
-            self.node_states[node_id] = ("stale", message)
-            item = self.node_items.get(node_id)
-            if item is not None:
-                item.set_status("stale", message)
+        if (
+            current is not None
+            and current[0] in {"succeeded", "cached", "failed", "cancelled"}
+            and self._visible_signature(node_id, self._execution_signatures) is None
+        ):
+            self.set_node_state(
+                node_id, "stale", self.tr("参数已修改，需重新运行")
+            )
         pending = self._param_edit
         self._param_edit = None
         if pending is not None and pending[1].startswith(f"{node_id}:"):
@@ -1192,6 +1327,7 @@ class NodeCanvas(QGraphicsView):
         self._push_edit(before, self.tr("移动节点"))
 
     def on_graph_changed(self) -> None:
+        self._refresh_execution_states()
         self.graph_changed.emit()
 
     # ------------------------------------------------------------------ edges

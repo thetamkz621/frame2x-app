@@ -26,6 +26,7 @@ from frame2x import (
 )
 from frame2x.core.cache import OutputCache
 from frame2x.core.data import FrameSequence, VideoData
+from frame2x.core.execution_signature import execution_signatures
 from frame2x.core.graph import (
     GROUP_INPUT_NODE,
     GROUP_OUTPUT_NODE,
@@ -35,7 +36,12 @@ from frame2x.core.graph import (
     NodeInstance,
     WorkflowGraph,
 )
-from frame2x.core.groups import GroupPreset, load_group_preset, save_group_preset
+from frame2x.core.groups import (
+    GroupPreset,
+    expand_workflow,
+    load_group_preset,
+    save_group_preset,
+)
 from frame2x.core.registry import REGISTRY
 from frame2x.core.scheduler import NodeRecord, NodeState, RunReport
 from frame2x.gui import node_info, theme
@@ -397,6 +403,83 @@ def test_parameter_edit_marks_node_stale(app):
         item._set_param("multiplier", "4")
         assert rife.parameters["multiplier"] == "4"
         assert window.canvas.node_states[rife.id][0] == "stale"
+    finally:
+        close_window(window)
+
+
+def test_group_state_uses_inner_dependency_signatures(app):
+    window = MainWindow()
+    try:
+        graph = make_group_graph()
+        window.canvas.set_graph(graph)
+        expanded, _ = expand_workflow(graph)
+        signatures = execution_signatures(expanded, window.registry)
+        records = {
+            node_id: NodeRecord(
+                node_id,
+                node_id,
+                NodeState.SUCCEEDED,
+                "done",
+                execution_signature=signature,
+            )
+            for node_id, signature in signatures.items()
+        }
+        window.canvas.record_execution_snapshots(records)
+        window.canvas.set_node_state("group", "succeeded", "done")
+        assert window.canvas.enter_group("group")
+        window.canvas.set_node_state("split", "succeeded", "done")
+        split_item = window.canvas.node_items["split"]
+        split_item._set_param("start", 1.0)
+        assert window.canvas.node_states["split"][0] == "stale"
+        assert window.canvas.exit_group()
+        assert window.canvas.node_states["group"][0] == "stale"
+
+        assert window.canvas.enter_group("group")
+        window.canvas.node_items["split"]._set_param("start", 0.0)
+        assert window.canvas.exit_group()
+        assert window.canvas.node_states["group"][0] == "succeeded"
+    finally:
+        close_window(window)
+
+
+def test_stale_state_tracks_dependency_signatures_and_reverts(app):
+    window = MainWindow()
+    try:
+        graph = window.canvas.graph
+        signatures = execution_signatures(graph, window.registry)
+        records = {
+            node_id: NodeRecord(
+                node_id,
+                node.label if hasattr(node, "label") else node_id,
+                NodeState.SUCCEEDED,
+                "done",
+                execution_signature=signatures[node_id],
+            )
+            for node_id, node in graph.nodes.items()
+        }
+        window.canvas.record_execution_snapshots(records)
+        for node_id in graph.nodes:
+            window.canvas.set_node_state(node_id, "succeeded", "done")
+
+        rife = next(node for node in graph.nodes.values() if node.type == "rife")
+        split = next(node for node in graph.nodes.values() if node.type == "frame_extract")
+        realcugan = next(node for node in graph.nodes.values() if node.type == "realcugan")
+        encode = next(node for node in graph.nodes.values() if node.type == "encode_video")
+        rife_item = window.canvas.node_items[rife.id]
+
+        rife_item._set_param("multiplier", "4")
+        assert window.canvas.node_states[rife.id][0] == "stale"
+        assert window.canvas.node_states[realcugan.id][0] == "stale"
+        assert window.canvas.node_states[encode.id][0] == "stale"
+        assert window.canvas.node_states[split.id][0] == "succeeded"
+
+        rife_item._set_param("multiplier", "2")
+        assert window.canvas.node_states[rife.id][0] == "succeeded"
+        assert window.canvas.node_states[realcugan.id][0] == "succeeded"
+        assert window.canvas.node_states[encode.id][0] == "succeeded"
+
+        rife_item._set_param("jobs", "1:2:2")
+        assert window.canvas.node_states[rife.id][0] == "succeeded"
     finally:
         close_window(window)
 

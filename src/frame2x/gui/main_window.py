@@ -1007,6 +1007,7 @@ class MainWindow(QMainWindow):
             for node_id, record in report.records.items():
                 self.canvas.set_node_state(node_id, record.state.value, record.message)
             self._apply_group_states(report)
+            self.canvas.record_execution_snapshots(report.records)
             self._update_preview()
         if state == "succeeded":
             cached = (

@@ -33,6 +33,7 @@ from .. import tools
 from .artifacts import ArtifactRegistry, cleanup_old_runs, data_path
 from .cache import OutputCache, UncacheableError
 from .data_types import DATA_TYPES
+from .execution_signature import execution_signatures
 from .executor import (
     ExecutionContext,
     ExecutionError,
@@ -73,6 +74,9 @@ class NodeRecord:
     message: str = ""
     error: str = ""
     cache_key: str = ""
+    parameters: dict = field(default_factory=dict)
+    variant: str = ""
+    execution_signature: str = ""
     outputs: dict = field(default_factory=dict)
     started_at: float | None = None
     ended_at: float | None = None
@@ -320,6 +324,12 @@ class Scheduler:
                 "chunk": None,
             }
             self.hooks.state(node_id, NodeState.QUEUED, tr("等待执行"))
+
+        signatures = execution_signatures(subset, self.registry)
+        for node_id in order:
+            records[node_id].parameters = dict(contexts[node_id]["parameters"])
+            records[node_id].variant = str(contexts[node_id]["variant"])
+            records[node_id].execution_signature = signatures.get(node_id, "")
 
         history_error_reported = False
 

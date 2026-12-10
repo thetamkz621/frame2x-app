@@ -273,6 +273,7 @@ def test_scheduler_writes_records_with_provenance_and_cache_paths(tmp_path):
     assert upstream.variant == "preview"
     assert upstream.execution_id == f"{report.run_id}:a"
     assert upstream.tool_versions == {}
+    assert report.records["a"].execution_signature
     assert upstream.requested_resources["gpu_slots"] == 1
     assert upstream.actual_resources["gpu_slots"] == 1
     assert upstream.chunk is None

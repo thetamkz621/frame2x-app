@@ -39,6 +39,7 @@ FRAME2X_E2E=1 .venv/bin/python -m pytest tests/test_e2e.py
 
 - `test_graph.py`：图模型、JSON、校验、拓扑排序。
 - `test_clipboard.py`：复制快照、ID 重映射、组定义克隆与剪贴板校验。
+- `test_execution_signature.py`：输出参数、上游依赖、非缓存参数和连接变化的执行签名。
 - `test_scheduler.py`：执行顺序、失败传播、取消、无效图。
 - `test_gui.py`：offscreen 窗口、节点编辑、参数、主题、信息面板。
 - `test_vulkan.py`：设备选项、延迟求值、探测开关与超时回退。
