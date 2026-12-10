@@ -42,8 +42,8 @@ Nodes（不依赖 Qt）            内置节点的定义与执行器
 节点组：`WorkflowGraph.groups` 用 `GroupDefinition` 保存可复用子图，包含内部节点、边
 和组内哨兵节点（`__group_input__` / `__group_output__`）的端点。端点不存储类型，
 完全由内部连线推导；未连接的端点不对外暴露。组实例的 `type` 就是组 id，
-`WorkflowGraph.definition_for()` 会把推导出的端口当作普通节点定义返回。工作流格式
-因此为版本 3；没有节点组时不写 `groups` 字段。
+`WorkflowGraph.definition_for()` 会把推导出的端口当作普通节点定义返回。工作流当前格式
+版本为 5；没有节点组时不写 `groups` 字段。
 
 参数由 `ParamDef` 描述，`kind` 支持 `text`、`path`、`int`、`float`、`choice`、`bool`。
 `choices` 可以是静态元组，也可以是返回元组的函数；后者用于延迟 Vulkan 设备枚举等
@@ -77,11 +77,11 @@ Nodes（不依赖 Qt）            内置节点的定义与执行器
 | `AudioData` | 音频路径、时长、编码、采样率、声道数 |
 
 节点之间传递数据对象，不传递裸路径。端口类型、缓存 payload 名和预览类别由
-`core/data_types.py` 的统一注册表维护。工作流 v4 还保存稳定 workflow ID、Edge ID、
+`core/data_types.py` 的统一注册表维护。工作流 v5 还保存稳定 workflow ID、Edge ID、
 node definition version/variant 以及 namespaced metadata/extensions；默认值保持省略。保存时按执行图摘要递增 revision。
 
-外部节点通过 `FRAME2X_NODE_PLUGINS` 指向的 JSON 清单发现。清单定义端口、参数和命令，
-节点类型自动加插件命名空间；不导入第三方 Python。详见 `docs/plugins.md`。
+声明式 JSON 插件基础保留为实验性结构缓冲（`FRAME2X_NODE_PLUGINS`），当前不纳入产品计划；
+近期只维护内置官方节点，并通过官方节点组进行组合扩展。详见 `docs/plugins.md`。
 
 音频是独立数据流：
 
