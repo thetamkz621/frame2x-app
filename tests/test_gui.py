@@ -2027,6 +2027,108 @@ def test_pseudo_rife_output_connects_to_realcugan(app, tmp_path, monkeypatch):
         close_window(window)
 
 
+def test_pseudo_provenance_canvas_shows_labels_and_edges(app):
+    from PySide6.QtWidgets import QGraphicsPathItem
+
+    from frame2x.core.pseudo import PseudoSnapshot
+    from frame2x.gui.node_item import NodeItem
+    from frame2x.gui.pseudo import PseudoProvenanceDialog
+
+    graph = WorkflowGraph()
+    graph.add_node(
+        "frame_extract",
+        node_id="split",
+        position=(0.0, 0.0),
+        parameters={"start": 0},
+    )
+    graph.add_node(
+        "rife",
+        node_id="rife",
+        position=(500.0, 0.0),
+        parameters={"multiplier": "2"},
+    )
+    graph.edges.append(Edge("split", "frames", "rife", "frames"))
+    snapshot = PseudoSnapshot(
+        source_run_id="provenance-run",
+        source_workflow_id=graph.workflow_id,
+        source_revision=1,
+        source_graph_digest=graph.digest(),
+        source_node_id="rife",
+        source_node_type="rife",
+        source_label="RIFE",
+        source_state="succeeded",
+        source_workspace="/tmp",
+        created_at=1.0,
+        pin_id="pin",
+        cache_key="",
+        outputs=(),
+        lineage_graph=graph.to_dict(),
+        lineage_records=(
+            {
+                "node_id": "split",
+                "label": "视频拆分",
+                "state": "succeeded",
+                "parameters": {"start": 0},
+                "inputs": {},
+                "artifacts": [],
+            },
+            {
+                "node_id": "rife",
+                "label": "RIFE",
+                "state": "succeeded",
+                "parameters": {"multiplier": "2"},
+                "inputs": {
+                    "frames": {
+                        "node_id": "split",
+                        "label": "视频拆分",
+                        "port": "frames",
+                    }
+                },
+                "artifacts": [],
+            },
+        ),
+    )
+    dialog = PseudoProvenanceDialog(snapshot)
+    try:
+        assert isinstance(dialog.node_items["split"], NodeItem)
+        assert dialog.node_items["split"].display_title == "视频拆分"
+        assert dialog.node_items["rife"].display_title == "RIFE"
+        assert dialog.node_items["split"].param_editor("start") is not None
+        assert any(
+            isinstance(item, QGraphicsPathItem) for item in dialog.scene.items()
+        )
+        assert "参数:" in dialog.details.toPlainText()
+        assert "输入来源:" in dialog.details.toPlainText()
+        assert "split" in dialog.details.toPlainText()
+
+        dialog.show()
+        app.processEvents()
+        app.processEvents()
+        dialog._zoom(2.0)
+        dialog._zoom(2.0)
+        app.processEvents()
+        horizontal = dialog.view.horizontalScrollBar()
+        vertical = dialog.view.verticalScrollBar()
+        start_h = horizontal.value()
+        start_v = vertical.value()
+        center = dialog.view.viewport().rect().center()
+        QTest.mousePress(
+            dialog.view.viewport(), Qt.MouseButton.MiddleButton, pos=center
+        )
+        QTest.mouseMove(
+            dialog.view.viewport(), center + QPoint(-80, -50), delay=10
+        )
+        QTest.mouseRelease(
+            dialog.view.viewport(), Qt.MouseButton.MiddleButton, pos=center
+        )
+        assert (horizontal.value(), vertical.value()) != (start_h, start_v)
+        assert (
+            dialog.view.viewport().cursor().shape() == Qt.CursorShape.ArrowCursor
+        )
+    finally:
+        dialog.close()
+
+
 def test_pseudo_node_instantiation_and_pin_lifecycle(app, tmp_path, monkeypatch):
     from frame2x.core.cache import serialize_data_value
     from frame2x.core.data import VideoData
