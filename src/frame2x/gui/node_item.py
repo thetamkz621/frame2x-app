@@ -777,6 +777,8 @@ class NodeItem(QGraphicsObject):
                 "idle": self.tr("就绪"),
                 "queued": self.tr("等待执行"),
                 "running": self.tr("执行中…"),
+                "cancelling": self.tr("正在取消…"),
+                "skipped": self.tr("已跳过"),
                 "succeeded": self.tr("完成"),
                 "cached": self.tr("缓存命中"),
                 "failed": self.tr("失败"),

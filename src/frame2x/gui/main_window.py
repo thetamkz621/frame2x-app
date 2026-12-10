@@ -48,6 +48,7 @@ from ..core.settings import Settings, SettingsError, SettingsStore, workspace_pa
 from ..paths import default_workspace, ensure_workspace
 from . import node_text, theme
 from .canvas import NodeCanvas
+from .connections_dialog import ConnectionsDialog
 from .history import HistoryDialog
 from .node_item import NodeItem
 from .notices import NoticeStack, Toast
@@ -118,7 +119,7 @@ class MainWindow(QMainWindow):
         self.canvas.rerun_node_requested.connect(self._rerun_node)
         self.canvas.retry_branch_requested.connect(self.retry_failed_branch)
         self.canvas.reset_failure_requested.connect(self.reset_failure_state)
-        self.canvas.scene().selectionChanged.connect(self._update_preview)
+        self.canvas.scene().selectionChanged.connect(self._on_selection_changed)
         self.canvas.context_changed.connect(self._on_context_changed)
 
         self._bridge = RunBridge()
@@ -259,6 +260,9 @@ class MainWindow(QMainWindow):
         self.action_rerun_selected = self._action(
             self.tr("重跑选中节点（忽略缓存）"), self.rerun_selected, "Ctrl+Shift+F5"
         )
+        self.action_run_skip = self._action(
+            self.tr("跳过选中并运行"), self.run_skipping_selected
+        )
         self.action_group_create = self._action(
             self.tr("创建节点组…"), self.create_group, "Ctrl+G"
         )
@@ -279,12 +283,24 @@ class MainWindow(QMainWindow):
         self.action_retry_failed = self._action(
             self.tr("重试失败分支"), lambda: self.retry_failed_branch()
         )
+        self.action_retry_failed_upstream = self._action(
+            self.tr("重试失败分支并重跑上游"),
+            lambda: self.retry_failed_branch(include_upstream=True),
+        )
         self.action_reset_failed = self._action(
-            self.tr("清除失败状态"), lambda: self.reset_failure_state()
+            self.tr("清除全部失败状态"), lambda: self.reset_failure_state()
+        )
+        self.action_reset_selected = self._action(
+            self.tr("清除选中子图失败状态"), self.reset_selected_failure_state
         )
         self.action_retry_failed.setEnabled(False)
+        self.action_retry_failed_upstream.setEnabled(False)
         self.action_reset_failed.setEnabled(False)
+        self.action_reset_selected.setEnabled(False)
         self.action_history = self._action(self.tr("执行历史…"), self.show_history)
+        self.action_connections = self._action(
+            self.tr("隐藏连接…"), self.show_connections
+        )
 
         self.action_back = self._action(
             self.tr("退出节点组"), self.canvas.exit_group, "Alt+Up"
@@ -314,6 +330,7 @@ class MainWindow(QMainWindow):
         self.theme_group.addAction(self.action_theme_dark)
         self.theme_group.addAction(self.action_theme_light)
         self._sync_theme_actions()
+        self._update_connection_action()
 
     def _sync_theme_actions(self) -> None:
         light = theme.current_mode() == "light"
@@ -356,6 +373,7 @@ class MainWindow(QMainWindow):
         edit_menu.addSeparator()
         delete_action = edit_menu.addAction(self.tr("删除选中"))
         delete_action.triggered.connect(self.canvas.delete_selected)
+        edit_menu.addAction(self.action_connections)
         edit_menu.addSeparator()
         edit_menu.addAction(self.action_group_create)
         edit_menu.addAction(self.action_group_ungroup)
@@ -380,10 +398,13 @@ class MainWindow(QMainWindow):
         run_menu.addAction(self.action_run)
         run_menu.addAction(self.action_run_selected)
         run_menu.addAction(self.action_rerun_selected)
+        run_menu.addAction(self.action_run_skip)
         run_menu.addAction(self.action_cancel)
         run_menu.addSeparator()
         run_menu.addAction(self.action_retry_failed)
+        run_menu.addAction(self.action_retry_failed_upstream)
         run_menu.addAction(self.action_reset_failed)
+        run_menu.addAction(self.action_reset_selected)
         run_menu.addSeparator()
         run_menu.addAction(self.action_history)
 
@@ -486,9 +507,15 @@ class MainWindow(QMainWindow):
             if "failed" in states:
                 state = "failed"
                 message = next(r.message for r in records if r.state.value == "failed")
+            elif "cancelling" in states:
+                state = "cancelling"
+                message = self.tr("正在取消…")
             elif "cancelled" in states:
                 state = "cancelled"
                 message = self.tr("已取消")
+            elif "skipped" in states and states <= {"skipped"}:
+                state = "skipped"
+                message = self.tr("已跳过")
             elif "blocked" in states:
                 state = "blocked"
                 message = self.tr("上游失败，已阻断")
@@ -548,6 +575,8 @@ class MainWindow(QMainWindow):
     def _on_context_changed(self, breadcrumb: str) -> None:
         self._update_hint()
         self.action_back.setEnabled(bool(self.canvas.path))
+        self._update_connection_action()
+        self._update_failure_actions()
         self._update_preview()
 
     def _create_status_bar(self) -> None:
@@ -663,6 +692,17 @@ class MainWindow(QMainWindow):
             return
         self._start_run(selected)
 
+    def run_skipping_selected(self) -> None:
+        selected = self.canvas.selected_node_ids()
+        if not selected:
+            self._show_hint(self.tr("先选择要跳过的节点"), "warning")
+            return
+        self._start_run(None, skip=selected)
+
+    def _on_selection_changed(self) -> None:
+        self._update_preview()
+        self._update_failure_actions()
+
     def create_group(self) -> None:
         selected = self.canvas.selected_node_ids()
         if not selected:
@@ -766,7 +806,12 @@ class MainWindow(QMainWindow):
             self._first_show = True
             QTimer.singleShot(0, self.canvas.fit_view)
 
-    def _start_run(self, targets: list[str] | None, force: list[str] | None = None) -> None:
+    def _start_run(
+        self,
+        targets: list[str] | None,
+        force: list[str] | None = None,
+        skip: list[str] | None = None,
+    ) -> None:
         if self._running:
             self._show_hint(self.tr("已有运行在进行中"), "warning")
             return
@@ -791,6 +836,11 @@ class MainWindow(QMainWindow):
             ]
         plan = plan_graph.ancestors(plan_targets)
         forced = [node_id for node_id in (force or []) if node_id in plan]
+        skipped: list[str] = []
+        for node_id in skip or []:
+            mapped = target_map.get(node_id, [node_id]) if snapshot.groups else [node_id]
+            skipped.extend(item for item in mapped if item in plan)
+        skipped = sorted(set(skipped))
         self.canvas.reset_states()
         self._node_states.clear()
         self._dismissed_failures.clear()
@@ -807,6 +857,7 @@ class MainWindow(QMainWindow):
         self.action_run.setEnabled(False)
         self.action_run_selected.setEnabled(False)
         self.action_rerun_selected.setEnabled(False)
+        self.action_run_skip.setEnabled(False)
         self.action_cancel.setEnabled(True)
         self._set_run_status(
             self.tr("运行中 {}/{}").format(0, self._node_total), "running"
@@ -835,17 +886,19 @@ class MainWindow(QMainWindow):
         )
         self._thread = threading.Thread(
             target=self._run_worker,
-            args=(snapshot, list(targets), forced),
+            args=(snapshot, list(targets), forced, skipped),
             name="frame2x-run",
             daemon=True,
         )
         self._thread.start()
 
-    def _run_worker(self, graph: WorkflowGraph, targets: list[str], force: list[str]) -> None:
+    def _run_worker(
+        self, graph: WorkflowGraph, targets: list[str], force: list[str], skip: list[str]
+    ) -> None:
         scheduler = self._scheduler
         assert scheduler is not None
         try:
-            report = scheduler.run(graph, targets=targets, force=force)
+            report = scheduler.run(graph, targets=targets, force=force, skip=skip)
             payload = {"report": report, "state": report.state, "error": report.error}
         except Exception as exc:  # noqa: BLE001 - GraphError or an unexpected engine failure
             self._bridge.log.emit("", "运行", self.tr("运行失败: {}").format(exc))
@@ -868,12 +921,13 @@ class MainWindow(QMainWindow):
         self.canvas.set_node_state(node_id, state, message)
         previous = self._node_states.get(node_id)
         self._node_states[node_id] = state
-        if state in {"succeeded", "cached", "failed", "cancelled", "blocked"} and previous not in {
+        if state in {"succeeded", "cached", "failed", "cancelled", "blocked", "skipped"} and previous not in {
             "succeeded",
             "cached",
             "failed",
             "cancelled",
             "blocked",
+            "skipped",
         }:
             self._node_done += 1
             self.progress_bar.setValue(min(self._node_done, self._node_total))
@@ -892,11 +946,28 @@ class MainWindow(QMainWindow):
     def show_history(self) -> None:
         HistoryDialog(self.workspace, self).exec()
 
+    def _update_connection_action(self) -> None:
+        if not hasattr(self, "action_connections"):
+            return
+        count = len(self.canvas.inactive_connection_diagnostics())
+        self.action_connections.setText(
+            self.tr("隐藏连接… ({})").format(count)
+            if count
+            else self.tr("隐藏连接…")
+        )
+        self.action_connections.setEnabled(bool(count))
+
+    def show_connections(self) -> None:
+        ConnectionsDialog(self.canvas, self).exec()
+        self._update_connection_action()
+        self.canvas.rebuild()
+
     def _on_run_finished(self, payload: dict) -> None:
         self._running = False
         self.action_run.setEnabled(True)
         self.action_run_selected.setEnabled(True)
         self.action_rerun_selected.setEnabled(True)
+        self.action_run_skip.setEnabled(True)
         self.action_cancel.setEnabled(False)
         self.progress_bar.hide()
         report = payload.get("report")
@@ -1008,7 +1079,9 @@ class MainWindow(QMainWindow):
             if candidate == node_id or candidate.startswith(prefix)
         }
 
-    def retry_failed_branch(self, node_id: str | None = None) -> None:
+    def retry_failed_branch(
+        self, node_id: str | None = None, *, include_upstream: bool = False
+    ) -> None:
         if self._running:
             self._show_hint(self.tr("运行期间不能重试失败分支"), "warning")
             return
@@ -1055,31 +1128,54 @@ class MainWindow(QMainWindow):
             ),
         )
         self._show_hint(self.tr("重试 {} 个失败节点").format(len(seeds)), "info")
-        self._start_run(targets, sorted(seeds))
+        forced = set(seeds)
+        if include_upstream:
+            forced |= self._ancestors(expanded, seeds)
+        self._start_run(targets, sorted(forced))
+
+    def reset_selected_failure_state(self) -> None:
+        selected = self.canvas.selected_node_ids()
+        if not selected:
+            self._show_hint(self.tr("先选择要清除失败的子图"), "warning")
+            return
+        try:
+            expanded = self._retry_expanded_graph()
+        except GraphError as exc:
+            self._show_hint(str(exc), "error")
+            return
+        branch: set[str] = set()
+        for node_id in selected:
+            branch |= self._branch_ids(expanded, node_id)
+        self._reset_failure_targets(branch)
 
     def reset_failure_state(self, node_id: str | None = None) -> None:
+        if node_id is None:
+            self._reset_failure_targets(None)
+            return
+        try:
+            expanded = self._retry_expanded_graph()
+        except GraphError as exc:
+            self._show_hint(str(exc), "error")
+            return
+        self._reset_failure_targets(self._branch_ids(expanded, node_id))
+
+    def _reset_failure_targets(self, node_ids: set[str] | None) -> None:
         failed, blocked = self._failure_records()
         targets = set(failed) | set(blocked)
         cache = OutputCache(self.workspace)
         persisted = cache.failed_count()
-        if node_id is not None and not targets:
-            self._show_hint(self.tr("该节点没有失败状态"), "info")
+        if node_ids is not None:
+            targets &= node_ids
+        if not targets and not (node_ids is None and persisted):
+            self._show_hint(
+                self.tr("该子图没有失败状态")
+                if node_ids is not None
+                else self.tr("没有可清除的失败状态"),
+                "info",
+            )
             return
-        if not targets and not persisted:
-            self._show_hint(self.tr("没有可清除的失败状态"), "info")
-            return
-        if node_id is not None:
-            try:
-                expanded = self._retry_expanded_graph()
-            except GraphError as exc:
-                self._show_hint(str(exc), "error")
-                return
-            targets &= self._branch_ids(expanded, node_id)
-            if not targets:
-                self._show_hint(self.tr("该节点没有失败状态"), "info")
-                return
 
-        if node_id is None:
+        if node_ids is None:
             cleared = cache.clear_all_failed()
         else:
             keys = {
@@ -1121,6 +1217,8 @@ class MainWindow(QMainWindow):
             state, message = "failed", record.message
         elif NodeState.BLOCKED in states:
             state, message = "blocked", self.tr("上游失败，已阻断")
+        elif states == {NodeState.SKIPPED}:
+            state, message = "skipped", self.tr("已跳过")
         elif states & {NodeState.SUCCEEDED, NodeState.CACHED}:
             state, message = (
                 "succeeded",
@@ -1133,9 +1231,21 @@ class MainWindow(QMainWindow):
     def _update_failure_actions(self) -> None:
         failed, blocked = self._failure_records()
         persisted = OutputCache(self.workspace).failed_count()
-        self.action_retry_failed.setEnabled(bool(failed) and not self._running)
+        enabled = bool(failed) and not self._running
+        self.action_retry_failed.setEnabled(enabled)
+        self.action_retry_failed_upstream.setEnabled(enabled)
         self.action_reset_failed.setEnabled(
             bool(failed or blocked or persisted) and not self._running
+        )
+        selected = set(self.canvas.selected_node_ids())
+        failed_or_blocked = set(failed) | set(blocked)
+        selected_has_failure = any(
+            target == selected_id or target.startswith(f"{selected_id}::")
+            for selected_id in selected
+            for target in failed_or_blocked
+        )
+        self.action_reset_selected.setEnabled(
+            selected_has_failure and not self._running
         )
 
     def _clear_failure_tracking(self) -> None:
@@ -1145,6 +1255,7 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------------ files
     def _on_graph_changed(self) -> None:
+        self._update_connection_action()
         if not self._dirty:
             self._dirty = True
             self._update_title()
@@ -1173,6 +1284,7 @@ class MainWindow(QMainWindow):
         if not self._maybe_save():
             return
         self.canvas.set_graph(WorkflowGraph())
+        self._update_connection_action()
         self._clear_failure_tracking()
         self._update_preview()
         self._current_path = None
@@ -1198,6 +1310,7 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, self.tr("无法打开"), str(exc))
             return
         self.canvas.set_graph(graph)
+        self._update_connection_action()
         self._clear_failure_tracking()
         self._update_preview()
         self._current_path = Path(filename)
@@ -1282,6 +1395,7 @@ class MainWindow(QMainWindow):
         if not self._maybe_save():
             return
         self.canvas.set_graph(demo_graph())
+        self._update_connection_action()
         self._clear_failure_tracking()
         self._update_preview()
         self._current_path = None

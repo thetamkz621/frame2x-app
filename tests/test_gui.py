@@ -39,6 +39,7 @@ from frame2x.core.groups import GroupPreset, load_group_preset, save_group_prese
 from frame2x.core.registry import REGISTRY
 from frame2x.core.scheduler import NodeRecord, NodeState, RunReport
 from frame2x.gui import node_info, theme
+from frame2x.gui.connections_dialog import ConnectionsDialog
 from frame2x.gui.history import HistoryDialog
 from frame2x.gui.main_window import MIN_WINDOW_SIZE, MainWindow
 from frame2x.gui.notices import MAX_CARD_WIDTH, MIN_CARD_WIDTH
@@ -1634,8 +1635,122 @@ def test_history_dialog_lists_runs_and_artifacts(app, tmp_path):
         dialog.tree.setCurrentItem(node_item.child(0))
         assert dialog.open_button.isEnabled()
         assert dialog.reveal_button.isEnabled()
+        assert dialog.export_button.isEnabled()
+        assert dialog.delete_button.isEnabled()
+
+        dialog.search_edit.setText("encoded.mp4")
+        assert dialog.run_list.count() == 1
+        dialog.search_edit.setText("does-not-exist")
+        assert dialog.run_list.count() == 0
+        assert "没有匹配" in dialog.summary.text()
     finally:
         dialog.close()
+
+
+def test_history_dialog_deletes_an_artifact(app, tmp_path, monkeypatch):
+    from frame2x.core.history import (
+        ArtifactRecord,
+        ExecutionRecord,
+        HistoryStore,
+        RunHistory,
+    )
+
+    path = tmp_path / "outputs" / "delete-me.bin"
+    path.parent.mkdir(parents=True)
+    path.write_bytes(b"artifact")
+    stat = path.stat()
+    artifact = ArtifactRecord(
+        id="r1:node:out",
+        node_id="node",
+        port="out",
+        type="video",
+        path=path,
+        lifetime="temporary",
+        size=stat.st_size,
+        mtime_ns=stat.st_mtime_ns,
+    )
+    HistoryStore(tmp_path).save(
+        RunHistory(
+            run_id="r1",
+            state="succeeded",
+            started_at=100.0,
+            ended_at=101.0,
+            records=[
+                ExecutionRecord(
+                    node_id="node",
+                    node_type="demo",
+                    label="Demo",
+                    state="succeeded",
+                    artifacts=[artifact],
+                )
+            ],
+        )
+    )
+    dialog = HistoryDialog(tmp_path)
+    try:
+        dialog.tree.setCurrentItem(dialog.tree.topLevelItem(0).child(0))
+        monkeypatch.setattr(
+            QMessageBox,
+            "warning",
+            lambda *args, **kwargs: QMessageBox.StandardButton.Yes,
+        )
+        dialog.delete_button.click()
+        assert not path.exists()
+        loaded = HistoryStore(tmp_path).load("r1")
+        assert loaded is not None
+        assert loaded.records[0].artifacts[0].status == "deleted"
+    finally:
+        dialog.close()
+
+
+def test_run_skipping_selected_passes_skip_ids(app, monkeypatch):
+    window = MainWindow()
+    try:
+        selected = window.canvas.selected_node_ids()
+        if not selected:
+            node = next(iter(window.canvas.node_items.values()))
+            node.setSelected(True)
+            selected = window.canvas.selected_node_ids()
+        captured = []
+        monkeypatch.setattr(
+            window,
+            "_start_run",
+            lambda targets, force=None, skip=None: captured.append(
+                (targets, force, skip)
+            ),
+        )
+        window.run_skipping_selected()
+        assert captured == [(None, None, selected)]
+    finally:
+        close_window(window)
+
+
+def test_retry_failed_branch_can_include_upstream(app, monkeypatch):
+    window = MainWindow()
+    try:
+        by_type = {node.type: node.id for node in window.canvas.root_graph.nodes.values()}
+        split = by_type["frame_extract"]
+        window._last_report = RunReport(
+            run_id="r1",
+            state="failed",
+            records={split: NodeRecord(split, "视频拆分", NodeState.FAILED, "boom")},
+            outputs={},
+            run_dir=Path("/tmp"),
+        )
+        captured = []
+        monkeypatch.setattr(
+            window,
+            "_start_run",
+            lambda targets, force=None, skip=None: captured.append(
+                (list(targets), list(force or []), skip)
+            ),
+        )
+        window.retry_failed_branch(include_upstream=True)
+        assert captured
+        assert split in captured[0][1]
+        assert by_type["video_source"] in captured[0][1]
+    finally:
+        close_window(window)
 
 
 def test_cleanup_runs_keeps_the_newest_run(app, tmp_path, monkeypatch):
@@ -1930,3 +2045,67 @@ def test_gpu_selector_matches_field_width_and_aligns_rows(app):
         assert many._scroll.widget().width() == many._scroll.viewport().width()
     finally:
         many.close()
+
+
+def test_connections_dialog_lists_and_restores_hidden_edge(app):
+    window = MainWindow()
+    try:
+        graph = WorkflowGraph()
+        source = graph.add_node("video_source", node_id="source")
+        encode = graph.add_node("encode_video", node_id="encode")
+        encode.variant = "video"
+        edge = graph.connect(source.id, "video", encode.id, "video", REGISTRY)
+        graph.edges[0] = replace(edge, enabled=False, variant="video")
+        window.canvas.set_graph(graph)
+        app.processEvents()
+
+        dialog = ConnectionsDialog(window.canvas)
+        try:
+            assert dialog.tree.topLevelItemCount() == 1
+            assert dialog.restore_button.isEnabled()
+            dialog.restore_button.click()
+            assert len(window.canvas.graph.active_edges()) == 1
+            assert dialog.tree.topLevelItemCount() == 0
+        finally:
+            dialog.close()
+    finally:
+        close_window(window)
+
+
+def test_connections_dialog_blocks_incompatible_restore(app):
+    window = MainWindow()
+    try:
+        graph = WorkflowGraph()
+        source = graph.add_node("video_source", node_id="source")
+        encode = graph.add_node("encode_video", node_id="encode")
+        encode.variant = "video"
+        graph.connect(source.id, "video", encode.id, "video", REGISTRY)
+        window.canvas.set_graph(graph)
+        window.canvas.set_node_variant(encode.id, "frames")
+        app.processEvents()
+
+        dialog = ConnectionsDialog(window.canvas)
+        try:
+            assert dialog.tree.topLevelItemCount() == 1
+            assert not dialog.restore_button.isEnabled()
+            assert "不存在的输入端口" in dialog.tree.topLevelItem(0).text(2)
+        finally:
+            dialog.close()
+    finally:
+        close_window(window)
+
+
+def test_hidden_edge_can_be_deleted_from_canvas(app):
+    window = MainWindow()
+    try:
+        graph = WorkflowGraph()
+        source = graph.add_node("video_source", node_id="source")
+        encode = graph.add_node("encode_video", node_id="encode")
+        encode.variant = "video"
+        edge = graph.connect(source.id, "video", encode.id, "video", REGISTRY)
+        window.canvas.set_graph(graph)
+        window.canvas.set_node_variant(encode.id, "frames")
+        assert window.canvas.delete_connection(edge.id)
+        assert window.canvas.graph.edges == []
+    finally:
+        close_window(window)

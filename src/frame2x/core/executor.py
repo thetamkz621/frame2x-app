@@ -33,6 +33,22 @@ class NodeCancelled(Exception):
     """Raised inside an executor after a cancellation request."""
 
 
+DEFAULT_CANCEL_TIMEOUT = 5.0
+
+
+def cancel_timeout_seconds() -> float:
+    """Configured grace period before an external process is killed."""
+    raw = os.environ.get("FRAME2X_CANCEL_TIMEOUT")
+    if raw is not None and raw.strip():
+        try:
+            value = float(raw)
+        except ValueError:
+            return DEFAULT_CANCEL_TIMEOUT
+        if value > 0:
+            return value
+    return DEFAULT_CANCEL_TIMEOUT
+
+
 class NodeExecutor:
     """Base class for node executors.
 
@@ -76,6 +92,7 @@ class ExecutionContext:
         log: LogCallback,
         progress: ProgressCallback,
         progress_detail: Callable[[str], None] | None = None,
+        cancel_timeout: float | None = None,
     ) -> None:
         self.node_id = node_id
         self.label = label
@@ -85,6 +102,9 @@ class ExecutionContext:
         self._log = log
         self._progress = progress
         self._progress_detail = progress_detail
+        self.cancel_timeout = (
+            cancel_timeout_seconds() if cancel_timeout is None else max(0.01, float(cancel_timeout))
+        )
         self.work_dir.mkdir(parents=True, exist_ok=True)
 
     # ------------------------------------------------------------- reporting
@@ -128,9 +148,9 @@ class ExecutionContext:
         return path
 
 
-def _terminate_process(proc: subprocess.Popen) -> None:
+def _terminate_process(proc: subprocess.Popen, timeout: float = 5.0) -> bool:
     if proc.poll() is not None:
-        return
+        return False
     try:
         if os.name == "nt":  # pragma: no cover - exercised on Windows
             subprocess.run(
@@ -145,10 +165,10 @@ def _terminate_process(proc: subprocess.Popen) -> None:
         try:
             proc.terminate()
         except OSError:
-            return
+            return False
     try:
-        proc.wait(timeout=5)
-        return
+        proc.wait(timeout=max(0.01, float(timeout)))
+        return False
     except subprocess.TimeoutExpired:
         pass
     try:
@@ -161,6 +181,7 @@ def _terminate_process(proc: subprocess.Popen) -> None:
             proc.kill()
         except OSError:
             pass
+    return True
 
 
 def run_process(
@@ -214,7 +235,14 @@ def run_process(
         if ctx.cancelled and proc.poll() is None:
             cancelled = True
             ctx.log(tr("正在终止外部程序…"))
-            _terminate_process(proc)
+            forced = _terminate_process(proc, ctx.cancel_timeout)
+            if forced:
+                ctx.log(
+                    tr(
+                        "外部程序未在 {} 秒内退出，已强制终止",
+                        ctx.cancel_timeout,
+                    )
+                )
         try:
             line = output_queue.get(timeout=0.1)
         except queue.Empty:
@@ -235,7 +263,7 @@ def run_process(
     try:
         returncode = proc.wait(timeout=10)
     except subprocess.TimeoutExpired:  # pragma: no cover - defensive
-        _terminate_process(proc)
+        _terminate_process(proc, ctx.cancel_timeout)
         returncode = proc.wait()
     reader_thread.join(timeout=2)
     if cancelled or ctx.cancelled:

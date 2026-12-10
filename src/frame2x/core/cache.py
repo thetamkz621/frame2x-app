@@ -19,6 +19,7 @@ import os
 import shutil
 import threading
 import time
+import uuid
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -265,8 +266,57 @@ class OutputCache:
         """Directory that owns the artefacts of one cached result."""
         return self.root / key / "products"
 
+    def staging_dir(self, key: str) -> Path:
+        """Private work directory for a result that is not committed yet."""
+        return self.products_dir(key) / f".stage-{os.getpid()}-{uuid.uuid4().hex[:8]}"
+
+    def cleanup_stages(self, key: str, keep: str | Path | None = None) -> int:
+        """Remove uncommitted sibling staging directories after a commit."""
+        products = self.products_dir(key)
+        kept = Path(keep).resolve() if keep is not None else None
+        removed = 0
+        if not products.is_dir():
+            return 0
+        for candidate in products.glob(".stage-*"):
+            if not candidate.is_dir():
+                continue
+            if kept is not None and candidate.resolve() == kept:
+                continue
+            try:
+                shutil.rmtree(candidate)
+                removed += 1
+            except OSError:
+                pass
+        return removed
+
     def _failure_path(self, key: str) -> Path:
         return self.root / key / FAILED_NAME
+
+    def manifest_uses(self, key: str, path: str | Path) -> bool:
+        """Whether the current manifest references an artefact under *path*."""
+        manifest = self.root / key / MANIFEST_NAME
+        target = Path(path).expanduser().resolve()
+
+        def matches(value) -> bool:
+            if isinstance(value, dict):
+                raw = value.get("$path")
+                if raw:
+                    candidate = Path(str(raw)).expanduser().resolve()
+                    try:
+                        if candidate == target or candidate.is_relative_to(target):
+                            return True
+                    except ValueError:
+                        pass
+                return any(matches(item) for item in value.values())
+            if isinstance(value, (list, tuple)):
+                return any(matches(item) for item in value)
+            return False
+
+        try:
+            payload = json.loads(manifest.read_text(encoding="utf-8"))
+            return matches(payload.get("outputs") or {})
+        except (OSError, ValueError, TypeError):
+            return False
 
     def failure(self, key: str) -> CacheFailure | None:
         """Read the failure marker stored with one cache entry."""

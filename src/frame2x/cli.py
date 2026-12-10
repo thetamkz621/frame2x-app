@@ -54,6 +54,13 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="ignore cached results for the target nodes; ancestors still use the cache",
     )
+    parser.add_argument(
+        "--skip",
+        action="append",
+        default=None,
+        metavar="NODE_ID",
+        help="skip a node and block its downstream dependencies (repeatable)",
+    )
     parser.add_argument("--workspace", type=Path, default=None, help="workspace directory")
     parser.add_argument(
         "--workers",
@@ -165,7 +172,10 @@ def main(argv: list[str] | None = None) -> int:
     try:
         try:
             report = scheduler.run(
-                graph, targets=args.target, force=targets if args.force else ()
+                graph,
+                targets=args.target,
+                force=targets if args.force else (),
+                skip=args.skip or (),
             )
         except GraphError as exc:
             print(tr("工作流无效:\n{}", exc), file=sys.stderr)

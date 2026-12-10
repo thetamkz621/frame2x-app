@@ -114,7 +114,14 @@ def test_cancel_running_node(tmp_path):
     registry = build_registry(timeline, lock)
     graph = make_graph(["a", "b"], [("a", "b")])
     graph.nodes["a"].parameters = {"delay": 5.0}
-    scheduler = Scheduler(registry=registry, workspace=tmp_path)
+    states = []
+    scheduler = Scheduler(
+        registry=registry,
+        workspace=tmp_path,
+        hooks=SchedulerHooks(
+            node_state=lambda n, s, m: states.append((n, s))
+        ),
+    )
     result = {}
 
     def run():
@@ -130,6 +137,55 @@ def test_cancel_running_node(tmp_path):
     assert report.state == "cancelled"
     assert report.records["a"].state == NodeState.CANCELLED
     assert report.records["b"].state == NodeState.CANCELLED
+    assert ("a", "cancelling") in states
+
+
+def test_skip_marks_node_and_blocks_dependents(tmp_path):
+    timeline, lock = [], threading.Lock()
+    registry = build_registry(timeline, lock)
+    graph = make_graph(["a", "b", "c"], [("a", "b")])
+    report = Scheduler(registry=registry, workspace=tmp_path).run(
+        graph, skip={"a"}
+    )
+    assert report.records["a"].state == NodeState.SKIPPED
+    assert report.records["b"].state == NodeState.BLOCKED
+    assert report.records["c"].state == NodeState.SUCCEEDED
+    assert report.state == "failed"
+
+
+def test_cancel_cleans_fresh_partial_work_directory(tmp_path):
+    class Writer(NodeExecutor):
+        def run(self, node, parameters, inputs, ctx):
+            (ctx.work_dir / "partial.bin").write_bytes(b"partial")
+            while not ctx.cancelled:
+                time.sleep(0.01)
+            raise NodeCancelled()
+
+    registry = NodeRegistry()
+    registry.register(
+        NodeDefinition(
+            type="writer",
+            label="Writer",
+            outputs=(PortDef("out", "Out", VIDEO),),
+            executor=Writer,
+        )
+    )
+    graph = WorkflowGraph()
+    graph.add_node("writer", node_id="writer")
+    scheduler = Scheduler(registry=registry, workspace=tmp_path)
+    result = {}
+
+    def run():
+        result["report"] = scheduler.run(graph)
+
+    thread = threading.Thread(target=run)
+    thread.start()
+    time.sleep(0.2)
+    scheduler.cancel()
+    thread.join(timeout=5)
+    assert not thread.is_alive()
+    assert result["report"].records["writer"].state == NodeState.CANCELLED
+    assert not (result["report"].run_dir / "writer" / "partial.bin").exists()
 
 
 def test_invalid_graph_raises_before_starting(tmp_path):

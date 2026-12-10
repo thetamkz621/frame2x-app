@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import threading
 import time
 from dataclasses import dataclass, field
@@ -24,8 +25,26 @@ from .registry import NodeDefinition
 from .settings import DEFAULT_MAX_RUNS, load_quiet
 
 HISTORY_FORMAT = "frame2x.history"
-HISTORY_VERSION = 4
+HISTORY_VERSION = 5
 HISTORY_DIRNAME = "history"
+
+
+def history_v4_to_v5(payload: dict[str, Any]) -> dict[str, Any]:
+    """Add explicit execution IDs and tool-version provenance."""
+    result = dict(payload)
+    run_id = str(payload.get("run_id", ""))
+    records = []
+    for raw in payload.get("records") or []:
+        if not isinstance(raw, dict):
+            records.append(raw)
+            continue
+        record = dict(raw)
+        node_id = str(record.get("node_id", ""))
+        record.setdefault("execution_id", f"{run_id}:{node_id}")
+        record.setdefault("tool_versions", {})
+        records.append(record)
+    result["records"] = records
+    return result
 
 
 def history_v3_to_v4(payload: dict[str, Any]) -> dict[str, Any]:
@@ -50,7 +69,7 @@ def history_v3_to_v4(payload: dict[str, Any]) -> dict[str, Any]:
 register_format(
     HISTORY_FORMAT,
     HISTORY_VERSION,
-    {1: identity, 2: identity, 3: history_v3_to_v4},
+    {1: identity, 2: identity, 3: history_v3_to_v4, 4: history_v4_to_v5},
     "执行历史",
 )
 
@@ -59,6 +78,10 @@ RELEASED = "released"
 DELETED = "deleted"
 MISSING = "missing"
 _EXPLICIT_STATUSES = {RELEASED, DELETED}
+
+
+class ArtifactInUseError(RuntimeError):
+    """A history artifact cannot be deleted because another record uses it."""
 
 
 def _is_within(path: Path, base: Path) -> bool:
@@ -160,6 +183,8 @@ class ExecutionRecord:
     cache_key: str = ""
     definition_version: int = 1
     variant: str = ""
+    execution_id: str = ""
+    tool_versions: dict[str, str] = field(default_factory=dict)
     requested_resources: dict[str, Any] = field(default_factory=dict)
     actual_resources: dict[str, Any] = field(default_factory=dict)
     chunk: dict[str, Any] | None = None
@@ -180,6 +205,8 @@ class ExecutionRecord:
             "cache_key": self.cache_key,
             "definition_version": self.definition_version,
             "variant": self.variant,
+            "execution_id": self.execution_id,
+            "tool_versions": self.tool_versions,
             "requested_resources": self.requested_resources,
             "actual_resources": self.actual_resources,
             "chunk": self.chunk,
@@ -202,6 +229,11 @@ class ExecutionRecord:
             cache_key=str(payload.get("cache_key", "")),
             definition_version=max(1, int(payload.get("definition_version", 1) or 1)),
             variant=str(payload.get("variant", "")),
+            execution_id=str(payload.get("execution_id", "")),
+            tool_versions={
+                str(key): str(value)
+                for key, value in (payload.get("tool_versions") or {}).items()
+            },
             requested_resources=dict(
                 payload.get("requested_resources", payload.get("resources")) or {}
             ),
@@ -310,7 +342,17 @@ def artifact_for_output(
         pass
     else:
         mtime_ns = stat.st_mtime_ns
-        size = 0 if is_dir else stat.st_size
+        if is_dir:
+            try:
+                size = sum(
+                    item.stat().st_size
+                    for item in path.rglob("*")
+                    if item.is_file()
+                )
+            except OSError:
+                size = 0
+        else:
+            size = stat.st_size
     return ArtifactRecord(
         id=f"{run_id}:{node_id}:{port}",
         node_id=node_id,
@@ -425,6 +467,86 @@ class HistoryStore:
                 if file_changed:
                     self._write(path, payload)
         return changed
+
+    def artifact_path(self, run_id: str, artifact_id: str) -> Path | None:
+        payload = self._read(self.root / f"{run_id}.json")
+        if payload is None:
+            return None
+        for record in payload.get("records") or []:
+            for artifact in record.get("artifacts") or []:
+                if str(artifact.get("id", "")) == artifact_id:
+                    return Path(str(artifact.get("path", ""))).expanduser().resolve()
+        return None
+
+    def delete_artifact(
+        self, run_id: str, artifact_id: str, *, remove_file: bool = True
+    ) -> bool:
+        """Mark one artifact deleted, after checking for shared references."""
+        with self._lock:
+            path_file = self.root / f"{run_id}.json"
+            payload = self._read(path_file)
+            if payload is None:
+                return False
+            target = None
+            for record in payload.get("records") or []:
+                for artifact in record.get("artifacts") or []:
+                    if str(artifact.get("id", "")) == artifact_id:
+                        target = artifact
+                        break
+                if target is not None:
+                    break
+            if target is None:
+                return False
+            target_path = Path(str(target.get("path", ""))).expanduser().resolve()
+            if target.get("status") in _EXPLICIT_STATUSES:
+                return False
+            for candidate_path in self.root.glob("*.json"):
+                candidate = self._read(candidate_path)
+                if candidate is None:
+                    continue
+                for record in candidate.get("records") or []:
+                    for artifact in record.get("artifacts") or []:
+                        if (
+                            candidate_path == path_file
+                            and str(artifact.get("id", "")) == artifact_id
+                        ):
+                            continue
+                        if artifact.get("status") in _EXPLICIT_STATUSES:
+                            continue
+                        other_path = Path(
+                            str(artifact.get("path", ""))
+                        ).expanduser().resolve()
+                        overlaps = other_path == target_path
+                        if target_path.is_dir():
+                            try:
+                                overlaps = overlaps or other_path.is_relative_to(
+                                    target_path
+                                )
+                            except ValueError:
+                                pass
+                        if other_path.is_dir():
+                            try:
+                                overlaps = overlaps or target_path.is_relative_to(
+                                    other_path
+                                )
+                            except ValueError:
+                                pass
+                        if overlaps:
+                            raise ArtifactInUseError(
+                                tr("该产物仍被其他执行记录引用，不能单独删除")
+                            )
+            if remove_file:
+                try:
+                    if target_path.is_dir():
+                        shutil.rmtree(target_path)
+                    elif target_path.exists():
+                        target_path.unlink()
+                except OSError as exc:
+                    raise OSError(tr("删除产物失败: {}", exc)) from exc
+            target["status"] = DELETED
+            target["reason"] = "user-delete"
+            self._write(path_file, payload)
+            return True
 
     def _prune(self) -> None:
         if self.max_runs <= 0:

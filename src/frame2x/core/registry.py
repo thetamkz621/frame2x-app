@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from typing import Any
@@ -43,6 +44,7 @@ ChoicePairs = tuple[tuple[str, str], ...]
 # Dynamic sources receive the node's current parameters so a choice can
 # depend on another one, such as scale and denoise on the selected model.
 ChoiceSource = ChoicePairs | Callable[[dict[str, Any] | None], ChoicePairs]
+ParamValidator = Callable[[Any, dict[str, Any]], str | None]
 
 
 @dataclass(frozen=True)
@@ -79,6 +81,10 @@ class ParamDef:
     # Id of a bool parameter that switches this editor between single
     # selection and the multi-select list (the GPU selector uses this).
     toggle_param: str = ""
+    # A non-empty value is required before the node can run.
+    required: bool = False
+    # Optional node-specific check returning a translated error message.
+    validator: ParamValidator | None = None
 
     def resolved_choices(
         self, parameters: dict[str, Any] | None = None
@@ -86,6 +92,45 @@ class ParamDef:
         if callable(self.choices):
             return self.choices(parameters)
         return self.choices
+
+    def validation_errors(
+        self, value: Any, parameters: dict[str, Any]
+    ) -> list[str]:
+        errors: list[str] = []
+        text = "" if value is None else str(value)
+        label = tr(self.label)
+        if self.required and not text.strip():
+            errors.append(tr("参数「{}」不能为空", label))
+        if self.kind in {"int", "float"} and text.strip():
+            try:
+                number = int(text) if self.kind == "int" else float(text)
+            except (TypeError, ValueError):
+                errors.append(tr("参数「{}」不是有效数字: {}", label, text))
+            else:
+                if self.minimum is not None and number < self.minimum:
+                    errors.append(
+                        tr("参数「{}」不能小于 {}", label, self.minimum)
+                    )
+                if self.maximum is not None and number > self.maximum:
+                    errors.append(
+                        tr("参数「{}」不能大于 {}", label, self.maximum)
+                    )
+        if self.kind == "choice" and text and not callable(self.choices):
+            allowed = [choice for _choice_label, choice in self.choices]
+            if allowed and text not in allowed:
+                errors.append(tr("参数「{}」的值无效: {}", label, text))
+        if self.pattern and text:
+            try:
+                matches = re.fullmatch(self.pattern, text) is not None
+            except re.error:
+                matches = True
+            if not matches:
+                errors.append(tr("参数「{}」的格式无效: {}", label, text))
+        if self.validator is not None:
+            message = self.validator(value, parameters)
+            if message:
+                errors.append(str(message))
+        return errors
 
 
 @dataclass(frozen=True)
@@ -112,6 +157,39 @@ NodeValidator = Callable[[dict[str, Any], frozenset[str]], Iterable[str]]
 
 
 @dataclass(frozen=True)
+class InputConstraint:
+    """Declarative relationship between a node's input ports."""
+
+    ports: tuple[str, ...]
+    mode: str = "at_least_one"  # at_least_one | exactly_one | all_or_none
+    message: str = ""
+
+    def __post_init__(self) -> None:
+        if not self.ports:
+            raise ValueError(tr("输入约束必须包含至少一个端口"))
+        if self.mode not in {"at_least_one", "exactly_one", "all_or_none"}:
+            raise ValueError(tr("未知的输入约束类型: {}", self.mode))
+
+    def errors(self, connected_inputs: frozenset[str]) -> list[str]:
+        present = [port for port in self.ports if port in connected_inputs]
+        valid = {
+            "at_least_one": bool(present),
+            "exactly_one": len(present) == 1,
+            "all_or_none": len(present) in {0, len(self.ports)},
+        }[self.mode]
+        if valid:
+            return []
+        if self.message:
+            return [tr(self.message)]
+        names = " / ".join(self.ports)
+        if self.mode == "at_least_one":
+            return [tr("至少需要连接一个输入: {}", names)]
+        if self.mode == "exactly_one":
+            return [tr("只能连接一个输入: {}", names)]
+        return [tr("这些输入必须全部连接或全部留空: {}", names)]
+
+
+@dataclass(frozen=True)
 class NodeInterface:
     """One selectable port/parameter interface of a node definition."""
 
@@ -122,6 +200,7 @@ class NodeInterface:
     params: tuple[ParamDef, ...] = ()
     sections: tuple[str, ...] = ()
     validator: NodeValidator | None = None
+    input_constraints: tuple[InputConstraint, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -141,6 +220,7 @@ class NodeDefinition:
     version: int = 1
     resources: ResourceSpec = field(default_factory=ResourceSpec)
     validator: NodeValidator | None = None
+    input_constraints: tuple[InputConstraint, ...] = ()
     interfaces: tuple[NodeInterface, ...] = ()
     default_interface: str = ""
     missing: bool = False
@@ -166,6 +246,7 @@ class NodeDefinition:
                 params=self.params,
                 sections=self.sections,
                 validator=self.validator,
+                input_constraints=self.input_constraints,
             )
         by_id = {interface.id: interface for interface in self.interfaces}
         selected = interface_id or self.default_interface
@@ -212,19 +293,41 @@ class NodeDefinition:
             None,
         )
 
+    def parameter_errors(
+        self, parameters: dict[str, Any], interface_id: str | None = None
+    ) -> list[str]:
+        errors: list[str] = []
+        for param in self.params_for(interface_id):
+            value = parameters.get(param.id, param.default)
+            errors.extend(param.validation_errors(value, parameters))
+        return errors
+
+    def input_errors(
+        self,
+        connected_inputs: Iterable[str],
+        interface_id: str | None = None,
+    ) -> list[str]:
+        interface = self.interface(interface_id)
+        constraints = interface.input_constraints or self.input_constraints
+        connected = frozenset(connected_inputs)
+        errors: list[str] = []
+        for constraint in constraints:
+            errors.extend(constraint.errors(connected))
+        return errors
+
     def validation_errors(
         self,
         parameters: dict[str, Any],
         connected_inputs: Iterable[str],
         interface_id: str | None = None,
     ) -> list[str]:
+        connected = frozenset(connected_inputs)
+        errors = self.parameter_errors(parameters, interface_id)
+        errors.extend(self.input_errors(connected, interface_id))
         validator = self.interface(interface_id).validator or self.validator
-        if validator is None:
-            return []
-        return [
-            str(message)
-            for message in validator(parameters, frozenset(connected_inputs))
-        ]
+        if validator is not None:
+            errors.extend(str(message) for message in validator(parameters, connected))
+        return errors
 
     def interface_digest(self) -> str:
         """Stable digest of the public interface and execution semantics."""
@@ -256,6 +359,10 @@ class NodeDefinition:
                     "default": param.default,
                     "affects_cache": param.affects_cache,
                     "depends_on": list(param.depends_on),
+                    "required": param.required,
+                    "minimum": param.minimum,
+                    "maximum": param.maximum,
+                    "pattern": param.pattern,
                 }
                 for param in self.params
             ],
@@ -283,11 +390,19 @@ class NodeDefinition:
                     ],
                     "params": [param.id for param in interface.params],
                     "sections": list(interface.sections),
+                    "input_constraints": [
+                        {"ports": list(item.ports), "mode": item.mode}
+                        for item in interface.input_constraints
+                    ],
                 }
                 for interface in self.interfaces
             ],
             "default_interface": self.default_interface,
             "resources": self.resources.to_dict(),
+            "input_constraints": [
+                {"ports": list(item.ports), "mode": item.mode}
+                for item in self.input_constraints
+            ],
         }
         encoded = json.dumps(
             payload, sort_keys=True, ensure_ascii=False, separators=(",", ":"), default=str

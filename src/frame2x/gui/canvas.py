@@ -198,9 +198,13 @@ class NodeCanvas(QGraphicsView):
             self._path = ()
             return self._root
         nodes = {
-            node.id: NodeInstance(
-                node.id, node.type, (float(node.position[0]), float(node.position[1])),
-                dict(node.parameters),
+            node.id: replace(
+                node,
+                position=(float(node.position[0]), float(node.position[1])),
+                parameters=dict(node.parameters),
+                variant_parameters={
+                    key: dict(value) for key, value in node.variant_parameters.items()
+                },
             )
             for node in group.nodes
         }
@@ -222,9 +226,13 @@ class NodeCanvas(QGraphicsView):
         if group is None:
             return
         nodes = tuple(
-            NodeInstance(
-                node.id, node.type, (float(node.position[0]), float(node.position[1])),
-                dict(node.parameters),
+            replace(
+                node,
+                position=(float(node.position[0]), float(node.position[1])),
+                parameters=dict(node.parameters),
+                variant_parameters={
+                    key: dict(value) for key, value in node.variant_parameters.items()
+                },
             )
             for node in self._graph.nodes.values()
             if node.id not in (GROUP_INPUT_NODE, GROUP_OUTPUT_NODE)
@@ -473,6 +481,11 @@ class NodeCanvas(QGraphicsView):
                     "idle",
                     self.tr("已隐藏 {} 条不兼容连接").format(hidden),
                 )
+            elif state is None:
+                parameters = self._registry.current_parameters(definition, node)
+                errors = definition.parameter_errors(parameters, node.variant)
+                if errors:
+                    item.set_status("stale", self.tr("参数无效: {}", errors[0]))
         self._rebuild_edges()
         self._boundary_signature = self._endpoint_signature()
 
@@ -497,6 +510,49 @@ class NodeCanvas(QGraphicsView):
             for edge in self._graph.inactive_edges()
             if edge.source_node == node_id or edge.target_node == node_id
         )
+
+    def inactive_connection_diagnostics(self):
+        """Return reasons for every hidden edge in the current view."""
+        definitions = {
+            node_id: item.definition for node_id, item in self.node_items.items()
+        }
+        return [
+            self._graph.edge_diagnostic(edge, self._registry, definitions)
+            for edge in self._graph.inactive_edges()
+        ]
+
+    def restore_connection(self, edge_id: str) -> tuple[bool, str]:
+        edge = next((item for item in self._graph.edges if item.id == edge_id), None)
+        if edge is None:
+            return False, self.tr("连接不存在")
+        definitions = {
+            node_id: item.definition for node_id, item in self.node_items.items()
+        }
+        diagnostic = self._graph.edge_diagnostic(
+            edge, self._registry, definitions
+        )
+        if not diagnostic.can_enable:
+            return False, diagnostic.reason or self.tr("该连接当前不可恢复")
+        before = self.snapshot()
+        self._graph.edges = [
+            replace(item, enabled=True, variant="")
+            if item.id == edge_id
+            else item
+            for item in self._graph.edges
+        ]
+        self.rebuild()
+        self._push_edit(before, self.tr("恢复连接"))
+        return True, ""
+
+    def delete_connection(self, edge_id: str) -> bool:
+        edge = next((item for item in self._graph.edges if item.id == edge_id), None)
+        if edge is None:
+            return False
+        before = self.snapshot()
+        self._graph.disconnect(edge)
+        self.rebuild()
+        self._push_edit(before, self.tr("删除连接"))
+        return True
 
     def _group_io_definition(self, node_type: str) -> NodeDefinition:
         group = self._root.groups.get(self._path[-1]) if self._path else None

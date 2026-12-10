@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 
 from frame2x import nodes  # noqa: F401
 from frame2x.core.demo import demo_graph
@@ -8,6 +9,7 @@ from frame2x.core.graph import Edge, WorkflowGraph, check_connection
 from frame2x.core.registry import (
     REGISTRY,
     VIDEO,
+    InputConstraint,
     NodeDefinition,
     NodeRegistry,
     ParamDef,
@@ -336,3 +338,67 @@ def test_encode_variants_validate_their_own_ports():
     encode.variant = "frames"
     errors = graph.validate(REGISTRY)
     assert any("不存在的输入端口 video" in error for error in errors)
+
+
+def test_param_and_input_constraints_are_checked_by_graph():
+    registry = NodeRegistry()
+    registry.register(
+        NodeDefinition(
+            type="constrained",
+            label="Constrained",
+            inputs=(
+                PortDef("a", "A", VIDEO, optional=True),
+                PortDef("b", "B", VIDEO, optional=True),
+            ),
+            outputs=(PortDef("out", "Out", VIDEO),),
+            params=(
+                ParamDef(
+                    "quality",
+                    "Quality",
+                    "int",
+                    0,
+                    minimum=1,
+                    maximum=3,
+                    required=True,
+                ),
+                ParamDef(
+                    "mode",
+                    "Mode",
+                    "choice",
+                    "a",
+                    choices=(("A", "a"), ("B", "b")),
+                ),
+            ),
+            input_constraints=(InputConstraint(("a", "b"), "exactly_one"),),
+        )
+    )
+    graph = WorkflowGraph()
+    node = graph.add_node("constrained", parameters={"quality": 0, "mode": "z"})
+    errors = graph.validate(registry)
+    assert any("不能小于" in error for error in errors)
+    assert any("值无效" in error for error in errors)
+    assert any("只能连接一个输入" in error for error in errors)
+
+    node.parameters["quality"] = 2
+    node.parameters["mode"] = "a"
+    other = graph.add_node("constrained", node_id="other")
+    other.parameters = {"quality": 2, "mode": "a"}
+    assert not any("参数" in error for error in graph.validate(registry))
+
+
+def test_inactive_edge_diagnostic_and_restore_state():
+    graph = WorkflowGraph()
+    source = graph.add_node("video_source", node_id="source")
+    encode = graph.add_node("encode_video", node_id="encode")
+    encode.variant = "video"
+    edge = graph.connect(source.id, "video", encode.id, "video", REGISTRY)
+    edge = replace(edge, enabled=False)
+    graph.edges[0] = edge
+    diagnostic = graph.edge_diagnostic(edge, REGISTRY)
+    assert diagnostic.can_enable
+    assert diagnostic.reason == ""
+
+    encode.variant = "frames"
+    diagnostic = graph.edge_diagnostic(edge, REGISTRY)
+    assert not diagnostic.can_enable
+    assert "不存在的输入端口" in diagnostic.reason

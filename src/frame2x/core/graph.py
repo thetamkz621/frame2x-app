@@ -251,6 +251,15 @@ class Edge:
 
 
 @dataclass(frozen=True)
+class ConnectionDiagnostic:
+    """Why an edge is inactive and whether it can be enabled safely."""
+
+    edge: Edge
+    reason: str
+    can_enable: bool
+
+
+@dataclass(frozen=True)
 class GroupEndpoint:
     """A socket on the group input/output node.
 
@@ -355,6 +364,94 @@ class WorkflowGraph:
 
     def inactive_edges(self) -> tuple[Edge, ...]:
         return tuple(edge for edge in self.edges if not edge.enabled)
+
+    def edge_diagnostic(
+        self,
+        edge: Edge,
+        registry,
+        definitions: dict[str, NodeDefinition] | None = None,
+    ) -> ConnectionDiagnostic:
+        """Explain an edge without mutating the graph.
+
+        The optional *definitions* mapping lets editors resolve group endpoint
+        sentinels using their own display rules.
+        """
+        override = definitions or {}
+        source = self.nodes.get(edge.source_node)
+        target = self.nodes.get(edge.target_node)
+        if source is None and edge.source_node not in override:
+            return ConnectionDiagnostic(
+                edge, tr("连接引用了不存在的源节点"), False
+            )
+        if target is None and edge.target_node not in override:
+            return ConnectionDiagnostic(
+                edge, tr("连接引用了不存在的目标节点"), False
+            )
+        source_def = override.get(edge.source_node)
+        if source_def is None and source is not None:
+            source_def = self.definition_for(
+                source.type, registry, source.definition_version
+            )
+        target_def = override.get(edge.target_node)
+        if target_def is None and target is not None:
+            target_def = self.definition_for(
+                target.type, registry, target.definition_version
+            )
+        if source_def is None:
+            return ConnectionDiagnostic(
+                edge,
+                tr("源节点定义不可用: {}", source.type if source else edge.source_node),
+                False,
+            )
+        if target_def is None:
+            return ConnectionDiagnostic(
+                edge,
+                tr("目标节点定义不可用: {}", target.type if target else edge.target_node),
+                False,
+            )
+        source_port = source_def.output_port(
+            edge.source_port, source.variant if source else ""
+        )
+        target_port = target_def.input_port(
+            edge.target_port, target.variant if target else ""
+        )
+        if source_port is None:
+            return ConnectionDiagnostic(
+                edge,
+                tr("{}: 不存在的输出端口 {}", tr(source_def.label), edge.source_port),
+                False,
+            )
+        if target_port is None:
+            return ConnectionDiagnostic(
+                edge,
+                tr("{}: 不存在的输入端口 {}", tr(target_def.label), edge.target_port),
+                False,
+            )
+        if source_port.type != target_port.type:
+            return ConnectionDiagnostic(
+                edge,
+                tr(
+                    "{} → {}: 端口类型不匹配 ({} → {})",
+                    tr(source_def.label),
+                    tr(target_def.label),
+                    source_port.type,
+                    target_port.type,
+                ),
+                False,
+            )
+        if not edge.enabled and any(
+            other.id != edge.id
+            and other.enabled
+            and other.target_node == edge.target_node
+            and other.target_port == edge.target_port
+            for other in self.edges
+        ):
+            return ConnectionDiagnostic(
+                edge,
+                tr("目标输入端口已有活动连接: {}.{}", edge.target_node, edge.target_port),
+                False,
+            )
+        return ConnectionDiagnostic(edge, "", True)
 
     def digest(self) -> str:
         """Stable digest of execution-relevant graph content."""
@@ -603,49 +700,9 @@ class WorkflowGraph:
         for group in self.groups.values():
             errors.extend(self._validate_group(group, registry))
         for edge in self.active_edges():
-            source = self.nodes.get(edge.source_node)
-            target = self.nodes.get(edge.target_node)
-            if source is None or target is None:
-                errors.append(tr("连接引用了不存在的节点"))
-                continue
-            source_def = self.definition_for(
-                source.type, registry, source.definition_version
-            )
-            target_def = self.definition_for(
-                target.type, registry, target.definition_version
-            )
-            if source_def is None or target_def is None:
-                continue
-            source_port = source_def.output_port(edge.source_port, source.variant)
-            target_port = target_def.input_port(edge.target_port, target.variant)
-            if source_port is None:
-                errors.append(
-                    tr(
-                        "{}: 不存在的输出端口 {}",
-                        tr(source_def.label),
-                        edge.source_port,
-                    )
-                )
-                continue
-            if target_port is None:
-                errors.append(
-                    tr(
-                        "{}: 不存在的输入端口 {}",
-                        tr(target_def.label),
-                        edge.target_port,
-                    )
-                )
-                continue
-            if source_port.type != target_port.type:
-                errors.append(
-                    tr(
-                        "{} → {}: 端口类型不匹配 ({} → {})",
-                        tr(source_def.label),
-                        tr(target_def.label),
-                        source_port.type,
-                        target_port.type,
-                    )
-                )
+            diagnostic = self.edge_diagnostic(edge, registry)
+            if diagnostic.reason:
+                errors.append(diagnostic.reason)
         seen_inputs: set[tuple[str, str]] = set()
         for edge in self.active_edges():
             key = (edge.target_node, edge.target_port)

@@ -117,28 +117,35 @@ node definition version/variant 以及 namespaced metadata/extensions；默认�
 | idle | 未运行 |
 | queued | 已进入本次执行计划 |
 | running | 正在执行 |
+| cancelling | 已收到取消请求，正在等待外部进程退出 |
+| skipped | 用户显式跳过 |
 | succeeded | 成功并提交输出 |
 | cached | 输入和参数未变，复用缓存结果 |
 | failed | 执行失败 |
-| blocked | 上游失败或依赖未满足 |
+| blocked | 上游失败、被跳过或依赖未满足 |
 | cancelled | 用户取消 |
 
 上游失败只阻断下游，独立分支继续执行。只有成功或命中缓存节点的输出会被下游使用。
-取消会设置取消事件并终止外部进程树；未开始的节点标记为 cancelled。
+取消会设置取消事件并终止外部进程树；运行中的节点先进入 cancelling，未开始的节点
+标记为 cancelled。外部进程的宽限期由 `FRAME2X_CANCEL_TIMEOUT` 控制，默认 5 秒；
+默认清理未提交的半成品，设置 `FRAME2X_RETAIN_PARTIAL=1` 可保留用于调试。
+跳过节点不会触发失败传播，但其下游因缺少输出而标记为 blocked。
 
 输出缓存以节点类型、有效参数、输入文件状态、上游缓存键、程序版本和节点声明的外部
 程序指纹（`NodeDefinition.tools`）计算 SHA-256 键。清单记录参数、输入键和类型化输出；
 读取时要求清单格式/版本匹配、每个产物仍存在且大小与修改时间未变，否则视为未命中。
-临时节点的产物写在 `cache/<key>/products/`，因此清理 `runs/` 不影响缓存；编码等
-持久输出仍写到用户指定的路径。同一张图里两个完全相同的节点共享键，调度器用按键锁
-让第一个执行、第二个复用清单。命中会刷新清单修改时间；每次运行结束后按容量预算
+临时节点的产物先写入 `cache/<key>/products/.stage-<id>/`，提交成功后才由 manifest
+引用；失败或取消只清理未提交的 stage，不会覆盖旧缓存结果。清理 `runs/` 不影响缓存；
+编码等持久输出仍写到用户指定的路径。同一张图里两个完全相同的节点共享键，调度器用
+按键锁让第一个执行、第二个复用清单。命中会刷新清单修改时间；每次运行结束后按容量预算
 （默认 8 GiB，`FRAME2X_CACHE_MAX_BYTES`，0 关闭）从最久未使用的条目开始淘汰，
 当前运行用到的键始终保留。缓存读写失败只记日志，不影响运行；
 `Scheduler(use_cache=False)` 或 `frame2x-run --no-cache` 可强制重新执行。
 
 只想重算某个节点时，把它的 ID 传给 `Scheduler.run(..., force=[...])`：该节点跳过
 清单查询但仍刷新清单，祖先照常命中缓存。GUI 的 Ctrl+Shift+F5 与
-`frame2x-run --force` 使用这一入口。
+`frame2x-run --force` 使用这一入口；`skip=[...]` / `frame2x-run --skip` 可显式跳过
+节点，`retry_failed_branch(include_upstream=True)` 可连同上游一起强制重跑。
 
 失败后 GUI 提供「重试失败分支」：以最近一次 `RunReport` 中的失败节点为种子，取其
 终端下游为目标，只强制失败节点重新执行；未变化的上游继续命中缓存，被阻断的下游在
@@ -175,7 +182,7 @@ node definition version/variant 以及 namespaced metadata/extensions；默认�
   cache/<key>/manifest.json  参数、输入键与类型化输出
   cache/<key>/failed.json    可选：最近一次失败标记；随缓存条目淘汰
   cache/<key>/products/      该结果的中间产物（拆帧、RIFE、CUGAN 等）
-  history/<run-id>.json      执行历史、参数快照、输入来源与产物状态
+  history/<run-id>.json      执行历史、参数快照、输入来源、执行 ID、工具版本与产物状态
   outputs/                   编码节点默认输出
   tmp/
 ```

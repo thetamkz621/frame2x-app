@@ -6,6 +6,8 @@ import json
 from dataclasses import replace
 from pathlib import Path
 
+import pytest
+
 from frame2x.core.data import AudioData, FrameSequence, VideoData
 from frame2x.core.executor import ExecutionContext, ExecutionError, NodeExecutor
 from frame2x.core.graph import WorkflowGraph
@@ -14,6 +16,7 @@ from frame2x.core.history import (
     DELETED,
     MISSING,
     RELEASED,
+    ArtifactInUseError,
     ArtifactRecord,
     ExecutionRecord,
     HistoryStore,
@@ -268,6 +271,8 @@ def test_scheduler_writes_records_with_provenance_and_cache_paths(tmp_path):
     upstream = next(record for record in first.records if record.node_id == "a")
     assert upstream.definition_version == 2
     assert upstream.variant == "preview"
+    assert upstream.execution_id == f"{report.run_id}:a"
+    assert upstream.tool_versions == {}
     assert upstream.requested_resources["gpu_slots"] == 1
     assert upstream.actual_resources["gpu_slots"] == 1
     assert upstream.chunk is None
@@ -464,3 +469,54 @@ def test_history_v3_resources_migrate_to_requested_and_actual(tmp_path):
     assert loaded is not None
     assert loaded.records[0].requested_resources == {"gpu_slots": 1}
     assert loaded.records[0].actual_resources == {}
+
+
+def test_version_4_history_migration_adds_provenance_fields():
+    loaded = RunHistory.from_dict(
+        {
+            "format": "frame2x.history",
+            "version": 4,
+            "run_id": "legacy-v4",
+            "state": "succeeded",
+            "started_at": 1.0,
+            "ended_at": 2.0,
+            "records": [
+                {
+                    "node_id": "node-a",
+                    "node_type": "task",
+                    "label": "Task",
+                    "state": "succeeded",
+                }
+            ],
+        }
+    )
+    assert loaded is not None
+    assert loaded.records[0].execution_id == "legacy-v4:node-a"
+    assert loaded.records[0].tool_versions == {}
+
+
+def test_delete_artifact_removes_file_and_marks_history(tmp_path):
+    store = HistoryStore(tmp_path)
+    path = tmp_path / "outputs" / "result.bin"
+    artifact = make_artifact(path)
+    store.save(make_run("r1", artifact))
+
+    assert store.delete_artifact("r1", artifact.id)
+    assert not path.exists()
+    loaded = store.load("r1")
+    assert loaded is not None
+    assert loaded.records[0].artifacts[0].status == DELETED
+    assert loaded.records[0].artifacts[0].reason == "user-delete"
+
+
+def test_delete_artifact_rejects_a_shared_cache_reference(tmp_path):
+    store = HistoryStore(tmp_path)
+    path = tmp_path / "cache" / "key" / "products" / "out.bin"
+    first = make_artifact(path)
+    second = make_artifact(path)
+    store.save(make_run("r1", first))
+    store.save(make_run("r2", second))
+
+    with pytest.raises(ArtifactInUseError):
+        store.delete_artifact("r1", first.id)
+    assert path.exists()

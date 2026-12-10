@@ -17,6 +17,8 @@ never change the inputs of a running node.
 
 from __future__ import annotations
 
+import os
+import shutil
 import threading
 import time
 import traceback
@@ -27,10 +29,16 @@ from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
 
+from .. import tools
 from .artifacts import ArtifactRegistry, cleanup_old_runs, data_path
 from .cache import OutputCache, UncacheableError
 from .data_types import DATA_TYPES
-from .executor import ExecutionContext, ExecutionError, NodeCancelled
+from .executor import (
+    ExecutionContext,
+    ExecutionError,
+    NodeCancelled,
+    cancel_timeout_seconds,
+)
 from .failures import migrate_legacy_failures
 from .graph import GraphError, WorkflowGraph
 from .groups import expand_workflow
@@ -48,6 +56,8 @@ class NodeState(str, Enum):
     IDLE = "idle"
     QUEUED = "queued"
     RUNNING = "running"
+    CANCELLING = "cancelling"
+    SKIPPED = "skipped"
     SUCCEEDED = "succeeded"
     CACHED = "cached"
     FAILED = "failed"
@@ -133,6 +143,11 @@ def summarize_outputs(outputs: dict) -> str:
     return " · ".join(parts)
 
 
+def _retain_partial_from_env() -> bool:
+    raw = os.environ.get("FRAME2X_RETAIN_PARTIAL", "")
+    return raw.strip().lower() in {"1", "true", "yes", "on"}
+
+
 class Scheduler:
     """Executes a workflow graph. One Scheduler instance per run."""
 
@@ -148,6 +163,8 @@ class Scheduler:
         record_history: bool = True,
         history_limit: int | None = None,
         keep_runs: int | None = None,
+        cancel_timeout: float | None = None,
+        retain_partial: bool | None = None,
     ) -> None:
         self.registry = registry
         self.workspace = Path(workspace) if workspace else None
@@ -161,6 +178,12 @@ class Scheduler:
         self.record_history = record_history
         self.history_limit = history_limit
         self.keep_runs = keep_runs
+        self.cancel_timeout = (
+            cancel_timeout_seconds() if cancel_timeout is None else max(0.01, float(cancel_timeout))
+        )
+        self.retain_partial = (
+            _retain_partial_from_env() if retain_partial is None else bool(retain_partial)
+        )
         self._active = False
 
     # ------------------------------------------------------------------ control
@@ -177,6 +200,7 @@ class Scheduler:
         graph: WorkflowGraph,
         targets: list[str] | None = None,
         force: Collection[str] = (),
+        skip: Collection[str] = (),
     ) -> RunReport:
         """Execute the target subgraph once at a time.
 
@@ -188,7 +212,7 @@ class Scheduler:
             raise GraphError(tr("调度器已在运行，不能同时启动第二次运行"))
         self._active = True
         try:
-            return self._run(graph, targets, force)
+            return self._run(graph, targets, force, skip)
         finally:
             self._active = False
 
@@ -197,6 +221,7 @@ class Scheduler:
         graph: WorkflowGraph,
         targets: list[str] | None = None,
         force: Collection[str] = (),
+        skip: Collection[str] = (),
     ) -> RunReport:
         """Execute the target subgraph.
 
@@ -229,16 +254,22 @@ class Scheduler:
             if edge.source_node not in graph.nodes or edge.target_node not in graph.nodes:
                 raise GraphError(tr("工作流包含指向不存在节点的连接"))
 
+        skipped = set(skip)
         if graph.groups:
             expanded, target_map = expand_workflow(graph)
             mapped: list[str] = []
             for target in targets:
                 mapped.extend(target_map.get(target, [target]))
+            mapped_skip: set[str] = set()
+            for node_id in skipped:
+                mapped_skip.update(target_map.get(node_id, [node_id]))
             graph = expanded
             targets = sorted(set(mapped))
+            skipped = mapped_skip
 
         selected = graph.ancestors(targets)
         forced = {node_id for node_id in force if node_id in selected}
+        skipped &= selected
         subset = WorkflowGraph(
             nodes={node_id: graph.nodes[node_id] for node_id in selected},
             edges=[
@@ -327,10 +358,14 @@ class Scheduler:
         pending: set[str] = set(selected)
         running: dict[Future, str] = {}
         running_inputs: dict[Future, list[Path]] = {}
+        running_work_dirs: dict[Future, Path] = {}
+        running_had_manifest: dict[Future, bool] = {}
         artifacts = ArtifactRegistry()
         outputs: dict[str, dict] = {}
         failures: dict[str, str] = {}
         cancelled_nodes: set[str] = set()
+        skipped_nodes: set[str] = set()
+        cancelling_nodes: set[str] = set()
 
         def release_cache_paths(paths, reason: str) -> None:
             if history_store is not None:
@@ -356,12 +391,53 @@ class Scheduler:
         used_keys: set[str] = set()
         finished_states = {NodeState.SUCCEEDED, NodeState.CACHED}
 
+        def cleanup_partial(work_dir: Path, had_manifest: bool) -> None:
+            if self.retain_partial or had_manifest:
+                return
+            try:
+                if work_dir.is_relative_to(run_dir):
+                    shutil.rmtree(work_dir, ignore_errors=True)
+                elif work_dir.parent.name == "products" and work_dir.parent.parent == cache.root:
+                    # Cacheable nodes execute in a private stage. Preserve a
+                    # stage that the worker already committed to a manifest;
+                    # otherwise removing it cannot damage an older result.
+                    key = work_dir.parent.parent.name
+                    if cache.manifest_uses(key, work_dir):
+                        return
+                    shutil.rmtree(work_dir, ignore_errors=True)
+            except (OSError, ValueError):
+                pass
+
         def mark_cancelled(node_id: str) -> None:
             record = records[node_id]
             record.state = NodeState.CANCELLED
             record.message = tr("已取消")
+            record.ended_at = time.monotonic()
             cancelled_nodes.add(node_id)
             self.hooks.state(node_id, NodeState.CANCELLED, record.message)
+
+        def mark_skipped(node_id: str) -> None:
+            record = records[node_id]
+            record.state = NodeState.SKIPPED
+            record.message = tr("已跳过")
+            skipped_nodes.add(node_id)
+            self.hooks.state(node_id, NodeState.SKIPPED, record.message)
+
+        def propagate_skipped(skipped_id: str) -> None:
+            stack = [skipped_id]
+            seen: set[str] = set()
+            while stack:
+                current = stack.pop()
+                for child in dependents.get(current, []):
+                    if child in seen or child not in pending:
+                        continue
+                    seen.add(child)
+                    pending.discard(child)
+                    record = records[child]
+                    record.state = NodeState.BLOCKED
+                    record.message = tr("上游节点已跳过")
+                    self.hooks.state(child, NodeState.BLOCKED, record.message)
+                    stack.append(child)
 
         def propagate_blocked(failed_id: str) -> None:
             stack = [failed_id]
@@ -385,6 +461,24 @@ class Scheduler:
                     for node_id in sorted(pending):
                         mark_cancelled(node_id)
                     pending.clear()
+                elif skipped:
+                    for node_id in order:
+                        if node_id in pending and node_id in skipped:
+                            pending.discard(node_id)
+                            mark_skipped(node_id)
+                            propagate_skipped(node_id)
+                    skipped.clear()
+
+                if self._cancel.is_set():
+                    for future, node_id in running.items():
+                        record = records[node_id]
+                        if record.state == NodeState.RUNNING:
+                            record.state = NodeState.CANCELLING
+                            record.message = tr("正在取消…")
+                            cancelling_nodes.add(node_id)
+                            self.hooks.state(
+                                node_id, NodeState.CANCELLING, record.message
+                            )
 
                 ready = [
                     node_id
@@ -480,7 +574,7 @@ class Scheduler:
                     if key:
                         used_keys.add(key)
                     work_dir = (
-                        cache.products_dir(key)
+                        cache.staging_dir(key)
                         if key and cache.enabled
                         else run_dir / node_id
                     )
@@ -504,6 +598,9 @@ class Scheduler:
                     record.message = tr("执行中")
                     self.hooks.state(node_id, NodeState.RUNNING, record.message)
                     self.hooks.progress(node_id, 0.0)
+                    had_manifest = bool(
+                        key and cache.enabled and (cache.root / key / "manifest.json").is_file()
+                    )
                     future = pool.submit(
                         self._execute_node,
                         node,
@@ -516,6 +613,8 @@ class Scheduler:
                     )
                     running[future] = node_id
                     running_inputs[future] = input_paths
+                    running_work_dirs[future] = work_dir
+                    running_had_manifest[future] = had_manifest
 
                 if not running:
                     if pending and progressed:
@@ -532,17 +631,34 @@ class Scheduler:
                     break
 
                 done, _ = wait(list(running.keys()), timeout=0.2, return_when=FIRST_COMPLETED)
+                if self._cancel.is_set():
+                    for future, node_id in running.items():
+                        record = records[node_id]
+                        if record.state == NodeState.RUNNING:
+                            record.state = NodeState.CANCELLING
+                            record.message = tr("正在取消…")
+                            cancelling_nodes.add(node_id)
+                            self.hooks.state(
+                                node_id, NodeState.CANCELLING, record.message
+                            )
                 for future in done:
                     node_id = running.pop(future)
                     for path in running_inputs.pop(future, []):
                         artifacts.release(path)
+                    work_dir = running_work_dirs.pop(future, run_dir / node_id)
+                    had_manifest = running_had_manifest.pop(future, False)
                     record = records[node_id]
                     record.ended_at = time.monotonic()
                     try:
                         result = future.result()
                     except NodeCancelled:
+                        cleanup_partial(work_dir, had_manifest)
                         mark_cancelled(node_id)
                     except ExecutionError as exc:
+                        cleanup_partial(work_dir, had_manifest)
+                        if self._cancel.is_set():
+                            mark_cancelled(node_id)
+                            continue
                         record.state = NodeState.FAILED
                         record.error = str(exc)
                         record.message = str(exc).splitlines()[0][:160]
@@ -559,6 +675,10 @@ class Scheduler:
                         self.hooks.state(node_id, NodeState.FAILED, record.message)
                         propagate_blocked(node_id)
                     except Exception as exc:  # noqa: BLE001 - unexpected executor bugs fail the node, not the run
+                        cleanup_partial(work_dir, had_manifest)
+                        if self._cancel.is_set():
+                            mark_cancelled(node_id)
+                            continue
                         record.state = NodeState.FAILED
                         record.error = traceback.format_exc()
                         record.message = tr("内部错误: {}", exc)
@@ -573,18 +693,22 @@ class Scheduler:
                         self.hooks.state(node_id, NodeState.FAILED, record.message)
                         propagate_blocked(node_id)
                     else:
-                        record.outputs = result or {}
-                        if not cache.enabled:
-                            try:
-                                cache.clear_failed(node_keys.get(node_id, ""))
-                            except OSError:
-                                pass
-                        _register_outputs(artifacts, definition, record.outputs)
-                        outputs[node_id] = record.outputs
-                        record.state = NodeState.SUCCEEDED
-                        record.message = summarize_outputs(record.outputs) or tr("完成")
-                        self.hooks.progress(node_id, 1.0)
-                        self.hooks.state(node_id, NodeState.SUCCEEDED, record.message)
+                        if self._cancel.is_set():
+                            cleanup_partial(work_dir, had_manifest)
+                            mark_cancelled(node_id)
+                        else:
+                            record.outputs = result or {}
+                            if not cache.enabled:
+                                try:
+                                    cache.clear_failed(node_keys.get(node_id, ""))
+                                except OSError:
+                                    pass
+                            _register_outputs(artifacts, definition, record.outputs)
+                            outputs[node_id] = record.outputs
+                            record.state = NodeState.SUCCEEDED
+                            record.message = summarize_outputs(record.outputs) or tr("完成")
+                            self.hooks.progress(node_id, 1.0)
+                            self.hooks.state(node_id, NodeState.SUCCEEDED, record.message)
 
                 write_history_progress()
 
@@ -708,6 +832,15 @@ class Scheduler:
                         1, int(context.get("definition_version", 1) or 1)
                     ),
                     variant=str(context.get("variant", "")),
+                    execution_id=f"{run_id}:{node_id}",
+                    tool_versions=(
+                        {
+                            key: tools.tool_version(key)
+                            for key in definition.tools
+                        }
+                        if definition is not None
+                        else {}
+                    ),
                     requested_resources=dict(
                         context.get("requested_resources") or {}
                     ),
@@ -749,6 +882,7 @@ class Scheduler:
             log=lambda message: self.hooks.emit_log(node.id, tr(definition.label), message),
             progress=lambda value: self.hooks.progress(node.id, value),
             progress_detail=lambda text: self.hooks.progress_text(node.id, text),
+            cancel_timeout=self.cancel_timeout,
         )
 
         def execute() -> dict:
@@ -767,6 +901,7 @@ class Scheduler:
         with cache.lock(key):
             existing = cache.load(key) if allow_reuse else None
             if existing is not None:
+                cache.cleanup_stages(key, work_dir)
                 ctx.log(tr("命中输出缓存，复用已有产物"))
                 return existing
             result = execute()
@@ -783,6 +918,7 @@ class Scheduler:
                     variant=node.variant,
                     interface_digest=definition.interface_digest(),
                 )
+                cache.cleanup_stages(key, work_dir)
             except (OSError, UncacheableError) as exc:
                 ctx.log(tr("缓存未写入: {}", exc))
             return result

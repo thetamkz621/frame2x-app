@@ -429,6 +429,7 @@ REGISTRY.register(
                 default="outputs/encoded.mp4",
                 path_mode="save_file",
                 file_filter="视频文件 (*.mp4 *.mkv *.mov);;所有文件 (*)",
+                required=True,
             ),
             ParamDef(
                 id="codec",

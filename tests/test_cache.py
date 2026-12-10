@@ -14,7 +14,7 @@ from frame2x.core.data import (
     FrameTimeline,
     VideoData,
 )
-from frame2x.core.executor import ExecutionContext, NodeExecutor
+from frame2x.core.executor import ExecutionContext, ExecutionError, NodeExecutor
 from frame2x.core.graph import WorkflowGraph
 from frame2x.core.registry import (
     VIDEO,
@@ -249,6 +249,45 @@ def test_second_run_is_served_from_cache(tmp_path):
     assert second.outputs["a"]["out"].path.exists()
 
 
+def test_forced_rerun_failure_preserves_previous_cache_entry(tmp_path):
+    attempts: list[int] = []
+
+    class FlakyExecutor(NodeExecutor):
+        def run(self, node, parameters, inputs, ctx):
+            attempts.append(1)
+            target = ctx.work_dir / "out.bin"
+            if len(attempts) == 2:
+                target.write_bytes(b"partial")
+                raise ExecutionError("boom")
+            target.write_bytes(b"stable")
+            return {"out": VideoData(path=target)}
+
+    registry = NodeRegistry()
+    registry.register(
+        NodeDefinition(
+            type="flaky",
+            label="Flaky",
+            outputs=(PortDef("out", "Out", VIDEO),),
+            executor=FlakyExecutor,
+        )
+    )
+    graph = WorkflowGraph()
+    graph.add_node("flaky", node_id="node")
+    first = Scheduler(registry=registry, workspace=tmp_path).run(graph)
+    key = first.records["node"].cache_key
+    previous = first.records["node"].outputs["out"]
+
+    second = Scheduler(registry=registry, workspace=tmp_path).run(
+        graph, force=["node"]
+    )
+    assert second.state == "failed"
+    assert previous.path.read_bytes() == b"stable"
+    cache = OutputCache(tmp_path)
+    assert cache.failure(key) is not None
+    cache.clear_failed(key)
+    assert cache.load(key)["out"].path == previous.path
+
+
 def test_cacheable_when_opts_out_for_some_parameters(tmp_path):
     calls: list[str] = []
     registry = NodeRegistry()
@@ -288,7 +327,7 @@ def test_products_live_inside_the_cache_entry(tmp_path):
     report = Scheduler(registry=registry, workspace=tmp_path).run(graph)
     output = report.outputs["a"]["out"].path
     assert (tmp_path / "cache") in output.parents
-    assert output.parent.name == "products"
+    assert "products" in {path.name for path in output.parents}
     assert not list((tmp_path / "runs").glob("*/*"))
 
 

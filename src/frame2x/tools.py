@@ -51,6 +51,7 @@ _TOOL_LABELS = {
 
 _EXE_SUFFIX = ".exe" if os.name == "nt" else ""
 _CACHE: dict[str, Path | None] = {}
+_VERSION_CACHE: dict[str, str] = {}
 _SETTINGS: Settings | None = None
 _SETTINGS_PATH: Path | None = None
 _SETTINGS_ERROR = ""
@@ -231,6 +232,38 @@ def binary_path(key: str) -> Path | None:
     return path
 
 
+def tool_version(key: str) -> str:
+    """Best-effort human-readable version for execution history.
+
+    Version probing is deliberately cached and time-limited: it is provenance
+    metadata, not a prerequisite for running a node.
+    """
+    if key in _VERSION_CACHE:
+        return _VERSION_CACHE[key]
+    path = binary_path(key)
+    if path is None:
+        _VERSION_CACHE[key] = ""
+        return ""
+    command = [str(path), "-version" if key in {"ffmpeg", "ffprobe"} else "-h"]
+    try:
+        result = subprocess.run(
+            command,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=1.5,
+            check=False,
+        )
+        text = result.stdout or ""
+        version = next((line.strip() for line in text.splitlines() if line.strip()), "")
+    except (OSError, subprocess.SubprocessError):
+        version = ""
+    _VERSION_CACHE[key] = version
+    return version
+
+
 def require_binary(key: str, label: str) -> Path:
     path = binary_path(key)
     if path is None:
@@ -247,6 +280,7 @@ def require_binary(key: str, label: str) -> Path:
 def clear_tool_cache() -> None:
     global _SETTINGS, _SETTINGS_PATH, _SETTINGS_ERROR
     _CACHE.clear()
+    _VERSION_CACHE.clear()
     _SETTINGS = None
     _SETTINGS_PATH = None
     _SETTINGS_ERROR = ""
