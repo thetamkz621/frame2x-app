@@ -827,6 +827,45 @@ def test_extra_ncnn_nodes_expose_their_parameter_editors(app):
         close_window(window)
 
 
+def test_deleting_node_with_open_combo_popup_is_safe(app):
+    window = MainWindow()
+    try:
+        window.show()
+        app.processEvents()
+        node_id = window.canvas.add_node("frame_extract")
+        app.processEvents()
+        item = window.canvas.node_items[node_id]
+        combo = item.param_editor("vfr_policy")
+        assert combo is not None
+        assert combo.count() > 0
+        combo.showPopup()
+        app.processEvents()
+
+        item.setSelected(True)
+        window.canvas.delete_selected()
+        app.processEvents()
+
+        assert node_id not in window.canvas.node_items
+        assert window.canvas._active_popup is None
+    finally:
+        close_window(window)
+
+
+def test_closing_window_with_open_combo_popup_is_safe(app):
+    window = MainWindow()
+    window.show()
+    app.processEvents()
+    node_id = window.canvas.add_node("frame_extract")
+    app.processEvents()
+    combo = window.canvas.node_items[node_id].param_editor("vfr_policy")
+    assert combo is not None
+    assert combo.count() > 0
+    combo.showPopup()
+    app.processEvents()
+
+    close_window(window)
+
+
 def test_unconfigured_input_nodes_stay_idle_until_run(app):
     window = MainWindow()
     try:

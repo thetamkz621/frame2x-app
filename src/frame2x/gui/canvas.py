@@ -213,6 +213,17 @@ class NodeCanvas(QGraphicsView):
         elif self._active_popup is source:
             self._active_popup = None
 
+    def close_active_popup(self) -> None:
+        """Close a detached combo popup before its owner node is destroyed."""
+        source = self._active_popup
+        self._active_popup = None
+        if source is None:
+            return
+        try:
+            source.hidePopup()
+        except RuntimeError:
+            pass
+
     def set_run_locked(self, locked: bool) -> None:
         """Switch the canvas between editable and run-time read-only modes."""
         locked = bool(locked)
@@ -567,6 +578,7 @@ class NodeCanvas(QGraphicsView):
         node.variant_parameters[interface_id] = dict(defaults)
 
     def rebuild(self) -> None:
+        self.close_active_popup()
         self.cancel_link(record=False)
         self.node_items.clear()
         self.edge_items.clear()

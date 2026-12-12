@@ -1914,6 +1914,7 @@ class MainWindow(QMainWindow):
         if not self._maybe_save():
             event.ignore()
             return
+        self.canvas.close_active_popup()
         set_crash_callback(None)
         self.session.finish()
         LOGGER.info("main window closed")
