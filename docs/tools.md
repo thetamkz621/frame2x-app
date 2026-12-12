@@ -1,14 +1,14 @@
 # 外部工具与模型
 
-应用不随安装包分发 FFmpeg、RIFE、Real-CUGAN 或模型文件，需要自行准备。
+应用不随安装包分发 FFmpeg 或 ncnn-vulkan 工具与模型文件，需要自行准备。
 
 ## 可执行文件
 
 按以下顺序查找，找到第一个匹配的文件就停止：
 
-1. 环境变量 `FRAME2X_FFMPEG`、`FRAME2X_FFPROBE`、`FRAME2X_RIFE`、`FRAME2X_REALCUGAN`
+1. 环境变量 `FRAME2X_FFMPEG`、`FRAME2X_FFPROBE`、`FRAME2X_RIFE`、`FRAME2X_REALCUGAN`、`FRAME2X_REALESRGAN`、`FRAME2X_REALSR`、`FRAME2X_SRMD`、`FRAME2X_WAIFU2X`、`FRAME2X_CAIN`、`FRAME2X_DAIN`、`FRAME2X_IFRNET`
 2. 设置文件中的显式路径（默认 `<用户数据目录>/settings.json`，可用 `FRAME2X_SETTINGS` 指定其他文件）
-3. 以下搜索根中的工具：名字以 `ffmpeg`、`rife`、`realcugan` / `real-cugan` 开头的目录（含其 `bin/`），或直接放在根下的同名可执行文件。搜索根按顺序为：
+3. 以下搜索根中的工具：目录名以对应工具前缀开头（含其 `bin/`），或直接放在根下的同名可执行文件。搜索根按顺序为：
    - `FRAME2X_TOOLS`
    - 设置文件中的 `tool_root`
    - 应用目录下的 `tools/`
@@ -37,6 +37,35 @@ tools/
     realcugan-ncnn-vulkan
     models-se/
     models-pro/
+  realesrgan-ncnn-vulkan-*/
+    realesrgan-ncnn-vulkan
+    models/                 # 包含各 Real-ESRGAN 模型文件
+  realsr-ncnn-vulkan-*/
+    realsr-ncnn-vulkan
+    models-DF2K/
+    models-DF2K_JPEG/
+  srmd-ncnn-vulkan-*/
+    srmd-ncnn-vulkan
+    models-srmd/
+  waifu2x-ncnn-vulkan-*/
+    waifu2x-ncnn-vulkan
+    models-cunet/
+    models-upconv_7_anime_style_art_rgb/
+    models-upconv_7_photo/
+  cain-ncnn-vulkan-*/
+    cain-ncnn-vulkan
+    cain/
+  dain-ncnn-vulkan-*/
+    dain-ncnn-vulkan
+    best/
+  ifrnet-ncnn-vulkan-*/
+    ifrnet-ncnn-vulkan
+    IFRNet_GoPro/
+    IFRNet_Vimeo90K/
+    IFRNet_L_GoPro/
+    IFRNet_L_Vimeo90K/
+    IFRNet_S_GoPro/
+    IFRNet_S_Vimeo90K/
 ```
 
 ## 模型目录
@@ -53,7 +82,12 @@ tools/
 每个目录只向下看一层：
 
 - 目录自身直接包含 `*.param`：它就是一个模型目录。
-- 否则按名字顺序检查一级子目录：RIFE 只认名字以 `rife` 开头且直接包含 `*.param` 的目录；Real-CUGAN 只认名字以 `models` 开头且直接包含 `*.param` 的目录。
+- 否则按名字顺序检查一级子目录，且子目录必须直接包含 `*.param`。各工具识别的前缀为：
+  - RIFE：`rife`
+  - Real-CUGAN、Real-ESRGAN、RealSR、SRMD、waifu2x：`models`
+  - CAIN：`cain` / `models`
+  - DAIN：`best` / `models`
+  - IFRNet：`IFRNet` / `models`
 - 不会继续向更深层递归；同一路径只保留第一次出现。
 
 如果在设置文件里显式指定了模型目录，就只在该目录中查找，不再自动搜索。显式目录可以是模型目录本身，也可以是包含模型子目录的父目录（只看一层）。相对路径按设置文件所在目录解析。

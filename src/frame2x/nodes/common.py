@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 from pathlib import Path
 
@@ -75,6 +76,21 @@ def require_directory(value, label: str) -> Path:
     if not value or not path.is_dir():
         raise ExecutionError(tr("{}不存在: {}", tr(label), value))
     return path
+
+
+def tool_model_argument(binary: str | Path, model_path: str | Path) -> str:
+    """Model path as expected by ncnn tools, relative to the executable."""
+    resolved = Path(model_path).expanduser().resolve()
+    try:
+        return os.path.relpath(resolved, Path(binary).expanduser().resolve().parent)
+    except ValueError:
+        # Windows may not provide a relative path across drives.
+        return str(resolved)
+
+
+def local_executable(binary: str | Path) -> str:
+    """Executable name relative to its own directory for cwd-local launches."""
+    return os.path.join(".", Path(binary).name)
 
 
 def ensure_parent(path: Path) -> None:

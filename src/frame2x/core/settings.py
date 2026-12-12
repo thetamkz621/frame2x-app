@@ -81,6 +81,13 @@ class ToolSettings:
     ffprobe: str = ""
     rife: str = ""
     realcugan: str = ""
+    realesrgan: str = ""
+    realsr: str = ""
+    srmd: str = ""
+    waifu2x: str = ""
+    cain: str = ""
+    dain: str = ""
+    ifrnet: str = ""
 
     def to_dict(self) -> dict[str, str]:
         return {
@@ -88,6 +95,13 @@ class ToolSettings:
             "ffprobe": self.ffprobe,
             "rife": self.rife,
             "realcugan": self.realcugan,
+            "realesrgan": self.realesrgan,
+            "realsr": self.realsr,
+            "srmd": self.srmd,
+            "waifu2x": self.waifu2x,
+            "cain": self.cain,
+            "dain": self.dain,
+            "ifrnet": self.ifrnet,
         }
 
     @classmethod
@@ -98,6 +112,13 @@ class ToolSettings:
             ffprobe=_text(data.get("ffprobe")),
             rife=_text(data.get("rife")),
             realcugan=_text(data.get("realcugan")),
+            realesrgan=_text(data.get("realesrgan")),
+            realsr=_text(data.get("realsr")),
+            srmd=_text(data.get("srmd")),
+            waifu2x=_text(data.get("waifu2x")),
+            cain=_text(data.get("cain")),
+            dain=_text(data.get("dain")),
+            ifrnet=_text(data.get("ifrnet")),
         )
 
 

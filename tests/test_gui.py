@@ -804,6 +804,29 @@ def test_image_input_node_shows_variant_controls_and_editors(app):
         close_window(window)
 
 
+def test_extra_ncnn_nodes_expose_their_parameter_editors(app):
+    window = MainWindow()
+    try:
+        expected = {
+            "realesrgan": {"model", "scale", "gpu"},
+            "realsr": {"model", "scale", "gpu"},
+            "srmd": {"model", "scale", "noise", "gpu"},
+            "waifu2x": {"model", "scale", "noise", "gpu"},
+            "cain": {"model", "gpu"},
+            "dain": {"model", "tile", "gpu"},
+            "ifrnet": {"model", "multiplier", "tta", "uhd", "gpu"},
+        }
+        for node_type, params in expected.items():
+            node_id = window.canvas.add_node(node_type)
+            app.processEvents()
+            item = window.canvas.node_items[node_id]
+            assert params <= set(item._param_editors)
+            if node_type in {"realesrgan", "realsr", "srmd", "waifu2x"}:
+                assert item._variant_combo is not None
+    finally:
+        close_window(window)
+
+
 def test_unconfigured_input_nodes_stay_idle_until_run(app):
     window = MainWindow()
     try:

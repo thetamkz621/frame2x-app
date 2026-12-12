@@ -2439,6 +2439,61 @@ Node-based video split / interpolation / upscaling / encoding workbench.</transl
         <translation>File queue</translation>
     </message>
     <message>
+        <location filename="../node_text.py" line="132"/>
+        <source>Tile 大小</source>
+        <translation>Tile size</translation>
+    </message>
+    <message>
+        <location filename="../node_text.py" line="133"/>
+        <source>models-cunet (通用)</source>
+        <translation>models-cunet (general)</translation>
+    </message>
+    <message>
+        <location filename="../node_text.py" line="134"/>
+        <source>upconv-7 动画</source>
+        <translation>upconv-7 anime</translation>
+    </message>
+    <message>
+        <location filename="../node_text.py" line="135"/>
+        <source>upconv-7 照片</source>
+        <translation>upconv-7 photo</translation>
+    </message>
+    <message>
+        <location filename="../node_text.py" line="136"/>
+        <source>使用 cain-ncnn-vulkan 对帧序列进行 2x 插帧。</source>
+        <translation>Interpolate a frame sequence at 2x with cain-ncnn-vulkan.</translation>
+    </message>
+    <message>
+        <location filename="../node_text.py" line="142"/>
+        <source>使用 dain-ncnn-vulkan 对帧序列进行 2x 插帧。</source>
+        <translation>Interpolate a frame sequence at 2x with dain-ncnn-vulkan.</translation>
+    </message>
+    <message>
+        <location filename="../node_text.py" line="137"/>
+        <source>使用 ifrnet-ncnn-vulkan 对帧序列进行 2x/4x 插帧。</source>
+        <translation>Interpolate a frame sequence at 2x/4x with ifrnet-ncnn-vulkan.</translation>
+    </message>
+    <message>
+        <location filename="../node_text.py" line="138"/>
+        <source>使用 realesrgan-ncnn-vulkan 对帧序列或图片集进行超分辨率。</source>
+        <translation>Upscale frame sequences or image sets with realesrgan-ncnn-vulkan.</translation>
+    </message>
+    <message>
+        <location filename="../node_text.py" line="139"/>
+        <source>使用 realsr-ncnn-vulkan 对帧序列或图片集进行 4x 超分辨率。</source>
+        <translation>Upscale frame sequences or image sets at 4x with realsr-ncnn-vulkan.</translation>
+    </message>
+    <message>
+        <location filename="../node_text.py" line="140"/>
+        <source>使用 srmd-ncnn-vulkan 对帧序列或图片集进行超分辨率和降噪。</source>
+        <translation>Upscale and denoise frame sequences or image sets with srmd-ncnn-vulkan.</translation>
+    </message>
+    <message>
+        <location filename="../node_text.py" line="141"/>
+        <source>使用 waifu2x-ncnn-vulkan 对帧序列或图片集进行超分辨率和降噪。</source>
+        <translation>Upscale and denoise frame sequences or image sets with waifu2x-ncnn-vulkan.</translation>
+    </message>
+    <message>
         <location filename="../node_text.py" line="101"/>
         <source>关闭（最快） (0)</source>
         <translation>Off (fastest) (0)</translation>
@@ -2938,123 +2993,129 @@ Common variables: {video} {frames_pattern} {audio} {ffmpeg}</translation>
         <location filename="../settings_dialog.py" line="206"/>
         <location filename="../settings_dialog.py" line="214"/>
         <location filename="../settings_dialog.py" line="222"/>
-        <location filename="../settings_dialog.py" line="232"/>
-        <location filename="../settings_dialog.py" line="242"/>
+        <location filename="../settings_dialog.py" line="243"/>
+        <location filename="../settings_dialog.py" line="254"/>
+        <location filename="../settings_dialog.py" line="264"/>
         <source>自动搜索</source>
         <translation>Automatic search</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="234"/>
+        <location filename="../settings_dialog.py" line="250"/>
+        <source>选择 {}</source>
+        <translation>Select {}</translation>
+    </message>
+    <message>
+        <location filename="../settings_dialog.py" line="256"/>
         <source>RIFE 模型目录</source>
         <translation>RIFE model directory</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="238"/>
+        <location filename="../settings_dialog.py" line="260"/>
         <source>选择 RIFE 模型目录</source>
         <translation>Choose RIFE model directory</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="244"/>
+        <location filename="../settings_dialog.py" line="266"/>
         <source>Real-CUGAN 模型目录</source>
         <translation>Real-CUGAN model directory</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="248"/>
+        <location filename="../settings_dialog.py" line="270"/>
         <source>选择 Real-CUGAN 模型目录</source>
         <translation>Choose Real-CUGAN model directory</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="283"/>
+        <location filename="../settings_dialog.py" line="306"/>
         <source>并发节点数</source>
         <translation>Concurrent nodes</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="290"/>
+        <location filename="../settings_dialog.py" line="313"/>
         <source>默认 {}（0 不淘汰）</source>
         <translation>Default {} (0 disables eviction)</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="300"/>
+        <location filename="../settings_dialog.py" line="323"/>
         <source>缓存上限</source>
         <translation>Cache limit</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="306"/>
+        <location filename="../settings_dialog.py" line="329"/>
         <source>默认 {}（0 保留全部）</source>
         <translation>Default {} (0 keeps all)</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="311"/>
+        <location filename="../settings_dialog.py" line="334"/>
         <source>历史保留次数</source>
         <translation>History runs kept</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="317"/>
+        <location filename="../settings_dialog.py" line="340"/>
         <source>默认 {}（0 不保留）</source>
         <translation>Default {} (0 keeps none)</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="320"/>
+        <location filename="../settings_dialog.py" line="343"/>
         <source>运行目录保留数</source>
         <translation>Run directories kept</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="280"/>
+        <location filename="../settings_dialog.py" line="303"/>
         <source>默认 {}</source>
         <translation>Default {}</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="328"/>
+        <location filename="../settings_dialog.py" line="351"/>
         <source>设置文件：{}</source>
         <translation>Settings file: {}</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="329"/>
+        <location filename="../settings_dialog.py" line="352"/>
         <source>当前工作区：{}</source>
         <translation>Current workspace: {}</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="342"/>
+        <location filename="../settings_dialog.py" line="365"/>
         <source>浏览…</source>
         <translation>Browse…</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="362"/>
+        <location filename="../settings_dialog.py" line="385"/>
         <source>已找到</source>
         <translation>Found</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="363"/>
+        <location filename="../settings_dialog.py" line="386"/>
         <source>未找到</source>
         <translation>Not found</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="364"/>
+        <location filename="../settings_dialog.py" line="387"/>
         <source>个候选目录</source>
         <translation>candidate directories</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="365"/>
+        <location filename="../settings_dialog.py" line="388"/>
         <source>未找到 .param 模型</source>
         <translation>No .param models found</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="381"/>
+        <location filename="../settings_dialog.py" line="416"/>
         <source>RIFE 模型</source>
         <translation>RIFE model</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="382"/>
+        <location filename="../settings_dialog.py" line="417"/>
         <source>Real-CUGAN 模型</source>
         <translation>Real-CUGAN model</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="393"/>
+        <location filename="../settings_dialog.py" line="428"/>
         <source>；</source>
         <translation>; </translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="445"/>
+        <location filename="../settings_dialog.py" line="487"/>
         <source>保存设置失败</source>
         <translation>Failed to save settings</translation>
     </message>

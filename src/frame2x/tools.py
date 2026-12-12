@@ -40,6 +40,13 @@ _ENV_VARS = {
     "ffprobe": "FRAME2X_FFPROBE",
     "rife": "FRAME2X_RIFE",
     "realcugan": "FRAME2X_REALCUGAN",
+    "realesrgan": "FRAME2X_REALESRGAN",
+    "realsr": "FRAME2X_REALSR",
+    "srmd": "FRAME2X_SRMD",
+    "waifu2x": "FRAME2X_WAIFU2X",
+    "cain": "FRAME2X_CAIN",
+    "dain": "FRAME2X_DAIN",
+    "ifrnet": "FRAME2X_IFRNET",
 }
 
 _TOOL_LABELS = {
@@ -47,9 +54,57 @@ _TOOL_LABELS = {
     "ffprobe": "FFprobe",
     "rife": "RIFE",
     "realcugan": "Real-CUGAN",
+    "realesrgan": "Real-ESRGAN",
+    "realsr": "RealSR",
+    "srmd": "SRMD",
+    "waifu2x": "waifu2x",
+    "cain": "CAIN",
+    "dain": "DAIN",
+    "ifrnet": "IFRNet",
 }
 
 _EXE_SUFFIX = ".exe" if os.name == "nt" else ""
+_NCNN_BINARY_SPECS = {
+    "realesrgan": (
+        ("realesrgan", "real-esrgan"),
+        ("realesrgan-ncnn-vulkan" + _EXE_SUFFIX, "realesrgan-ncnn-vulkan"),
+    ),
+    "realsr": (
+        ("realsr",),
+        ("realsr-ncnn-vulkan" + _EXE_SUFFIX, "realsr-ncnn-vulkan"),
+    ),
+    "srmd": (
+        ("srmd",),
+        ("srmd-ncnn-vulkan" + _EXE_SUFFIX, "srmd-ncnn-vulkan"),
+    ),
+    "waifu2x": (
+        ("waifu2x",),
+        ("waifu2x-ncnn-vulkan" + _EXE_SUFFIX, "waifu2x-ncnn-vulkan"),
+    ),
+    "cain": (
+        ("cain",),
+        ("cain-ncnn-vulkan" + _EXE_SUFFIX, "cain-ncnn-vulkan"),
+    ),
+    "dain": (
+        ("dain",),
+        ("dain-ncnn-vulkan" + _EXE_SUFFIX, "dain-ncnn-vulkan"),
+    ),
+    "ifrnet": (
+        ("ifrnet",),
+        ("ifrnet-ncnn-vulkan" + _EXE_SUFFIX, "ifrnet-ncnn-vulkan"),
+    ),
+}
+_MODEL_PREFIXES = {
+    "rife": ("rife",),
+    "realcugan": ("models",),
+    "realesrgan": ("models",),
+    "realsr": ("models",),
+    "srmd": ("models",),
+    "waifu2x": ("models",),
+    "cain": ("cain", "models"),
+    "dain": ("best", "models"),
+    "ifrnet": ("ifrnet", "models"),
+}
 _CACHE: dict[str, Path | None] = {}
 _VERSION_CACHE: dict[str, str] = {}
 _SETTINGS: Settings | None = None
@@ -198,7 +253,7 @@ def _resolve_binary(key: str) -> tuple[Path | None, str]:
         return env_path, "env"
 
     settings, base, _ = _load_settings()
-    configured = getattr(settings.tools, key)
+    configured = getattr(settings.tools, key, "")
     if configured:
         path = _setting_path(configured, base)
         return (path.resolve() if path.is_file() else None), "settings"
@@ -220,6 +275,8 @@ def _resolve_binary(key: str) -> tuple[Path | None, str]:
             ("realcugan", "real-cugan"),
             ("realcugan-ncnn-vulkan" + _EXE_SUFFIX, "realcugan-ncnn-vulkan"),
         )
+    if key in _NCNN_BINARY_SPECS:
+        return _find_binary(*_NCNN_BINARY_SPECS[key])
     raise KeyError(key)  # pragma: no cover - programming error
 
 
@@ -293,7 +350,7 @@ def _is_model_dir(path: Path) -> bool:
         return False
 
 
-def _models_under(root: Path, prefix: str) -> list[Path]:
+def _models_under(root: Path, prefixes: tuple[str, ...]) -> list[Path]:
     if _is_model_dir(root):
         return [root]
     try:
@@ -302,17 +359,21 @@ def _models_under(root: Path, prefix: str) -> list[Path]:
         return []
     result: list[Path] = []
     for child in children:
-        if child.is_dir() and child.name.lower().startswith(prefix) and _is_model_dir(child):
+        if (
+            child.is_dir()
+            and any(child.name.lower().startswith(prefix.lower()) for prefix in prefixes)
+            and _is_model_dir(child)
+        ):
             result.append(child)
     return result
 
 
 def _model_dirs(kind: str) -> list[Path]:
     settings, base, _ = _load_settings()
-    explicit = settings.models.rife if kind == "rife" else settings.models.realcugan
-    prefix = "rife" if kind == "rife" else "models"
+    explicit = getattr(settings.models, kind, "")
+    prefixes = _MODEL_PREFIXES.get(kind, ("models",))
     if explicit:
-        return _models_under(_setting_path(explicit, base), prefix)
+        return _models_under(_setting_path(explicit, base), prefixes)
 
     exe = binary_path(kind)
     bases = [exe.parent] if exe else []
@@ -320,7 +381,7 @@ def _model_dirs(kind: str) -> list[Path]:
     dirs: list[Path] = []
     seen: set[Path] = set()
     for base in bases:
-        for candidate in _models_under(base, prefix):
+        for candidate in _models_under(base, prefixes):
             resolved = candidate.resolve()
             if resolved not in seen:
                 seen.add(resolved)
@@ -336,6 +397,97 @@ def rife_models() -> list[tuple[str, Path]]:
 def realcugan_models() -> list[tuple[str, Path]]:
     labels = {"models-se": "models-se (通用)", "models-pro": "models-pro (保守)"}
     return [(labels.get(path.name, path.name), path) for path in _model_dirs("realcugan")]
+
+
+def realesrgan_models() -> list[tuple[str, Path]]:
+    return [(path.name, path) for path in _model_dirs("realesrgan")]
+
+
+_REALESRGAN_SCALE_SUFFIX = re.compile(r"-x[234]$", re.IGNORECASE)
+
+
+def realesrgan_model_names(model_dir: str | Path) -> list[str]:
+    """Model names inferred from Real-ESRGAN ``*.param`` files."""
+    directory = Path(model_dir)
+    try:
+        files = list(directory.glob("*.param"))
+    except OSError:
+        return []
+    names = {
+        _REALESRGAN_SCALE_SUFFIX.sub("", path.stem)
+        for path in files
+        if path.is_file()
+    }
+    return sorted(name for name in names if name)
+
+
+def realesrgan_model_selection(model_dir: str | Path, model_name: str) -> str:
+    return json.dumps(
+        [str(Path(model_dir).resolve()), model_name],
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
+
+
+def parse_realesrgan_model_selection(value: str) -> tuple[Path, str] | None:
+    try:
+        payload = json.loads(value)
+    except (TypeError, ValueError):
+        return None
+    if (
+        not isinstance(payload, list)
+        or len(payload) != 2
+        or not all(isinstance(item, str) and item for item in payload)
+    ):
+        return None
+    return Path(payload[0]), payload[1]
+
+
+def realesrgan_model_choices() -> list[tuple[str, str]]:
+    directories = realesrgan_models()
+    if not directories:
+        return []
+    _label, directory = directories[0]
+    return [
+        (
+            name,
+            realesrgan_model_selection(directory, name),
+        )
+        for name in realesrgan_model_names(directory)
+    ]
+
+
+def realsr_models() -> list[tuple[str, Path]]:
+    labels = {
+        "models-DF2K": "models-DF2K",
+        "models-DF2K_JPEG": "models-DF2K_JPEG (JPEG)",
+    }
+    return [(labels.get(path.name, path.name), path) for path in _model_dirs("realsr")]
+
+
+def srmd_models() -> list[tuple[str, Path]]:
+    return [(path.name, path) for path in _model_dirs("srmd")]
+
+
+def waifu2x_models() -> list[tuple[str, Path]]:
+    labels = {
+        "models-cunet": "models-cunet (通用)",
+        "models-upconv_7_anime_style_art_rgb": "upconv-7 动画",
+        "models-upconv_7_photo": "upconv-7 照片",
+    }
+    return [(labels.get(path.name, path.name), path) for path in _model_dirs("waifu2x")]
+
+
+def cain_models() -> list[tuple[str, Path]]:
+    return [(path.name, path) for path in _model_dirs("cain")]
+
+
+def dain_models() -> list[tuple[str, Path]]:
+    return [(path.name, path) for path in _model_dirs("dain")]
+
+
+def ifrnet_models() -> list[tuple[str, Path]]:
+    return [(path.name, path) for path in _model_dirs("ifrnet")]
 
 
 def default_rife_model() -> str:
@@ -358,9 +510,82 @@ def default_realcugan_model() -> str:
     return str(models[0][1])
 
 
+def default_model_for_tool(kind: str, preferred: tuple[str, ...] = ()) -> str:
+    providers = {
+        "realesrgan": realesrgan_models,
+        "realsr": realsr_models,
+        "srmd": srmd_models,
+        "waifu2x": waifu2x_models,
+        "cain": cain_models,
+        "dain": dain_models,
+        "ifrnet": ifrnet_models,
+    }
+    provider = providers.get(kind)
+    if provider is None:
+        return ""
+    models = provider()
+    if not models:
+        return ""
+    for name, path in models:
+        if path.name in preferred:
+            return str(path)
+    return str(models[0][1])
+
+
+def default_realesrgan_model() -> str:
+    choices = realesrgan_model_choices()
+    if not choices:
+        return ""
+    preferred = next(
+        (value for label, value in choices if label.startswith("realesr-animevideov3")),
+        choices[0][1],
+    )
+    return preferred
+
+
+def default_realsr_model() -> str:
+    return default_model_for_tool("realsr", ("models-DF2K_JPEG",))
+
+
+def default_srmd_model() -> str:
+    return default_model_for_tool("srmd", ("models-srmd",))
+
+
+def default_waifu2x_model() -> str:
+    return default_model_for_tool("waifu2x", ("models-cunet",))
+
+
+def default_cain_model() -> str:
+    return default_model_for_tool("cain", ("cain",))
+
+
+def default_dain_model() -> str:
+    return default_model_for_tool("dain", ("best",))
+
+
+def default_ifrnet_model() -> str:
+    return default_model_for_tool("ifrnet", ("IFRNet_Vimeo90K",))
+
+
 def model_choice_pairs(kind: str) -> list[tuple[str, str]]:
     """Pairs suitable for a choice parameter: (label, stored value)."""
-    sources = rife_models() if kind == "rife" else realcugan_models()
+    if kind == "realesrgan":
+        return realesrgan_model_choices()
+    providers = {
+        "rife": rife_models,
+        "realcugan": realcugan_models,
+        "realesrgan": realesrgan_models,
+        "realsr": realsr_models,
+        "srmd": srmd_models,
+        "waifu2x": waifu2x_models,
+        "cain": cain_models,
+        "dain": dain_models,
+        "ifrnet": ifrnet_models,
+    }
+    provider = providers.get(kind)
+    if provider is None:
+        return []
+    sources = provider()
     return [(label, str(path)) for label, path in sources]
 
 
@@ -370,18 +595,23 @@ def check_environment(refresh: bool = False) -> EnvironmentReport:
         clear_tool_cache()
     _settings_value, _base, settings_error = _load_settings()
     statuses: list[ToolStatus] = []
-    for key, needs_models in (
+    tool_keys = (
         ("ffmpeg", False),
         ("ffprobe", False),
         ("rife", True),
         ("realcugan", True),
-    ):
+        *((key, True) for key in _NCNN_BINARY_SPECS),
+    )
+    for key, needs_models in tool_keys:
         path, source = _resolve_binary(key)
         models: tuple[Path, ...] = ()
         if needs_models:
-            models = tuple(path for _label, path in (
-                rife_models() if key == "rife" else realcugan_models()
-            ))
+            if key == "realesrgan":
+                models = tuple(path for _label, path in realesrgan_models())
+            else:
+                models = tuple(
+                    Path(value) for _label, value in model_choice_pairs(key)
+                )
         error = ""
         if path is None:
             if source == "env":

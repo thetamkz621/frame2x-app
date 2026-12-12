@@ -80,6 +80,102 @@ def test_full_pipeline(tmp_path):
     assert info["has_audio"]
 
 
+def test_realesrgan_model_discovery_and_image_pipeline(tmp_path):
+    bundle = tools.binary_path("realesrgan")
+    choices = tools.realesrgan_model_choices()
+    if bundle is None or not choices:
+        pytest.skip("Real-ESRGAN binary or models are not available")
+    discovered = {
+        tools.parse_realesrgan_model_selection(value)[1]
+        for _label, value in choices
+    }
+    assert "realesr-animevideov3" in discovered
+    selection = next(
+        value
+        for _label, value in choices
+        if tools.parse_realesrgan_model_selection(value)[1]
+        == "realesr-animevideov3"
+    )
+
+    ffmpeg = tools.require_binary("ffmpeg", "FFmpeg")
+    source = tmp_path / "source.png"
+    subprocess.run(
+        [
+            str(ffmpeg),
+            "-y",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=32x24:rate=1",
+            "-frames:v",
+            "1",
+            str(source),
+        ],
+        check=True,
+    )
+
+    graph = WorkflowGraph()
+    input_node = graph.add_node("image_input", node_id="source")
+    input_node.variant = "single"
+    input_node.parameters = REGISTRY.default_parameters(
+        REGISTRY.require("image_input"), "single"
+    )
+    input_node.parameters["path"] = str(source)
+
+    upscaler_node = graph.add_node(
+        "realesrgan", node_id="upscale", position=(300, 0)
+    )
+    upscaler_node.variant = "images"
+    upscaler_node.parameters = REGISTRY.default_parameters(
+        REGISTRY.require("realesrgan"), "images"
+    )
+    upscaler_node.parameters.update(
+        {
+            "model": selection,
+            "scale": "2",
+            "image_format": "png",
+            "tile": 32,
+            "jobs": "1:2:2",
+            "tta": False,
+            "gpu": "auto",
+        }
+    )
+
+    output_dir = tmp_path / "export"
+    export_node = graph.add_node(
+        "image_export", node_id="export", position=(600, 0)
+    )
+    export_node.parameters = REGISTRY.default_parameters(
+        REGISTRY.require("image_export")
+    )
+    export_node.parameters.update(
+        {"output_dir": str(output_dir), "include_index": True}
+    )
+    graph.edges.extend(
+        [
+            Edge("source", "images", "upscale", "images"),
+            Edge("upscale", "images", "export", "images"),
+        ]
+    )
+    assert graph.validate(REGISTRY) == []
+
+    report = Scheduler(
+        registry=REGISTRY,
+        workspace=tmp_path / "ws",
+        max_workers=1,
+        use_cache=False,
+        record_history=False,
+    ).run(graph)
+
+    assert report.state == "succeeded", report.error
+    output = output_dir / "000001_source.png"
+    assert output.is_file()
+    assert tools.probe_image_size(output) == (64, 48)
+
+
 def _make_source(ffmpeg, source: Path, with_audio: bool = True) -> None:
     cmd = [
         str(ffmpeg),

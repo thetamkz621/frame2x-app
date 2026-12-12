@@ -228,6 +228,28 @@ class SettingsDialog(QDialog):
                 caption=self.tr("选择 Real-CUGAN"),
             ),
         )
+        tool_rows = (
+            ("realesrgan", "Real-ESRGAN"),
+            ("realsr", "RealSR"),
+            ("srmd", "SRMD"),
+            ("waifu2x", "waifu2x"),
+            ("cain", "CAIN"),
+            ("dain", "DAIN"),
+            ("ifrnet", "IFRNet"),
+        )
+        self.extra_tool_edits: dict[str, QLineEdit] = {}
+        for key, label in tool_rows:
+            edit = QLineEdit(getattr(self._original.tools, key))
+            edit.setPlaceholderText(self.tr("自动搜索"))
+            self.extra_tool_edits[key] = edit
+            form.addRow(
+                label,
+                self._path_row(
+                    edit,
+                    directory=False,
+                    caption=self.tr("选择 {}").format(label),
+                ),
+            )
         self.rife_models_edit = QLineEdit(self._original.models.rife)
         self.rife_models_edit.setPlaceholderText(self.tr("自动搜索"))
         form.addRow(
@@ -265,6 +287,7 @@ class SettingsDialog(QDialog):
             self.realcugan_edit,
             self.rife_models_edit,
             self.realcugan_models_edit,
+            *self.extra_tool_edits.values(),
         ):
             edit.textChanged.connect(self._refresh_status)
         return page
@@ -368,6 +391,18 @@ class SettingsDialog(QDialog):
             ("FFprobe", self.ffprobe_edit),
             ("RIFE", self.rife_edit),
             ("Real-CUGAN", self.realcugan_edit),
+            *(
+                (label, self.extra_tool_edits[key])
+                for key, label in (
+                    ("realesrgan", "Real-ESRGAN"),
+                    ("realsr", "RealSR"),
+                    ("srmd", "SRMD"),
+                    ("waifu2x", "waifu2x"),
+                    ("cain", "CAIN"),
+                    ("dain", "DAIN"),
+                    ("ifrnet", "IFRNet"),
+                )
+            ),
         ):
             text = edit.text().strip()
             if not text:
@@ -418,6 +453,13 @@ class SettingsDialog(QDialog):
                 ffprobe=self.ffprobe_edit.text().strip(),
                 rife=self.rife_edit.text().strip(),
                 realcugan=self.realcugan_edit.text().strip(),
+                realesrgan=self.extra_tool_edits["realesrgan"].text().strip(),
+                realsr=self.extra_tool_edits["realsr"].text().strip(),
+                srmd=self.extra_tool_edits["srmd"].text().strip(),
+                waifu2x=self.extra_tool_edits["waifu2x"].text().strip(),
+                cain=self.extra_tool_edits["cain"].text().strip(),
+                dain=self.extra_tool_edits["dain"].text().strip(),
+                ifrnet=self.extra_tool_edits["ifrnet"].text().strip(),
             ),
             models=ModelSettings(
                 rife=self.rife_models_edit.text().strip(),

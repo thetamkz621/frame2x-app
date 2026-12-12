@@ -11,8 +11,10 @@ from . import (
     frame_sequence_source,
     image_export,
     image_input,
+    interpolation_nodes,
     realcugan,
     rife,
+    upscale_nodes,
     video_source,
 )
 
@@ -22,7 +24,9 @@ __all__ = [
     "frame_sequence_source",
     "image_export",
     "image_input",
+    "interpolation_nodes",
     "realcugan",
     "rife",
+    "upscale_nodes",
     "video_source",
 ]

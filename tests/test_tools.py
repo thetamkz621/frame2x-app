@@ -15,7 +15,7 @@ from frame2x.core.settings import ModelSettings, Settings, SettingsStore, ToolSe
 def isolated_tools(tmp_path, monkeypatch):
     monkeypatch.setenv("FRAME2X_SETTINGS", str(tmp_path / "settings.json"))
     monkeypatch.delenv("FRAME2X_TOOLS", raising=False)
-    for key in ("ffmpeg", "ffprobe", "rife", "realcugan"):
+    for key in tools._ENV_VARS:
         monkeypatch.delenv(tools._ENV_VARS[key], raising=False)
     app_root = tmp_path / "app"
     user_root = tmp_path / "user"
@@ -45,6 +45,22 @@ def make_model(root: Path, name: str) -> Path:
     model.mkdir(parents=True, exist_ok=True)
     (model / "model.param").write_text("", encoding="utf-8")
     return model
+
+
+def make_extra_ncnn_tools(root: Path) -> None:
+    bundles = {
+        "realesrgan": ("realesrgan-ncnn-vulkan", "models"),
+        "realsr": ("realsr-ncnn-vulkan", "models-DF2K_JPEG"),
+        "srmd": ("srmd-ncnn-vulkan", "models-srmd"),
+        "waifu2x": ("waifu2x-ncnn-vulkan", "models-cunet"),
+        "cain": ("cain-ncnn-vulkan", "cain"),
+        "dain": ("dain-ncnn-vulkan", "best"),
+        "ifrnet": ("ifrnet-ncnn-vulkan", "IFRNet_Vimeo90K"),
+    }
+    for key, (binary_name, model_name) in bundles.items():
+        bundle = root / f"{key}-bundle"
+        make_binary(bundle / binary_name)
+        make_model(bundle, model_name)
 
 
 def test_env_path_wins_over_settings(tmp_path, monkeypatch):
@@ -178,6 +194,7 @@ def test_check_environment_reports_all_tools(tmp_path):
     cugan_bundle = root / "realcugan-ncnn-vulkan-20220728"
     make_binary(cugan_bundle / "realcugan-ncnn-vulkan")
     make_model(cugan_bundle, "models-se")
+    make_extra_ncnn_tools(root)
     save_settings(tmp_path, tool_root=str(root))
 
     report = tools.check_environment(refresh=True)
@@ -189,6 +206,13 @@ def test_check_environment_reports_all_tools(tmp_path):
         "ffprobe",
         "rife",
         "realcugan",
+        "realesrgan",
+        "realsr",
+        "srmd",
+        "waifu2x",
+        "cain",
+        "dain",
+        "ifrnet",
     }
     assert report.status("rife").models
     assert report.status("realcugan").models
@@ -243,9 +267,64 @@ def test_cli_check_env_ok(tmp_path):
     cugan_bundle = root / "realcugan-ncnn-vulkan-20220728"
     make_binary(cugan_bundle / "realcugan-ncnn-vulkan")
     make_model(cugan_bundle, "models-se")
+    make_extra_ncnn_tools(root)
     save_settings(tmp_path, tool_root=str(root))
 
     assert cli.main(["--check-env"]) == 0
+
+
+def test_extra_ncnn_binaries_and_models_are_discovered(tmp_path):
+    root = tmp_path / "tools"
+    make_extra_ncnn_tools(root)
+    explicit_ifrnet = make_binary(tmp_path / "bin" / "ifrnet-ncnn-vulkan")
+    make_model(tmp_path / "bin", "IFRNet_Vimeo90K")
+    save_settings(
+        tmp_path,
+        tool_root=str(root),
+        tools=ToolSettings(ifrnet="bin/ifrnet-ncnn-vulkan"),
+    )
+
+    for key in (
+        "realesrgan",
+        "realsr",
+        "srmd",
+        "waifu2x",
+        "cain",
+        "dain",
+        "ifrnet",
+    ):
+        assert tools.binary_path(key) is not None
+        assert tools.model_choice_pairs(key)
+    assert tools.binary_path("ifrnet") == explicit_ifrnet.resolve()
+
+
+def test_realesrgan_model_names_are_derived_from_param_files(tmp_path):
+    root = tmp_path / "tools"
+    bundle = root / "realesrgan-bundle"
+    make_binary(bundle / "realesrgan-ncnn-vulkan")
+    models = bundle / "models"
+    models.mkdir()
+    for name in (
+        "realesr-animevideov3-x2.param",
+        "realesr-animevideov3-x3.param",
+        "realesr-animevideov3-x4.param",
+        "realesrgan-x4plus.param",
+    ):
+        (models / name).write_text("", encoding="utf-8")
+    save_settings(tmp_path, tool_root=str(root))
+
+    choices = tools.realesrgan_model_choices()
+    parsed = {
+        tools.parse_realesrgan_model_selection(value)[1]
+        for _label, value in choices
+    }
+
+    assert tools.realesrgan_model_names(models) == [
+        "realesr-animevideov3",
+        "realesrgan-x4plus",
+    ]
+    assert parsed == {"realesr-animevideov3", "realesrgan-x4plus"}
+    assert {label for label, _value in choices} == parsed
 
 
 def test_cli_check_env_reports_missing(tmp_path):

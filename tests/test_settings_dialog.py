@@ -18,6 +18,7 @@ from frame2x.core.settings import (
     PerformanceSettings,
     Settings,
     SettingsStore,
+    ToolSettings,
     UiSettings,
 )
 from frame2x.gui.settings_dialog import SettingsDialog
@@ -184,6 +185,23 @@ def test_dialog_buttons_are_ok_cancel_apply(app, tmp_path):
     assert dialog.ok_button.text() == "确定"
     assert dialog.cancel_button.text() == "取消"
     assert dialog.apply_button.text() == "应用"
+
+
+def test_dialog_preserves_extra_ncnn_tool_paths(app, tmp_path):
+    original = Settings(
+        tools=ToolSettings(
+            realesrgan="bin/realesrgan",
+            ifrnet="bin/ifrnet",
+        )
+    )
+    dialog = SettingsDialog(
+        SettingsStore(tmp_path / "settings.json"), original, tmp_path
+    )
+
+    collected = dialog.collect()
+
+    assert collected.tools.realesrgan == "bin/realesrgan"
+    assert collected.tools.ifrnet == "bin/ifrnet"
 
 
 def test_apply_saves_without_closing_and_updates_the_baseline(app, tmp_path):

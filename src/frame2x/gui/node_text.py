@@ -129,6 +129,17 @@ CATALOG = (
     QT_TRANSLATE_NOOP("NodeText", "图片队列"),
     QT_TRANSLATE_NOOP("NodeText", "文件夹"),
     QT_TRANSLATE_NOOP("NodeText", "文件队列"),
+    QT_TRANSLATE_NOOP("NodeText", "Tile 大小"),
+    QT_TRANSLATE_NOOP("NodeText", "models-cunet (通用)"),
+    QT_TRANSLATE_NOOP("NodeText", "upconv-7 动画"),
+    QT_TRANSLATE_NOOP("NodeText", "upconv-7 照片"),
+    QT_TRANSLATE_NOOP("NodeText", "使用 cain-ncnn-vulkan 对帧序列进行 2x 插帧。"),
+    QT_TRANSLATE_NOOP("NodeText", "使用 ifrnet-ncnn-vulkan 对帧序列进行 2x/4x 插帧。"),
+    QT_TRANSLATE_NOOP("NodeText", "使用 realesrgan-ncnn-vulkan 对帧序列或图片集进行超分辨率。"),
+    QT_TRANSLATE_NOOP("NodeText", "使用 realsr-ncnn-vulkan 对帧序列或图片集进行 4x 超分辨率。"),
+    QT_TRANSLATE_NOOP("NodeText", "使用 srmd-ncnn-vulkan 对帧序列或图片集进行超分辨率和降噪。"),
+    QT_TRANSLATE_NOOP("NodeText", "使用 waifu2x-ncnn-vulkan 对帧序列或图片集进行超分辨率和降噪。"),
+    QT_TRANSLATE_NOOP("NodeText", "使用 dain-ncnn-vulkan 对帧序列进行 2x 插帧。"),
 )
 
 

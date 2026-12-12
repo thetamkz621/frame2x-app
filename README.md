@@ -20,6 +20,7 @@ RIFE 插帧、Real-CUGAN 超分和视频/图片输出等节点组成，可编辑
 - 历史节点可以固定某次运行的类型化产物作为只读来源，不重新执行记录中的上游。
 - 视频拆分同时输出帧序列和独立音轨；视频编码可直接接收帧序列或视频，并默认直接复制音轨。
 - 可从磁盘载入已有帧序列；也可导入单图、跨目录有序图片队列或目录中的全部图片，交给 Real-CUGAN 独立超分。
+- 超分节点还包括 Real-ESRGAN、RealSR、SRMD 和 waifu2x；插帧节点还包括 CAIN、DAIN 和 IFRNet。
 - VFR 视频默认按标称帧率转为 CFR 以保持时长和音画同步，也可选择保留平均帧率或拒绝。
 - 右侧预览面板显示选中帧序列或图片集节点的预览与尺寸信息；组编辑中会映射到该实例
   上次运行的内部产物。
@@ -35,7 +36,7 @@ RIFE 插帧、Real-CUGAN 超分和视频/图片输出等节点组成，可编辑
 
 - Python 3.10+
 - FFmpeg / FFprobe
-- rife-ncnn-vulkan、realcugan-ncnn-vulkan 及模型
+- RIFE、Real-CUGAN、Real-ESRGAN、RealSR、SRMD、waifu2x、CAIN、DAIN、IFRNet 及对应模型
 - Vulkan 驱动；无独立 GPU 时可使用 CPU Vulkan，速度较慢
 
 ## 安装
@@ -75,7 +76,7 @@ frame2x-run      # 无界面运行工作流
 
 ## 外部工具
 
-应用不随安装包分发 FFmpeg、RIFE、Real-CUGAN 或模型文件；需要自行准备。
+应用不随安装包分发 FFmpeg 或 ncnn-vulkan 工具与模型文件；需要自行准备。
 查找顺序、推荐目录结构和模型发现规则见 [外部工具与模型](docs/tools.md)。
 
 可用 `frame2x-run --check-env` 检查解析结果。
@@ -248,6 +249,13 @@ frame2x-app 以 MIT License 发布，完整文本见 [LICENSE](LICENSE)
 | [FFmpeg](https://www.ffmpeg.org/) | LGPLv2.1+/GPLv2+（取决于具体构建） |
 | [nihui/rife-ncnn-vulkan](https://github.com/nihui/rife-ncnn-vulkan) | MIT License |
 | [nihui/realcugan-ncnn-vulkan](https://github.com/nihui/realcugan-ncnn-vulkan) | MIT License |
+| [xinntao/Real-ESRGAN-ncnn-vulkan](https://github.com/xinntao/Real-ESRGAN-ncnn-vulkan) | MIT License |
+| [nihui/realsr-ncnn-vulkan](https://github.com/nihui/realsr-ncnn-vulkan) | MIT License |
+| [nihui/srmd-ncnn-vulkan](https://github.com/nihui/srmd-ncnn-vulkan) | MIT License |
+| [nihui/waifu2x-ncnn-vulkan](https://github.com/nihui/waifu2x-ncnn-vulkan) | MIT License |
+| [nihui/cain-ncnn-vulkan](https://github.com/nihui/cain-ncnn-vulkan) | MIT License |
+| [nihui/dain-ncnn-vulkan](https://github.com/nihui/dain-ncnn-vulkan) | MIT License |
+| [nihui/ifrnet-ncnn-vulkan](https://github.com/nihui/ifrnet-ncnn-vulkan) | MIT License |
 
 本仓库不包含上述第三方组件的二进制、模型或权重。使用者需自行获取，并遵守对应版本和
 构建的许可证。若分发包含上述组件的产品，请自行核对并履行对应许可证的版权声明、协议

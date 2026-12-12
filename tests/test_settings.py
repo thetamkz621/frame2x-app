@@ -94,6 +94,13 @@ def test_round_trip_and_atomic_save(tmp_path):
             ffprobe="/usr/bin/ffprobe",
             rife="/opt/rife/rife-ncnn-vulkan",
             realcugan="/opt/cugan/realcugan-ncnn-vulkan",
+            realesrgan="/opt/esrgan/realesrgan-ncnn-vulkan",
+            realsr="/opt/realsr/realsr-ncnn-vulkan",
+            srmd="/opt/srmd/srmd-ncnn-vulkan",
+            waifu2x="/opt/waifu2x/waifu2x-ncnn-vulkan",
+            cain="/opt/cain/cain-ncnn-vulkan",
+            dain="/opt/dain/dain-ncnn-vulkan",
+            ifrnet="/opt/ifrnet/ifrnet-ncnn-vulkan",
         ),
         models=ModelSettings(rife="/opt/rife/rife-v4.6", realcugan="/opt/cugan/models-se"),
         runtime=RuntimeSettings(
@@ -112,6 +119,8 @@ def test_round_trip_and_atomic_save(tmp_path):
     assert payload["format"] == SETTINGS_FORMAT
     assert payload["version"] == SETTINGS_VERSION
     assert payload["tools"]["rife"] == "/opt/rife/rife-ncnn-vulkan"
+    assert payload["tools"]["realesrgan"] == "/opt/esrgan/realesrgan-ncnn-vulkan"
+    assert payload["tools"]["ifrnet"] == "/opt/ifrnet/ifrnet-ncnn-vulkan"
     assert payload["ui"]["snap_to_nodes"] is False
     assert store.load() == settings
     assert [item.name for item in tmp_path.iterdir()] == ["settings.json"]

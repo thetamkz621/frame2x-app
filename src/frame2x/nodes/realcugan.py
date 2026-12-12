@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import re
 import shutil
 from pathlib import Path
@@ -49,6 +48,7 @@ from .common import (
     gpu_is_cpu,
     output_image_format,
     require_directory,
+    tool_model_argument,
 )
 
 SCALE_LABELS = {2: "2x", 3: "3x", 4: "4x"}
@@ -141,12 +141,7 @@ class RealCuganExecutor(NodeExecutor):
         if not model:
             raise ExecutionError(tr("没有找到 Real-CUGAN 模型，请把 models-* 目录放到程序同级目录"))
         model_path = require_directory(model, tr("Real-CUGAN 模型目录")).resolve()
-        try:
-            model_arg = os.path.relpath(model_path, Path(binary).resolve().parent)
-        except ValueError:
-            # Windows does not support relpath across drives; keep the model
-            # path unchanged and let the tool report a clearer startup error.
-            model_arg = str(model_path)
+        model_arg = tool_model_argument(binary, model_path)
         scale = as_int(parameters.get("scale"), 2)
         denoise = as_int(parameters.get("denoise"), -1)
         tile = max(0, as_int(parameters.get("tile"), 0))

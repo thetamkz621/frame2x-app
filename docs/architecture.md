@@ -234,7 +234,14 @@ persistent / manual 输出与 `cache/` 不受影响；「文件 → 清理旧的
 | 图片输入 | 无 | ImageSet | 单张、有序文件队列或目录扫描；支持递归和拖放排序 |
 | 视频拆分 | Video | FrameSequence + Audio | FFmpeg 解码帧序列并复制音轨；VFR 默认按标称帧率转 CFR |
 | RIFE 插帧 | FrameSequence | FrameSequence | 2x/4x；4x 为两遍 2x（中间遍固定 PNG）；输出图片格式、线程分配默认自动 |
+| CAIN 插帧 | FrameSequence | FrameSequence | 固定 2x；模型和输出格式可选；自动线程参数采用保守默认 |
+| DAIN 插帧 | FrameSequence | FrameSequence | 目录模式固定 2x；tile、多 GPU、输出格式可选 |
+| IFRNet 插帧 | FrameSequence | FrameSequence | 默认 2x；GoPro 模型支持 2x/4x、TTA 和 UHD |
 | Real-CUGAN 超分 | FrameSequence 或 ImageSet | 对应输入类型 | 图片集按队列顺序暂存后单次处理；现有倍率、降噪、GPU 等参数共用 |
+| Real-ESRGAN 超分 | FrameSequence 或 ImageSet | 对应输入类型 | 2x/3x/4x；从模型目录的 `*.param` 文件推导模型名称，合并为一个模型选项 |
+| RealSR 超分 | FrameSequence 或 ImageSet | 对应输入类型 | 固定 4x；支持 DF2K / DF2K_JPEG 模型 |
+| SRMD 超分 | FrameSequence 或 ImageSet | 对应输入类型 | 2x/3x/4x，降噪等级 -1..10 |
+| waifu2x 超分 | FrameSequence 或 ImageSet | 对应输入类型 | 1x/2x/4x/8x/16x/32x，降噪等级 -1..3 |
 | 图片导出 | ImageSet | ImageSet | 写持久目录；默认六位序号加原名，同名自动追加编号 |
 | 视频编码 | FrameSequence 或 Video + 可选 Audio | Video | 输入模式可变；帧序列走 image2/concat，Video 直接转码；音频默认 copy |
 
