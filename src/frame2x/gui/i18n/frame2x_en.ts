@@ -1507,379 +1507,379 @@ Node-based video split / interpolation / upscaling / encoding workbench.</transl
 <context>
     <name>NodeCanvas</name>
     <message>
-        <location filename="../canvas.py" line="235"/>
-        <location filename="../canvas.py" line="654"/>
+        <location filename="../canvas.py" line="246"/>
+        <location filename="../canvas.py" line="666"/>
         <source>运行期间画布为只读，不能修改</source>
         <translation>The canvas is read-only during a run and cannot be modified.</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="262"/>
+        <location filename="../canvas.py" line="273"/>
         <source>根</source>
         <translation>Root</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="341"/>
+        <location filename="../canvas.py" line="352"/>
         <source>不能进入正在编辑的节点组</source>
         <translation>Cannot enter the node group currently being edited</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="396"/>
+        <location filename="../canvas.py" line="407"/>
         <source>输入</source>
         <translation>Input</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="399"/>
+        <location filename="../canvas.py" line="410"/>
         <source>添加输入端点</source>
         <translation>Add input endpoint</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="403"/>
+        <location filename="../canvas.py" line="414"/>
         <source>输出</source>
         <translation>Output</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="406"/>
+        <location filename="../canvas.py" line="417"/>
         <source>添加输出端点</source>
         <translation>Add output endpoint</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="437"/>
+        <location filename="../canvas.py" line="448"/>
         <source>端点已经在边界</source>
         <translation>Endpoint is already on the boundary</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="445"/>
+        <location filename="../canvas.py" line="456"/>
         <source>调整端点顺序</source>
         <translation>Reorder endpoints</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="474"/>
+        <location filename="../canvas.py" line="485"/>
         <source>重命名端点</source>
         <translation>Rename endpoint</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="507"/>
+        <location filename="../canvas.py" line="518"/>
         <source>删除端点</source>
         <translation>Delete endpoint</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="594"/>
+        <location filename="../canvas.py" line="606"/>
         <source>历史节点描述无效</source>
         <translation>Invalid history node descriptor</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="602"/>
-        <location filename="../canvas.py" line="607"/>
-        <location filename="../canvas.py" line="1570"/>
+        <location filename="../canvas.py" line="614"/>
+        <location filename="../canvas.py" line="619"/>
+        <location filename="../canvas.py" line="1582"/>
         <source>已隐藏 {} 条不兼容连接</source>
         <translation>{} incompatible connection(s) hidden</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="657"/>
+        <location filename="../canvas.py" line="669"/>
         <source>连接不存在</source>
         <translation>Connection does not exist</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="665"/>
+        <location filename="../canvas.py" line="677"/>
         <source>该连接当前不可恢复</source>
         <translation>This connection cannot be restored currently</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="674"/>
+        <location filename="../canvas.py" line="686"/>
         <source>恢复连接</source>
         <translation>Restore connection</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="686"/>
+        <location filename="../canvas.py" line="698"/>
         <source>删除连接</source>
         <translation>Delete connection</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="708"/>
+        <location filename="../canvas.py" line="720"/>
         <source>组输入</source>
         <translation>Group input</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="709"/>
-        <location filename="../canvas.py" line="718"/>
-        <location filename="../canvas.py" line="1067"/>
+        <location filename="../canvas.py" line="721"/>
+        <location filename="../canvas.py" line="730"/>
+        <location filename="../canvas.py" line="1079"/>
         <source>节点组</source>
         <translation>Node groups</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="710"/>
+        <location filename="../canvas.py" line="722"/>
         <source>组的外部输入；端点对应组外输入端口</source>
         <translation>External group input; endpoints map to input ports outside the group.</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="717"/>
+        <location filename="../canvas.py" line="729"/>
         <source>组输出</source>
         <translation>Group output</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="719"/>
+        <location filename="../canvas.py" line="731"/>
         <source>组的外部输出；端点对应组外输出端口</source>
         <translation>External group output; endpoints map to output ports outside the group.</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="731"/>
+        <location filename="../canvas.py" line="743"/>
         <source>未知的节点类型: {}</source>
         <translation>Unknown node type: {}</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="751"/>
+        <location filename="../canvas.py" line="763"/>
         <source>添加节点</source>
         <translation>Add node</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="764"/>
+        <location filename="../canvas.py" line="776"/>
         <source>历史节点不能从其他工作区实例化</source>
         <translation>History nodes cannot be instantiated from another workspace.</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="791"/>
+        <location filename="../canvas.py" line="803"/>
         <source>实例化历史节点</source>
         <translation>Instantiate history node</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="792"/>
+        <location filename="../canvas.py" line="804"/>
         <source>已实例化历史节点</source>
         <translation>History node instantiated</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="819"/>
-        <location filename="../canvas.py" line="848"/>
+        <location filename="../canvas.py" line="831"/>
+        <location filename="../canvas.py" line="860"/>
         <source>删除节点</source>
         <translation>Delete node</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="848"/>
+        <location filename="../canvas.py" line="860"/>
         <source>删除</source>
         <translation>Delete</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="858"/>
+        <location filename="../canvas.py" line="870"/>
         <source>没有可复制的节点</source>
         <translation>There are no nodes to copy</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="875"/>
-        <location filename="../canvas.py" line="899"/>
+        <location filename="../canvas.py" line="887"/>
+        <location filename="../canvas.py" line="911"/>
         <source>系统剪贴板不可用</source>
         <translation>The system clipboard is unavailable</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="882"/>
+        <location filename="../canvas.py" line="894"/>
         <source>已复制 {} 个节点</source>
         <translation>Copied {} node(s)</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="903"/>
+        <location filename="../canvas.py" line="915"/>
         <source>剪贴板中没有可粘贴的节点</source>
         <translation>There are no nodes to paste on the clipboard</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="931"/>
+        <location filename="../canvas.py" line="943"/>
         <source>历史节点不能粘贴到其他工作区</source>
         <translation>History nodes cannot be pasted into another workspace.</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="957"/>
-        <location filename="../canvas.py" line="2283"/>
+        <location filename="../canvas.py" line="969"/>
+        <location filename="../canvas.py" line="2295"/>
         <source>粘贴节点</source>
         <translation>Paste nodes</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="959"/>
+        <location filename="../canvas.py" line="971"/>
         <source>已粘贴 {} 个节点</source>
         <translation>Pasted {} node(s)</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="1068"/>
+        <location filename="../canvas.py" line="1080"/>
         <source>包含 {} 个节点</source>
         <translation>Contains {} nodes</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="1096"/>
+        <location filename="../canvas.py" line="1108"/>
         <source>创建节点组</source>
         <translation>Group nodes</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="1120"/>
+        <location filename="../canvas.py" line="1132"/>
         <source>添加节点组预设</source>
         <translation>Add node group preset</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="1203"/>
+        <location filename="../canvas.py" line="1215"/>
         <source>解散节点组</source>
         <translation>Ungroup nodes</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="1229"/>
-        <location filename="../canvas.py" line="2006"/>
+        <location filename="../canvas.py" line="1241"/>
+        <location filename="../canvas.py" line="2018"/>
         <source>断开连接</source>
         <translation>Disconnect</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="1234"/>
-        <location filename="../canvas.py" line="1994"/>
+        <location filename="../canvas.py" line="1246"/>
+        <location filename="../canvas.py" line="2006"/>
         <source>连接</source>
         <translation>Connect</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="1302"/>
+        <location filename="../canvas.py" line="1314"/>
         <source>正在取消…</source>
         <translation>Cancelling…</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="1304"/>
+        <location filename="../canvas.py" line="1316"/>
         <source>已取消</source>
         <translation>Cancelled</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="1306"/>
+        <location filename="../canvas.py" line="1318"/>
         <source>上游失败，已阻断</source>
         <translation>Upstream failed; blocked</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="1308"/>
+        <location filename="../canvas.py" line="1320"/>
         <source>已跳过</source>
         <translation>Skipped</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="1312"/>
+        <location filename="../canvas.py" line="1324"/>
         <source>{} 个内部节点完成</source>
         <translation>{} inner nodes completed</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="1357"/>
+        <location filename="../canvas.py" line="1369"/>
         <source>参数或输入已修改，需重新运行</source>
         <translation>Parameters or inputs changed; rerun required</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="1375"/>
+        <location filename="../canvas.py" line="1387"/>
         <source>请选择至少两个节点进行对齐</source>
         <translation>Select at least two nodes to align.</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="1411"/>
+        <location filename="../canvas.py" line="1423"/>
         <source>左对齐</source>
         <translation>Align left</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="1412"/>
+        <location filename="../canvas.py" line="1424"/>
         <source>水平居中</source>
         <translation>Center horizontally</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="1413"/>
+        <location filename="../canvas.py" line="1425"/>
         <source>右对齐</source>
         <translation>Align right</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="1414"/>
+        <location filename="../canvas.py" line="1426"/>
         <source>上对齐</source>
         <translation>Align top</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="1415"/>
+        <location filename="../canvas.py" line="1427"/>
         <source>垂直居中</source>
         <translation>Center vertically</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="1416"/>
+        <location filename="../canvas.py" line="1428"/>
         <source>下对齐</source>
         <translation>Align bottom</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="1428"/>
+        <location filename="../canvas.py" line="1440"/>
         <source>请选择至少三个节点进行等距分布</source>
         <translation>Select at least three nodes to distribute.</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="1470"/>
+        <location filename="../canvas.py" line="1482"/>
         <source>水平等距</source>
         <translation>Distribute horizontally</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="1470"/>
+        <location filename="../canvas.py" line="1482"/>
         <source>垂直等距</source>
         <translation>Distribute vertically</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="1485"/>
+        <location filename="../canvas.py" line="1497"/>
         <source>参数已修改，需重新运行</source>
         <translation>Parameters changed; reruning required</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="1490"/>
+        <location filename="../canvas.py" line="1502"/>
         <source>修改参数</source>
         <translation>Change parameters</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="1565"/>
+        <location filename="../canvas.py" line="1577"/>
         <source>切换输入模式</source>
         <translation>Switch input mode</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="1600"/>
+        <location filename="../canvas.py" line="1612"/>
         <source>已隐藏 {} 条与组端口不兼容的连线</source>
         <translation>{} connection(s) hidden because they are incompatible with group ports</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="1806"/>
+        <location filename="../canvas.py" line="1818"/>
         <source>移动节点</source>
         <translation>Move node</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="1942"/>
+        <location filename="../canvas.py" line="1954"/>
         <source>松开以连接</source>
         <translation>Release to connect</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="1976"/>
+        <location filename="../canvas.py" line="1988"/>
         <source>请将输出端口与输入端口相连</source>
         <translation>Links must connect an output to an input.</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="1994"/>
+        <location filename="../canvas.py" line="2006"/>
         <source>改线</source>
         <translation>Reroute</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="2057"/>
+        <location filename="../canvas.py" line="2069"/>
         <source>该节点还没有可打开的输出</source>
         <translation>This node has no output to open yet</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="2062"/>
+        <location filename="../canvas.py" line="2074"/>
         <source>该节点的输出无法直接打开</source>
         <translation>Output of this node cannot be opened directly</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="2273"/>
+        <location filename="../canvas.py" line="2285"/>
         <source>退出节点组</source>
         <translation>Exit group</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="2278"/>
-        <location filename="../canvas.py" line="2287"/>
+        <location filename="../canvas.py" line="2290"/>
+        <location filename="../canvas.py" line="2299"/>
         <source>适应视图</source>
         <translation>Fit view</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="2301"/>
+        <location filename="../canvas.py" line="2313"/>
         <source>节点组预设</source>
         <translation>Node group presets</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="2303"/>
+        <location filename="../canvas.py" line="2315"/>
         <source>暂无节点组预设</source>
         <translation>No node group presets</translation>
     </message>
     <message>
-        <location filename="../canvas.py" line="2324"/>
         <location filename="../canvas.py" line="2336"/>
+        <location filename="../canvas.py" line="2348"/>
         <source>删除连线</source>
         <translation>Delete link</translation>
     </message>
@@ -2879,243 +2879,246 @@ Common variables: {video} {frames_pattern} {audio} {ffmpeg}</translation>
 <context>
     <name>SettingsDialog</name>
     <message>
-        <location filename="../settings_dialog.py" line="90"/>
+        <location filename="../settings_dialog.py" line="129"/>
         <source>设置</source>
         <translation>Settings</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="97"/>
+        <location filename="../settings_dialog.py" line="136"/>
         <source>常规</source>
         <translation>General</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="98"/>
+        <location filename="../settings_dialog.py" line="137"/>
+        <location filename="../settings_dialog.py" line="266"/>
         <source>工具</source>
         <translation>Tools</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="99"/>
+        <location filename="../settings_dialog.py" line="138"/>
         <source>运行</source>
         <translation>Runtime</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="100"/>
+        <location filename="../settings_dialog.py" line="139"/>
         <source>关于</source>
         <translation>About</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="107"/>
+        <location filename="../settings_dialog.py" line="146"/>
         <source>取消</source>
         <translation>Cancel</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="126"/>
+        <location filename="../settings_dialog.py" line="165"/>
         <source>*重启后生效；旧工作区文件不会被自动迁移</source>
         <translation>*Restart required; old files won&apos;t be migrated.</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="130"/>
+        <location filename="../settings_dialog.py" line="169"/>
         <source>工作区</source>
         <translation>Workspace</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="135"/>
+        <location filename="../settings_dialog.py" line="174"/>
         <source>选择工作区</source>
         <translation>Choose workspace</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="144"/>
+        <location filename="../settings_dialog.py" line="183"/>
         <source>跟随系统</source>
         <translation>Follow system</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="148"/>
+        <location filename="../settings_dialog.py" line="187"/>
         <source>*重启后生效</source>
         <translation>*Restart required</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="151"/>
+        <location filename="../settings_dialog.py" line="190"/>
         <source>界面语言</source>
         <translation>Interface language</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="159"/>
+        <location filename="../settings_dialog.py" line="198"/>
         <source>设置文件</source>
         <translation>Settings file</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="189"/>
+        <location filename="../settings_dialog.py" line="227"/>
+        <source>自动搜索 tools/</source>
+        <translation>Search tools/ automatically</translation>
+    </message>
+    <message>
+        <location filename="../settings_dialog.py" line="240"/>
+        <source>留空时搜索以下位置：
+{}</source>
+        <translation>When empty, the following locations are searched:
+{}</translation>
+    </message>
+    <message>
+        <location filename="../settings_dialog.py" line="245"/>
         <source>工具根目录</source>
         <translation>Tool root</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="193"/>
+        <location filename="../settings_dialog.py" line="249"/>
         <source>选择工具根目录</source>
         <translation>Choose tool root</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="202"/>
-        <source>选择 FFmpeg</source>
-        <translation>Choose FFmpeg</translation>
+        <location filename="../settings_dialog.py" line="350"/>
+        <location filename="../settings_dialog.py" line="364"/>
+        <source>自动查找</source>
+        <translation>Find automatically</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="210"/>
-        <source>选择 FFprobe</source>
-        <translation>Choose FFprobe</translation>
+        <location filename="../settings_dialog.py" line="544"/>
+        <source>正常</source>
+        <translation>Ready</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="218"/>
-        <source>选择 RIFE</source>
-        <translation>Choose RIFE</translation>
+        <location filename="../settings_dialog.py" line="546"/>
+        <source>需检查</source>
+        <translation>Check needed</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="228"/>
-        <source>选择 Real-CUGAN</source>
-        <translation>Choose Real-CUGAN</translation>
+        <location filename="../settings_dialog.py" line="548"/>
+        <source>缺少</source>
+        <translation>Missing</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="187"/>
-        <source>可选的额外搜索目录</source>
-        <translation>Optional extra search directory</translation>
+        <location filename="../settings_dialog.py" line="560"/>
+        <source>环境变量</source>
+        <translation>Environment variable</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="104"/>
+        <location filename="../settings_dialog.py" line="561"/>
+        <source>FFmpeg 同目录</source>
+        <translation>FFmpeg directory</translation>
+    </message>
+    <message>
+        <location filename="../settings_dialog.py" line="143"/>
         <source>确定</source>
         <translation>OK</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="109"/>
+        <location filename="../settings_dialog.py" line="148"/>
         <source>应用</source>
         <translation>Apply</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="198"/>
-        <location filename="../settings_dialog.py" line="206"/>
-        <location filename="../settings_dialog.py" line="214"/>
-        <location filename="../settings_dialog.py" line="222"/>
-        <location filename="../settings_dialog.py" line="243"/>
-        <location filename="../settings_dialog.py" line="254"/>
-        <location filename="../settings_dialog.py" line="264"/>
-        <source>自动搜索</source>
-        <translation>Automatic search</translation>
+        <location filename="../settings_dialog.py" line="261"/>
+        <source>筛选工具…</source>
+        <translation>Filter tools…</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="250"/>
+        <location filename="../settings_dialog.py" line="266"/>
+        <source>状态</source>
+        <translation>Status</translation>
+    </message>
+    <message>
+        <location filename="../settings_dialog.py" line="298"/>
+        <source>自动</source>
+        <translation>Automatic</translation>
+    </message>
+    <message>
+        <location filename="../settings_dialog.py" line="354"/>
+        <source>可执行文件</source>
+        <translation>Executable</translation>
+    </message>
+    <message>
+        <location filename="../settings_dialog.py" line="358"/>
         <source>选择 {}</source>
         <translation>Select {}</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="256"/>
-        <source>RIFE 模型目录</source>
-        <translation>RIFE model directory</translation>
-    </message>
-    <message>
-        <location filename="../settings_dialog.py" line="260"/>
-        <source>选择 RIFE 模型目录</source>
-        <translation>Choose RIFE model directory</translation>
-    </message>
-    <message>
-        <location filename="../settings_dialog.py" line="266"/>
-        <source>Real-CUGAN 模型目录</source>
-        <translation>Real-CUGAN model directory</translation>
-    </message>
-    <message>
-        <location filename="../settings_dialog.py" line="270"/>
-        <source>选择 Real-CUGAN 模型目录</source>
-        <translation>Choose Real-CUGAN model directory</translation>
-    </message>
-    <message>
-        <location filename="../settings_dialog.py" line="306"/>
+        <location filename="../settings_dialog.py" line="438"/>
         <source>并发节点数</source>
         <translation>Concurrent nodes</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="313"/>
+        <location filename="../settings_dialog.py" line="445"/>
         <source>默认 {}（0 不淘汰）</source>
         <translation>Default {} (0 disables eviction)</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="323"/>
+        <location filename="../settings_dialog.py" line="455"/>
         <source>缓存上限</source>
         <translation>Cache limit</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="329"/>
+        <location filename="../settings_dialog.py" line="461"/>
         <source>默认 {}（0 保留全部）</source>
         <translation>Default {} (0 keeps all)</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="334"/>
+        <location filename="../settings_dialog.py" line="466"/>
         <source>历史保留次数</source>
         <translation>History runs kept</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="340"/>
+        <location filename="../settings_dialog.py" line="472"/>
         <source>默认 {}（0 不保留）</source>
         <translation>Default {} (0 keeps none)</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="343"/>
+        <location filename="../settings_dialog.py" line="475"/>
         <source>运行目录保留数</source>
         <translation>Run directories kept</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="303"/>
+        <location filename="../settings_dialog.py" line="435"/>
         <source>默认 {}</source>
         <translation>Default {}</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="351"/>
+        <location filename="../settings_dialog.py" line="224"/>
+        <source>搜索设置</source>
+        <translation>Search settings</translation>
+    </message>
+    <message>
+        <location filename="../settings_dialog.py" line="368"/>
+        <source>模型目录</source>
+        <translation>Model directory</translation>
+    </message>
+    <message>
+        <location filename="../settings_dialog.py" line="372"/>
+        <source>选择 {} 模型目录</source>
+        <translation>Choose {} model directory</translation>
+    </message>
+    <message>
+        <location filename="../settings_dialog.py" line="483"/>
         <source>设置文件：{}</source>
         <translation>Settings file: {}</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="352"/>
+        <location filename="../settings_dialog.py" line="484"/>
         <source>当前工作区：{}</source>
         <translation>Current workspace: {}</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="365"/>
+        <location filename="../settings_dialog.py" line="497"/>
         <source>浏览…</source>
         <translation>Browse…</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="385"/>
-        <source>已找到</source>
-        <translation>Found</translation>
+        <location filename="../settings_dialog.py" line="540"/>
+        <source>模型目录：{} 个</source>
+        <translation>Model directories: {}</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="386"/>
-        <source>未找到</source>
-        <translation>Not found</translation>
+        <location filename="../settings_dialog.py" line="562"/>
+        <location filename="../settings_dialog.py" line="563"/>
+        <location filename="../settings_dialog.py" line="564"/>
+        <location filename="../settings_dialog.py" line="565"/>
+        <location filename="../settings_dialog.py" line="566"/>
+        <location filename="../settings_dialog.py" line="568"/>
+        <source>自动发现</source>
+        <translation>Detected automatically</translation>
     </message>
     <message>
-        <location filename="../settings_dialog.py" line="387"/>
-        <source>个候选目录</source>
-        <translation>candidate directories</translation>
-    </message>
-    <message>
-        <location filename="../settings_dialog.py" line="388"/>
-        <source>未找到 .param 模型</source>
-        <translation>No .param models found</translation>
-    </message>
-    <message>
-        <location filename="../settings_dialog.py" line="416"/>
-        <source>RIFE 模型</source>
-        <translation>RIFE model</translation>
-    </message>
-    <message>
-        <location filename="../settings_dialog.py" line="417"/>
-        <source>Real-CUGAN 模型</source>
-        <translation>Real-CUGAN model</translation>
-    </message>
-    <message>
-        <location filename="../settings_dialog.py" line="428"/>
-        <source>；</source>
-        <translation>; </translation>
-    </message>
-    <message>
-        <location filename="../settings_dialog.py" line="487"/>
+        <location filename="../settings_dialog.py" line="603"/>
         <source>保存设置失败</source>
         <translation>Failed to save settings</translation>
     </message>

@@ -4,24 +4,31 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QValidator
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QComboBox,
     QDialog,
     QFileDialog,
     QFormLayout,
+    QGroupBox,
     QHBoxLayout,
     QLabel,
     QLineEdit,
     QMessageBox,
     QPushButton,
     QSpinBox,
+    QSplitter,
+    QStackedWidget,
     QTabWidget,
+    QTreeWidget,
+    QTreeWidgetItem,
     QVBoxLayout,
     QWidget,
 )
 
-from .. import __version__
+from .. import __version__, tools
 from ..core.settings import (
     DEFAULT_CACHE_LIMIT_BYTES,
     DEFAULT_CPU_WORKERS,
@@ -34,8 +41,40 @@ from ..core.settings import (
     ToolSettings,
     UiSettings,
 )
-from ..paths import default_workspace_root
+from ..paths import app_root, default_workspace_root, user_data_root
 from .translations import LANGUAGES
+
+_TOOL_GROUPS = (
+    ("基础", ("ffmpeg", "ffprobe")),
+    ("超分", ("realcugan", "realesrgan", "realsr", "srmd", "waifu2x")),
+    ("插帧", ("rife", "cain", "dain", "ifrnet")),
+)
+
+_TOOL_LABELS = {
+    "ffmpeg": "FFmpeg",
+    "ffprobe": "FFprobe",
+    "realcugan": "Real-CUGAN",
+    "realesrgan": "Real-ESRGAN",
+    "realsr": "RealSR",
+    "srmd": "SRMD",
+    "waifu2x": "waifu2x",
+    "rife": "RIFE",
+    "cain": "CAIN",
+    "dain": "DAIN",
+    "ifrnet": "IFRNet",
+}
+
+_MODEL_TOOLS = {
+    "realcugan",
+    "realesrgan",
+    "realsr",
+    "srmd",
+    "waifu2x",
+    "rife",
+    "cain",
+    "dain",
+    "ifrnet",
+}
 
 
 class DefaultSpinBox(QSpinBox):
@@ -88,7 +127,7 @@ class SettingsDialog(QDialog):
         self.saved = False
 
         self.setWindowTitle(self.tr("设置"))
-        self.resize(780, 620)
+        self.resize(920, 650)
 
         layout = QVBoxLayout(self)
         tabs = QTabWidget()
@@ -181,11 +220,28 @@ class SettingsDialog(QDialog):
     def _build_tools_tab(self) -> QWidget:
         page = QWidget()
         layout = QVBoxLayout(page)
-        form = QFormLayout()
 
+        search_box = QGroupBox(self.tr("搜索设置"))
+        search_layout = QFormLayout(search_box)
         self.tool_root_edit = QLineEdit(self._original.tool_root)
-        self.tool_root_edit.setPlaceholderText(self.tr("可选的额外搜索目录"))
-        form.addRow(
+        self.tool_root_edit.setPlaceholderText(self.tr("自动搜索 tools/"))
+        roots: list[Path] = []
+        seen: set[Path] = set()
+        for candidate in (
+            app_root() / "tools",
+            user_data_root() / "tools",
+            Path.cwd() / "tools",
+        ):
+            resolved = candidate.resolve()
+            if resolved not in seen:
+                seen.add(resolved)
+                roots.append(resolved)
+        self.tool_root_edit.setToolTip(
+            self.tr("留空时搜索以下位置：\n{}").format(
+                "\n".join(str(path) for path in roots)
+            )
+        )
+        search_layout.addRow(
             self.tr("工具根目录"),
             self._path_row(
                 self.tool_root_edit,
@@ -193,104 +249,180 @@ class SettingsDialog(QDialog):
                 caption=self.tr("选择工具根目录"),
             ),
         )
+        layout.addWidget(search_box)
 
-        self.ffmpeg_edit = QLineEdit(self._original.tools.ffmpeg)
-        self.ffmpeg_edit.setPlaceholderText(self.tr("自动搜索"))
-        form.addRow(
-            "FFmpeg",
-            self._path_row(
-                self.ffmpeg_edit, directory=False, caption=self.tr("选择 FFmpeg")
-            ),
+        splitter = QSplitter(Qt.Orientation.Horizontal)
+        splitter.setChildrenCollapsible(False)
+
+        browser = QWidget()
+        browser_layout = QVBoxLayout(browser)
+        browser_layout.setContentsMargins(0, 0, 0, 0)
+        self.tool_filter_edit = QLineEdit()
+        self.tool_filter_edit.setPlaceholderText(self.tr("筛选工具…"))
+        self.tool_filter_edit.setClearButtonEnabled(True)
+        browser_layout.addWidget(self.tool_filter_edit)
+
+        self.tool_tree = QTreeWidget()
+        self.tool_tree.setHeaderLabels((self.tr("工具"), self.tr("状态")))
+        self.tool_tree.setRootIsDecorated(True)
+        self.tool_tree.setIndentation(14)
+        self.tool_tree.setSelectionMode(
+            QAbstractItemView.SelectionMode.SingleSelection
         )
-        self.ffprobe_edit = QLineEdit(self._original.tools.ffprobe)
-        self.ffprobe_edit.setPlaceholderText(self.tr("自动搜索"))
+        self.tool_tree.setAlternatingRowColors(True)
+        self.tool_tree.setColumnWidth(0, 180)
+        self.tool_tree.setColumnWidth(1, 76)
+        self.tool_tree.setMinimumWidth(260)
+        browser_layout.addWidget(self.tool_tree, 1)
+
+        self.tool_stack = QStackedWidget()
+        self.tool_stack.setMinimumWidth(420)
+        splitter.addWidget(browser)
+        splitter.addWidget(self.tool_stack)
+        splitter.setSizes([270, 550])
+        layout.addWidget(splitter, 1)
+
+        self.tool_edits: dict[str, QLineEdit] = {}
+        self.model_edits: dict[str, QLineEdit] = {}
+        self.tool_pages: dict[str, QWidget] = {}
+        self.tool_items: dict[str, QTreeWidgetItem] = {}
+        self.tool_status_labels: dict[str, QLabel] = {}
+
+        for group_label, keys in _TOOL_GROUPS:
+            group = QTreeWidgetItem((self.tr(group_label), ""))
+            group.setFlags(group.flags() & ~Qt.ItemFlag.ItemIsSelectable)
+            self.tool_tree.addTopLevelItem(group)
+            group.setExpanded(True)
+            for key in keys:
+                label = _TOOL_LABELS[key]
+                item = QTreeWidgetItem((label, self.tr("自动")))
+                item.setData(0, Qt.ItemDataRole.UserRole, key)
+                group.addChild(item)
+                self.tool_items[key] = item
+                detail = self._build_tool_detail(key, label)
+                self.tool_pages[key] = detail
+                self.tool_stack.addWidget(detail)
+
+        # Keep the historical attribute names available to GUI tests and any
+        # external automation while the manager uses key-indexed mappings.
+        self.ffmpeg_edit = self.tool_edits["ffmpeg"]
+        self.ffprobe_edit = self.tool_edits["ffprobe"]
+        self.rife_edit = self.tool_edits["rife"]
+        self.realcugan_edit = self.tool_edits["realcugan"]
+        self.extra_tool_edits = {
+            key: edit
+            for key, edit in self.tool_edits.items()
+            if key not in {"ffmpeg", "ffprobe", "rife", "realcugan"}
+        }
+        self.rife_models_edit = self.model_edits["rife"]
+        self.realcugan_models_edit = self.model_edits["realcugan"]
+        self.status_label = self.tool_status_labels["ffmpeg"]
+
+        self.tool_root_edit.textChanged.connect(self._refresh_status)
+        self.tool_tree.currentItemChanged.connect(self._show_tool)
+        self.tool_filter_edit.textChanged.connect(self._filter_tools)
+        for key, edit in self.tool_edits.items():
+            edit.textChanged.connect(
+                lambda _text, tool_key=key: self._refresh_tool_status(tool_key)
+            )
+        for key, edit in self.model_edits.items():
+            edit.textChanged.connect(
+                lambda _text, tool_key=key: self._refresh_tool_status(tool_key)
+            )
+
+        self._select_tool("ffmpeg")
+        return page
+
+    def _build_tool_detail(self, key: str, label: str) -> QWidget:
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(16, 4, 8, 4)
+
+        title = QLabel(label)
+        font = title.font()
+        font.setBold(True)
+        font.setPointSize(font.pointSize() + 1)
+        title.setFont(font)
+        layout.addWidget(title)
+
+        form = QFormLayout()
+        edit = QLineEdit(getattr(self._original.tools, key, ""))
+        edit.setPlaceholderText(self.tr("自动查找"))
+        edit.setClearButtonEnabled(True)
+        self.tool_edits[key] = edit
         form.addRow(
-            "FFprobe",
+            self.tr("可执行文件"),
             self._path_row(
-                self.ffprobe_edit, directory=False, caption=self.tr("选择 FFprobe")
-            ),
-        )
-        self.rife_edit = QLineEdit(self._original.tools.rife)
-        self.rife_edit.setPlaceholderText(self.tr("自动搜索"))
-        form.addRow(
-            "RIFE",
-            self._path_row(
-                self.rife_edit, directory=False, caption=self.tr("选择 RIFE")
-            ),
-        )
-        self.realcugan_edit = QLineEdit(self._original.tools.realcugan)
-        self.realcugan_edit.setPlaceholderText(self.tr("自动搜索"))
-        form.addRow(
-            "Real-CUGAN",
-            self._path_row(
-                self.realcugan_edit,
+                edit,
                 directory=False,
-                caption=self.tr("选择 Real-CUGAN"),
+                caption=self.tr("选择 {}").format(label),
             ),
         )
-        tool_rows = (
-            ("realesrgan", "Real-ESRGAN"),
-            ("realsr", "RealSR"),
-            ("srmd", "SRMD"),
-            ("waifu2x", "waifu2x"),
-            ("cain", "CAIN"),
-            ("dain", "DAIN"),
-            ("ifrnet", "IFRNet"),
-        )
-        self.extra_tool_edits: dict[str, QLineEdit] = {}
-        for key, label in tool_rows:
-            edit = QLineEdit(getattr(self._original.tools, key))
-            edit.setPlaceholderText(self.tr("自动搜索"))
-            self.extra_tool_edits[key] = edit
+
+        if key in _MODEL_TOOLS:
+            model_edit = QLineEdit(getattr(self._original.models, key, ""))
+            model_edit.setPlaceholderText(self.tr("自动查找"))
+            model_edit.setClearButtonEnabled(True)
+            self.model_edits[key] = model_edit
             form.addRow(
-                label,
+                self.tr("模型目录"),
                 self._path_row(
-                    edit,
-                    directory=False,
-                    caption=self.tr("选择 {}").format(label),
+                    model_edit,
+                    directory=True,
+                    caption=self.tr("选择 {} 模型目录").format(label),
                 ),
             )
-        self.rife_models_edit = QLineEdit(self._original.models.rife)
-        self.rife_models_edit.setPlaceholderText(self.tr("自动搜索"))
-        form.addRow(
-            self.tr("RIFE 模型目录"),
-            self._path_row(
-                self.rife_models_edit,
-                directory=True,
-                caption=self.tr("选择 RIFE 模型目录"),
-            ),
-        )
-        self.realcugan_models_edit = QLineEdit(self._original.models.realcugan)
-        self.realcugan_models_edit.setPlaceholderText(self.tr("自动搜索"))
-        form.addRow(
-            self.tr("Real-CUGAN 模型目录"),
-            self._path_row(
-                self.realcugan_models_edit,
-                directory=True,
-                caption=self.tr("选择 Real-CUGAN 模型目录"),
-            ),
-        )
         layout.addLayout(form)
 
-        self.status_label = QLabel("")
-        self.status_label.setWordWrap(True)
-        self.status_label.setObjectName("hintLabel")
-        layout.addWidget(self.status_label)
-
+        status = QLabel("")
+        status.setObjectName("hintLabel")
+        status.setWordWrap(True)
+        self.tool_status_labels[key] = status
+        layout.addWidget(status)
         layout.addStretch(1)
-
-        for edit in (
-            self.tool_root_edit,
-            self.ffmpeg_edit,
-            self.ffprobe_edit,
-            self.rife_edit,
-            self.realcugan_edit,
-            self.rife_models_edit,
-            self.realcugan_models_edit,
-            *self.extra_tool_edits.values(),
-        ):
-            edit.textChanged.connect(self._refresh_status)
         return page
+
+    def _show_tool(
+        self,
+        current: QTreeWidgetItem | None,
+        _previous: QTreeWidgetItem | None = None,
+    ) -> None:
+        if current is None:
+            return
+        key = current.data(0, Qt.ItemDataRole.UserRole)
+        if isinstance(key, str) and key in self.tool_pages:
+            self.tool_stack.setCurrentWidget(self.tool_pages[key])
+
+    def _select_tool(self, key: str) -> None:
+        item = self.tool_items.get(key)
+        if item is None:
+            return
+        self.tool_tree.setCurrentItem(item)
+        item.setSelected(True)
+        parent = item.parent()
+        if parent is not None:
+            parent.setExpanded(True)
+
+    def _filter_tools(self, text: str) -> None:
+        query = text.strip().casefold()
+        first_visible: QTreeWidgetItem | None = None
+        for index in range(self.tool_tree.topLevelItemCount()):
+            group = self.tool_tree.topLevelItem(index)
+            visible = False
+            for child_index in range(group.childCount()):
+                item = group.child(child_index)
+                key = item.data(0, Qt.ItemDataRole.UserRole)
+                label = _TOOL_LABELS.get(key, "")
+                matched = not query or query in label.casefold()
+                item.setHidden(not matched)
+                visible = visible or matched
+                if matched and first_visible is None:
+                    first_visible = item
+            group.setHidden(not visible)
+        if first_visible is not None:
+            current = self.tool_tree.currentItem()
+            if current is None or current.isHidden():
+                self._select_tool(first_visible.data(0, Qt.ItemDataRole.UserRole))
 
     def _build_runtime_tab(self) -> QWidget:
         page = QWidget()
@@ -379,69 +511,61 @@ class SettingsDialog(QDialog):
             edit.setText(chosen)
 
     def _refresh_status(self) -> None:
-        if not hasattr(self, "status_label"):
-            return
-        lines: list[str] = []
-        found = self.tr("已找到")
-        missing = self.tr("未找到")
-        candidates = self.tr("个候选目录")
-        no_model = self.tr("未找到 .param 模型")
-        for label, edit in (
-            ("FFmpeg", self.ffmpeg_edit),
-            ("FFprobe", self.ffprobe_edit),
-            ("RIFE", self.rife_edit),
-            ("Real-CUGAN", self.realcugan_edit),
-            *(
-                (label, self.extra_tool_edits[key])
-                for key, label in (
-                    ("realesrgan", "Real-ESRGAN"),
-                    ("realsr", "RealSR"),
-                    ("srmd", "SRMD"),
-                    ("waifu2x", "waifu2x"),
-                    ("cain", "CAIN"),
-                    ("dain", "DAIN"),
-                    ("ifrnet", "IFRNet"),
-                )
-            ),
-        ):
-            text = edit.text().strip()
-            if not text:
-                continue
-            path = Path(text).expanduser()
-            if path.is_file():
-                lines.append(f"{label}: {found} {path}")
-            else:
-                lines.append(f"{label}: {missing} {path}")
-        for label, edit in (
-            (self.tr("RIFE 模型"), self.rife_models_edit),
-            (self.tr("Real-CUGAN 模型"), self.realcugan_models_edit),
-        ):
-            text = edit.text().strip()
-            if not text:
-                continue
-            path = Path(text).expanduser()
-            count = self._model_count(path)
-            if count:
-                lines.append(f"{label}: {count} {candidates}")
-            else:
-                lines.append(f"{label}: {no_model}")
-        self.status_label.setText(self.tr("；").join(lines))
-        self.status_label.setVisible(bool(lines))
+        for key in self.tool_items:
+            self._refresh_tool_status(key)
 
-    @staticmethod
-    def _model_count(path: Path) -> int:
-        try:
-            if not path.is_dir():
-                return 0
-            if any(path.glob("*.param")):
-                return 1
-            return sum(
-                1
-                for child in path.iterdir()
-                if child.is_dir() and any(child.glob("*.param"))
+    def _refresh_tool_status(self, key: str) -> None:
+        item = self.tool_items.get(key)
+        status = self.tool_status_labels.get(key)
+        edit = self.tool_edits.get(key)
+        if item is None or status is None or edit is None:
+            return
+
+        current = self.collect()
+        report = tools.inspect_tool(key, current, self.store.path.parent)
+        explicit = bool(edit.text().strip())
+        details: list[str] = []
+        if report.error:
+            details.append(report.error)
+        if report.path is not None and report.source != "settings":
+            details.append(
+                f"{self._source_label(report.source)}：{report.path}"
             )
-        except OSError:
-            return 0
+
+        model_edit = self.model_edits.get(key)
+        if model_edit is not None:
+            explicit = explicit or bool(model_edit.text().strip())
+            if report.models:
+                details.append(
+                    self.tr("模型目录：{} 个").format(len(report.models))
+                )
+
+        if report.ok:
+            state = self.tr("正常")
+        elif explicit:
+            state = self.tr("需检查")
+        else:
+            state = self.tr("缺少")
+
+        detail = "\n".join(details)
+        item.setText(1, state)
+        status.setText(detail)
+        status.setProperty("state", "error" if report.error else "")
+        status.style().unpolish(status)
+        status.style().polish(status)
+        status.setVisible(bool(detail))
+
+    def _source_label(self, source: str) -> str:
+        return {
+            "env": self.tr("环境变量"),
+            "ffmpeg-sibling": self.tr("FFmpeg 同目录"),
+            "env-tools": self.tr("自动发现"),
+            "settings-tools": self.tr("自动发现"),
+            "app-tools": self.tr("自动发现"),
+            "user-tools": self.tr("自动发现"),
+            "cwd-tools": self.tr("自动发现"),
+            "path": "PATH",
+        }.get(source, self.tr("自动发现"))
 
     # ------------------------------------------------------------------ save
     def collect(self) -> Settings:
@@ -449,21 +573,13 @@ class SettingsDialog(QDialog):
             workspace=self.workspace_edit.text().strip() or None,
             tool_root=self.tool_root_edit.text().strip(),
             tools=ToolSettings(
-                ffmpeg=self.ffmpeg_edit.text().strip(),
-                ffprobe=self.ffprobe_edit.text().strip(),
-                rife=self.rife_edit.text().strip(),
-                realcugan=self.realcugan_edit.text().strip(),
-                realesrgan=self.extra_tool_edits["realesrgan"].text().strip(),
-                realsr=self.extra_tool_edits["realsr"].text().strip(),
-                srmd=self.extra_tool_edits["srmd"].text().strip(),
-                waifu2x=self.extra_tool_edits["waifu2x"].text().strip(),
-                cain=self.extra_tool_edits["cain"].text().strip(),
-                dain=self.extra_tool_edits["dain"].text().strip(),
-                ifrnet=self.extra_tool_edits["ifrnet"].text().strip(),
+                **{key: edit.text().strip() for key, edit in self.tool_edits.items()}
             ),
             models=ModelSettings(
-                rife=self.rife_models_edit.text().strip(),
-                realcugan=self.realcugan_models_edit.text().strip(),
+                **{
+                    key: edit.text().strip()
+                    for key, edit in self.model_edits.items()
+                }
             ),
             runtime=RuntimeSettings(
                 cpu_workers=self.cpu_spin.value(),

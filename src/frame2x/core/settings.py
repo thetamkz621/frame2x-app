@@ -126,14 +126,41 @@ class ToolSettings:
 class ModelSettings:
     rife: str = ""
     realcugan: str = ""
+    realesrgan: str = ""
+    realsr: str = ""
+    srmd: str = ""
+    waifu2x: str = ""
+    cain: str = ""
+    dain: str = ""
+    ifrnet: str = ""
 
     def to_dict(self) -> dict[str, str]:
-        return {"rife": self.rife, "realcugan": self.realcugan}
+        return {
+            "rife": self.rife,
+            "realcugan": self.realcugan,
+            "realesrgan": self.realesrgan,
+            "realsr": self.realsr,
+            "srmd": self.srmd,
+            "waifu2x": self.waifu2x,
+            "cain": self.cain,
+            "dain": self.dain,
+            "ifrnet": self.ifrnet,
+        }
 
     @classmethod
     def from_dict(cls, payload: Any) -> ModelSettings:
         data = payload if isinstance(payload, dict) else {}
-        return cls(rife=_text(data.get("rife")), realcugan=_text(data.get("realcugan")))
+        return cls(
+            rife=_text(data.get("rife")),
+            realcugan=_text(data.get("realcugan")),
+            realesrgan=_text(data.get("realesrgan")),
+            realsr=_text(data.get("realsr")),
+            srmd=_text(data.get("srmd")),
+            waifu2x=_text(data.get("waifu2x")),
+            cain=_text(data.get("cain")),
+            dain=_text(data.get("dain")),
+            ifrnet=_text(data.get("ifrnet")),
+        )
 
 
 @dataclass

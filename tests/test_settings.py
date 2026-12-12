@@ -102,7 +102,17 @@ def test_round_trip_and_atomic_save(tmp_path):
             dain="/opt/dain/dain-ncnn-vulkan",
             ifrnet="/opt/ifrnet/ifrnet-ncnn-vulkan",
         ),
-        models=ModelSettings(rife="/opt/rife/rife-v4.6", realcugan="/opt/cugan/models-se"),
+        models=ModelSettings(
+            rife="/opt/rife/rife-v4.6",
+            realcugan="/opt/cugan/models-se",
+            realesrgan="/opt/esrgan/models",
+            realsr="/opt/realsr/models-DF2K",
+            srmd="/opt/srmd/models-srmd",
+            waifu2x="/opt/waifu2x/models-cunet",
+            cain="/opt/cain/cain",
+            dain="/opt/dain/best",
+            ifrnet="/opt/ifrnet/IFRNet_Vimeo90K",
+        ),
         runtime=RuntimeSettings(
             cpu_workers=6,
             cache_max_bytes=12345,
@@ -121,6 +131,8 @@ def test_round_trip_and_atomic_save(tmp_path):
     assert payload["tools"]["rife"] == "/opt/rife/rife-ncnn-vulkan"
     assert payload["tools"]["realesrgan"] == "/opt/esrgan/realesrgan-ncnn-vulkan"
     assert payload["tools"]["ifrnet"] == "/opt/ifrnet/ifrnet-ncnn-vulkan"
+    assert payload["models"]["realesrgan"] == "/opt/esrgan/models"
+    assert payload["models"]["ifrnet"] == "/opt/ifrnet/IFRNet_Vimeo90K"
     assert payload["ui"]["snap_to_nodes"] is False
     assert store.load() == settings
     assert [item.name for item in tmp_path.iterdir()] == ["settings.json"]

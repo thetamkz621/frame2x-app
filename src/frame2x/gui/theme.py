@@ -237,6 +237,7 @@ QLabel#canvasBreadcrumb {
     border-radius: 4px; padding: 3px 8px;
 }
 QLabel#hintLabel { color: @text_muted; }
+QLabel#hintLabel[state="error"] { color: @error; }
 QLabel#runStatus { color: @text_soft; }
 QLabel#runStatus[state="success"] { color: @success; }
 QLabel#runStatus[state="error"] { color: @error; }

@@ -22,6 +22,7 @@ from frame2x.core.settings import (
     UiSettings,
 )
 from frame2x.gui.settings_dialog import SettingsDialog
+from frame2x.paths import app_root, user_data_root
 
 
 @pytest.fixture(scope="module")
@@ -72,35 +73,104 @@ def test_workspace_placeholder_shows_the_platform_default(app, tmp_path, monkeyp
     assert dialog.workspace_edit.placeholderText() != str(tmp_path / "custom")
 
 
-def test_tools_page_uses_auto_search_placeholders(app, tmp_path):
+def test_tools_page_uses_concise_placeholders(app, tmp_path):
     dialog = SettingsDialog(
         SettingsStore(tmp_path / "settings.json"), Settings(), tmp_path
     )
 
-    assert dialog.tool_root_edit.placeholderText() == "可选的额外搜索目录"
-    for edit in (
-        dialog.ffmpeg_edit,
-        dialog.ffprobe_edit,
-        dialog.rife_edit,
-        dialog.realcugan_edit,
-        dialog.rife_models_edit,
-        dialog.realcugan_models_edit,
-    ):
-        assert edit.placeholderText() == "自动搜索"
+    assert dialog.tool_root_edit.placeholderText() == "自动搜索 tools/"
+    tooltip = dialog.tool_root_edit.toolTip()
+    assert "相对路径" not in tooltip
+    assert str((app_root() / "tools").resolve()) in tooltip
+    assert str((user_data_root() / "tools").resolve()) in tooltip
+    for edit in dialog.tool_edits.values():
+        assert edit.placeholderText() == "自动查找"
+        assert edit.toolTip() == ""
+    for edit in dialog.model_edits.values():
+        assert edit.placeholderText() == "自动查找"
+        assert edit.toolTip() == ""
 
 
-def test_tool_status_only_reports_explicit_paths(app, tmp_path):
+def test_tool_status_reports_detection_and_invalid_paths(app, tmp_path):
     dialog = SettingsDialog(
         SettingsStore(tmp_path / "settings.json"), Settings(), tmp_path
     )
-    assert dialog.status_label.isHidden()
+    assert dialog.tool_items["ffmpeg"].text(1) in {"正常", "缺少"}
 
     dialog.ffmpeg_edit.setText(str(tmp_path / "missing-ffmpeg"))
-    assert not dialog.status_label.isHidden()
-    assert "FFmpeg" in dialog.status_label.text()
+    assert dialog.tool_items["ffmpeg"].text(1) == "需检查"
+    assert "设置文件中指定的路径不存在" in dialog.status_label.text()
 
     dialog.ffmpeg_edit.clear()
-    assert dialog.status_label.isHidden()
+    assert dialog.tool_items["ffmpeg"].text(1) in {"正常", "缺少"}
+
+
+def test_tools_page_lists_tools_by_group_and_shows_detail(app, tmp_path):
+    dialog = SettingsDialog(
+        SettingsStore(tmp_path / "settings.json"), Settings(), tmp_path
+    )
+
+    assert dialog.tool_stack.count() == len(dialog.tool_edits) == 11
+    assert [
+        dialog.tool_tree.topLevelItem(index).text(0)
+        for index in range(dialog.tool_tree.topLevelItemCount())
+    ] == ["基础", "超分", "插帧"]
+
+    dialog._select_tool("realesrgan")
+
+    assert dialog.tool_stack.currentWidget() is dialog.tool_pages["realesrgan"]
+    assert dialog.model_edits["realesrgan"].placeholderText() == "自动查找"
+
+
+def test_dialog_saves_model_dirs_for_each_ncnn_tool(app, tmp_path):
+    store = SettingsStore(tmp_path / "settings.json")
+    dialog = SettingsDialog(store, Settings(), tmp_path)
+    for key, edit in dialog.model_edits.items():
+        edit.setText(str(tmp_path / "models" / key))
+
+    dialog._save()
+
+    loaded = store.load()
+    assert loaded.models.rife == str(tmp_path / "models" / "rife")
+    assert loaded.models.realesrgan == str(tmp_path / "models" / "realesrgan")
+    assert loaded.models.waifu2x == str(tmp_path / "models" / "waifu2x")
+    assert loaded.models.ifrnet == str(tmp_path / "models" / "ifrnet")
+
+
+def test_tool_filter_limits_visible_tools(app, tmp_path):
+    dialog = SettingsDialog(
+        SettingsStore(tmp_path / "settings.json"), Settings(), tmp_path
+    )
+
+    dialog.tool_filter_edit.setText("waifu")
+
+    assert not dialog.tool_items["waifu2x"].isHidden()
+    assert dialog.tool_items["ffmpeg"].isHidden()
+    assert dialog.tool_tree.currentItem() is dialog.tool_items["waifu2x"]
+
+
+def test_tool_status_uses_in_memory_tool_root(app, tmp_path):
+    root = tmp_path / "tools"
+    bundle = root / "rife-ncnn-vulkan-test"
+    bundle.mkdir(parents=True)
+    (bundle / "rife-ncnn-vulkan").write_text("", encoding="utf-8")
+    model = bundle / "rife-v4.6"
+    model.mkdir()
+    (model / "model.param").write_text("", encoding="utf-8")
+    original = Settings(tool_root=str(root))
+
+    dialog = SettingsDialog(
+        SettingsStore(tmp_path / "settings.json"), original, tmp_path
+    )
+    dialog._select_tool("rife")
+
+    assert dialog.tool_items["rife"].text(1) == "正常"
+    status = dialog.tool_status_labels["rife"].text()
+    assert str(bundle / "rife-ncnn-vulkan") in status
+    assert "自动发现" in status
+    assert "模型目录：1 个" in status
+    assert "\n" in status
+    assert dialog.tool_items["rife"].toolTip(1) == ""
 
 
 def test_runtime_defaults_show_as_placeholders(app, tmp_path):

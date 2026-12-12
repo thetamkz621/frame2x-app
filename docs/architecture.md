@@ -365,6 +365,10 @@ Pseudo 历史节点（`frame2x.pseudo`）只能在执行历史窗口从成功或
 `tools.py` 的 `_search_roots()`、`_resolve_binary()`
 和 `_model_dirs()`。
 
+设置对话框通过 `tools.inspect_tool()` 使用内存中的设置快照即时检查未保存的工具路径，
+不会替换进程级工具缓存。工具页以分组列表展示每个工具的实际状态，右侧详情只为当前工具
+显示可执行文件和模型目录，避免工具数量增加后形成纵向堆叠的长表单。
+
 Vulkan 设备由 `vulkan.py` 通过系统 loader 枚举，返回设备下标、名称、类型、
 vendor/device ID。枚举顺序与 ncnn 的 `-g` 下标一致。
 

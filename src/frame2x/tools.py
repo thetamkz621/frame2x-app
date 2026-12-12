@@ -1,9 +1,8 @@
-"""Discovery of the external binaries (FFmpeg, RIFE, Real-CUGAN) and models.
+"""Discovery of external tools and their model directories.
 
 Binaries are resolved with the following precedence:
 
-1. explicit environment variables (FRAME2X_FFMPEG, FRAME2X_FFPROBE,
-   FRAME2X_RIFE, FRAME2X_REALCUGAN);
+1. explicit FRAME2X_* environment variables for the tool;
 2. explicit paths in the user settings file;
 3. FRAME2X_TOOLS, the settings tool_root, then tools/ under the application,
    the user data directory and the current directory;
@@ -183,8 +182,14 @@ def _env_path(key: str) -> tuple[Path | None, bool]:
     return (path.resolve() if path.is_file() else None), True
 
 
-def _search_roots() -> list[tuple[Path, str]]:
-    settings, base, _ = _load_settings()
+def _search_roots(
+    settings: Settings | None = None,
+    base: Path | None = None,
+) -> list[tuple[Path, str]]:
+    if settings is None or base is None:
+        loaded, loaded_base, _ = _load_settings()
+        settings = settings or loaded
+        base = base or loaded_base
     roots: list[tuple[Path, str]] = []
     env_root = os.environ.get("FRAME2X_TOOLS")
     if env_root:
@@ -234,10 +239,13 @@ def _iter_tool_files(root: Path, prefix: str, names: tuple[str, ...]):
 
 
 def _find_binary(
-    prefixes: tuple[str, ...], names: tuple[str, ...]
+    prefixes: tuple[str, ...],
+    names: tuple[str, ...],
+    settings: Settings | None = None,
+    base: Path | None = None,
 ) -> tuple[Path | None, str]:
     for prefix in prefixes:
-        for root, source in _search_roots():
+        for root, source in _search_roots(settings, base):
             for candidate in _iter_tool_files(root, prefix, names):
                 return candidate.resolve(), source
     for name in names:
@@ -247,36 +255,57 @@ def _find_binary(
     return None, "missing"
 
 
-def _resolve_binary(key: str) -> tuple[Path | None, str]:
+def _resolve_binary(
+    key: str,
+    settings: Settings | None = None,
+    base: Path | None = None,
+) -> tuple[Path | None, str]:
     env_path, env_set = _env_path(key)
     if env_set:
         return env_path, "env"
 
-    settings, base, _ = _load_settings()
+    if settings is None or base is None:
+        loaded, loaded_base, _ = _load_settings()
+        settings = settings or loaded
+        base = base or loaded_base
     configured = getattr(settings.tools, key, "")
     if configured:
         path = _setting_path(configured, base)
         return (path.resolve() if path.is_file() else None), "settings"
 
     if key == "ffprobe":
-        ffmpeg, _source = _resolve_binary("ffmpeg")
+        ffmpeg, _source = _resolve_binary("ffmpeg", settings, base)
         if ffmpeg is not None:
             sibling = ffmpeg.parent / ("ffprobe" + _EXE_SUFFIX)
             if sibling.is_file():
                 return sibling.resolve(), "ffmpeg-sibling"
-        return _find_binary(("ffmpeg",), ("ffprobe" + _EXE_SUFFIX, "ffprobe"))
+        return _find_binary(
+            ("ffmpeg",),
+            ("ffprobe" + _EXE_SUFFIX, "ffprobe"),
+            settings,
+            base,
+        )
 
     if key == "ffmpeg":
-        return _find_binary(("ffmpeg",), ("ffmpeg" + _EXE_SUFFIX, "ffmpeg"))
+        return _find_binary(
+            ("ffmpeg",), ("ffmpeg" + _EXE_SUFFIX, "ffmpeg"), settings, base
+        )
     if key == "rife":
-        return _find_binary(("rife",), ("rife-ncnn-vulkan" + _EXE_SUFFIX, "rife-ncnn-vulkan"))
+        return _find_binary(
+            ("rife",),
+            ("rife-ncnn-vulkan" + _EXE_SUFFIX, "rife-ncnn-vulkan"),
+            settings,
+            base,
+        )
     if key == "realcugan":
         return _find_binary(
             ("realcugan", "real-cugan"),
             ("realcugan-ncnn-vulkan" + _EXE_SUFFIX, "realcugan-ncnn-vulkan"),
+            settings,
+            base,
         )
     if key in _NCNN_BINARY_SPECS:
-        return _find_binary(*_NCNN_BINARY_SPECS[key])
+        return _find_binary(*_NCNN_BINARY_SPECS[key], settings=settings, base=base)
     raise KeyError(key)  # pragma: no cover - programming error
 
 
@@ -368,16 +397,23 @@ def _models_under(root: Path, prefixes: tuple[str, ...]) -> list[Path]:
     return result
 
 
-def _model_dirs(kind: str) -> list[Path]:
-    settings, base, _ = _load_settings()
+def _model_dirs(
+    kind: str,
+    settings: Settings | None = None,
+    base: Path | None = None,
+) -> list[Path]:
+    if settings is None or base is None:
+        loaded, loaded_base, _ = _load_settings()
+        settings = settings or loaded
+        base = base or loaded_base
     explicit = getattr(settings.models, kind, "")
     prefixes = _MODEL_PREFIXES.get(kind, ("models",))
     if explicit:
         return _models_under(_setting_path(explicit, base), prefixes)
 
-    exe = binary_path(kind)
+    exe, _source = _resolve_binary(kind, settings, base)
     bases = [exe.parent] if exe else []
-    bases.extend(tool_search_roots())
+    bases.extend(root for root, _source in _search_roots(settings, base))
     dirs: list[Path] = []
     seen: set[Path] = set()
     for base in bases:
@@ -567,6 +603,36 @@ def default_ifrnet_model() -> str:
     return default_model_for_tool("ifrnet", ("IFRNet_Vimeo90K",))
 
 
+def inspect_tool(key: str, settings: Settings, base: Path) -> ToolStatus:
+    """Inspect one tool using an in-memory settings snapshot.
+
+    This is used by the settings editor so status can follow unsaved path
+    changes without swapping the process-wide settings cache.
+    """
+    path, source = _resolve_binary(key, settings, base)
+    models: tuple[Path, ...] = ()
+    if key in _MODEL_PREFIXES:
+        models = tuple(_model_dirs(key, settings, base))
+    error = ""
+    if path is None:
+        if source == "env":
+            error = tr("环境变量 {} 指定的文件不存在", _ENV_VARS[key])
+        elif source == "settings":
+            error = tr("设置文件中指定的路径不存在")
+        else:
+            error = tr("未找到可执行文件")
+    elif key in _MODEL_PREFIXES and not models:
+        error = tr("未找到模型目录（需包含 .param）")
+    return ToolStatus(
+        key=key,
+        label=_TOOL_LABELS[key],
+        path=path,
+        source=source,
+        models=models,
+        error=error,
+    )
+
+
 def model_choice_pairs(kind: str) -> list[tuple[str, str]]:
     """Pairs suitable for a choice parameter: (label, stored value)."""
     if kind == "realesrgan":
@@ -593,45 +659,15 @@ def check_environment(refresh: bool = False) -> EnvironmentReport:
     """Inspect settings, binaries and model directories without running tools."""
     if refresh:
         clear_tool_cache()
-    _settings_value, _base, settings_error = _load_settings()
-    statuses: list[ToolStatus] = []
+    settings_value, base, settings_error = _load_settings()
     tool_keys = (
-        ("ffmpeg", False),
-        ("ffprobe", False),
-        ("rife", True),
-        ("realcugan", True),
-        *((key, True) for key in _NCNN_BINARY_SPECS),
+        "ffmpeg",
+        "ffprobe",
+        "rife",
+        "realcugan",
+        *_NCNN_BINARY_SPECS,
     )
-    for key, needs_models in tool_keys:
-        path, source = _resolve_binary(key)
-        models: tuple[Path, ...] = ()
-        if needs_models:
-            if key == "realesrgan":
-                models = tuple(path for _label, path in realesrgan_models())
-            else:
-                models = tuple(
-                    Path(value) for _label, value in model_choice_pairs(key)
-                )
-        error = ""
-        if path is None:
-            if source == "env":
-                error = tr("环境变量 {} 指定的文件不存在", _ENV_VARS[key])
-            elif source == "settings":
-                error = tr("设置文件中指定的路径不存在")
-            else:
-                error = tr("未找到可执行文件")
-        elif needs_models and not models:
-            error = tr("未找到模型目录（需包含 .param）")
-        statuses.append(
-            ToolStatus(
-                key=key,
-                label=_TOOL_LABELS[key],
-                path=path,
-                source=source,
-                models=models,
-                error=error,
-            )
-        )
+    statuses = [inspect_tool(key, settings_value, base) for key in tool_keys]
     return EnvironmentReport(
         settings_path=_SETTINGS_PATH or Path(),
         settings_error=settings_error,

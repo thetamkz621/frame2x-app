@@ -151,6 +151,14 @@ def test_explicit_model_root_scans_children(tmp_path):
     assert [path for _label, path in tools.rife_models()] == [model]
 
 
+def test_explicit_model_dir_is_scoped_to_each_tool(tmp_path):
+    model = make_model(tmp_path / "realesrgan-models", "models")
+    save_settings(tmp_path, models=ModelSettings(realesrgan=str(model)))
+
+    assert [path for _label, path in tools.realesrgan_models()] == [model]
+    assert tools.waifu2x_models() == []
+
+
 def test_model_choices_follow_settings(tmp_path):
     from frame2x.core.registry import REGISTRY
 
