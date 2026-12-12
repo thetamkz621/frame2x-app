@@ -30,7 +30,6 @@ from enum import Enum
 from pathlib import Path
 from typing import Any
 
-from .. import tools
 from .artifacts import ArtifactRegistry, cleanup_old_runs, data_path
 from .cache import OutputCache, UncacheableError, serialize_data_value
 from .data_types import DATA_TYPES
@@ -978,14 +977,6 @@ class Scheduler:
                     ),
                     variant=str(context.get("variant", "")),
                     execution_id=f"{run_id}:{node_id}",
-                    tool_versions=(
-                        {
-                            key: tools.tool_version(key)
-                            for key in definition.tools
-                        }
-                        if definition is not None
-                        else {}
-                    ),
                     requested_resources=dict(
                         context.get("requested_resources") or {}
                     ),

@@ -273,7 +273,6 @@ def test_scheduler_writes_records_with_provenance_and_cache_paths(tmp_path):
     assert upstream.definition_version == 2
     assert upstream.variant == "preview"
     assert upstream.execution_id == f"{report.run_id}:a"
-    assert upstream.tool_versions == {}
     assert report.records["a"].execution_signature
     assert upstream.requested_resources["gpu_slots"] == 1
     assert upstream.actual_resources["gpu_slots"] == 1
@@ -535,7 +534,7 @@ def test_version_5_history_migration_adds_snapshots_and_outputs():
     assert loaded.records[0].outputs == {}
 
 
-def test_version_4_history_migration_adds_provenance_fields():
+def test_version_4_history_migration_adds_execution_id():
     loaded = RunHistory.from_dict(
         {
             "format": "frame2x.history",
@@ -556,7 +555,31 @@ def test_version_4_history_migration_adds_provenance_fields():
     )
     assert loaded is not None
     assert loaded.records[0].execution_id == "legacy-v4:node-a"
-    assert loaded.records[0].tool_versions == {}
+
+
+def test_legacy_tool_versions_are_ignored():
+    loaded = RunHistory.from_dict(
+        {
+            "format": "frame2x.history",
+            "version": 6,
+            "run_id": "legacy-tool-versions",
+            "state": "succeeded",
+            "started_at": 1.0,
+            "ended_at": 2.0,
+            "records": [
+                {
+                    "node_id": "node-a",
+                    "node_type": "task",
+                    "label": "Task",
+                    "state": "succeeded",
+                    "tool_versions": {"ffmpeg": "ffmpeg version 7.0"},
+                }
+            ],
+        }
+    )
+
+    assert loaded is not None
+    assert "tool_versions" not in loaded.records[0].to_dict()
 
 
 def test_delete_artifact_removes_file_and_marks_history(tmp_path):

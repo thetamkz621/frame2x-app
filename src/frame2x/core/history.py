@@ -48,7 +48,7 @@ def history_v5_to_v6(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 def history_v4_to_v5(payload: dict[str, Any]) -> dict[str, Any]:
-    """Add explicit execution IDs and tool-version provenance."""
+    """Add explicit execution IDs."""
     result = dict(payload)
     run_id = str(payload.get("run_id", ""))
     records = []
@@ -59,7 +59,6 @@ def history_v4_to_v5(payload: dict[str, Any]) -> dict[str, Any]:
         record = dict(raw)
         node_id = str(record.get("node_id", ""))
         record.setdefault("execution_id", f"{run_id}:{node_id}")
-        record.setdefault("tool_versions", {})
         records.append(record)
     result["records"] = records
     return result
@@ -208,7 +207,6 @@ class ExecutionRecord:
     definition_version: int = 1
     variant: str = ""
     execution_id: str = ""
-    tool_versions: dict[str, str] = field(default_factory=dict)
     requested_resources: dict[str, Any] = field(default_factory=dict)
     actual_resources: dict[str, Any] = field(default_factory=dict)
     chunk: dict[str, Any] | None = None
@@ -231,7 +229,6 @@ class ExecutionRecord:
             "definition_version": self.definition_version,
             "variant": self.variant,
             "execution_id": self.execution_id,
-            "tool_versions": self.tool_versions,
             "requested_resources": self.requested_resources,
             "actual_resources": self.actual_resources,
             "chunk": self.chunk,
@@ -256,10 +253,6 @@ class ExecutionRecord:
             definition_version=max(1, int(payload.get("definition_version", 1) or 1)),
             variant=str(payload.get("variant", "")),
             execution_id=str(payload.get("execution_id", "")),
-            tool_versions={
-                str(key): str(value)
-                for key, value in (payload.get("tool_versions") or {}).items()
-            },
             requested_resources=dict(
                 payload.get("requested_resources", payload.get("resources")) or {}
             ),

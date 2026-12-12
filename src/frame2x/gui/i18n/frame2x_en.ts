@@ -213,7 +213,7 @@
     </message>
     <message>
         <location filename="../history.py" line="223"/>
-        <location filename="../history.py" line="764"/>
+        <location filename="../history.py" line="756"/>
         <source>删除产物</source>
         <translation>Delete artifact</translation>
     </message>
@@ -240,43 +240,38 @@ Duration {:.1f}s</translation>
         <translation>No matching records · {} total</translation>
     </message>
     <message>
-        <location filename="../history.py" line="602"/>
-        <source>未探测到版本</source>
-        <translation>Version not detected</translation>
-    </message>
-    <message>
-        <location filename="../history.py" line="686"/>
+        <location filename="../history.py" line="678"/>
         <source>无法实例化历史节点</source>
         <translation>Cannot instantiate history node</translation>
     </message>
     <message>
-        <location filename="../history.py" line="724"/>
+        <location filename="../history.py" line="716"/>
         <source>导出帧序列目录</source>
         <translation>Export frame sequence directory</translation>
     </message>
     <message>
-        <location filename="../history.py" line="732"/>
+        <location filename="../history.py" line="724"/>
         <source>目标已存在: {}</source>
         <translation>Target already exists: {}</translation>
     </message>
     <message>
-        <location filename="../history.py" line="735"/>
-        <location filename="../history.py" line="748"/>
+        <location filename="../history.py" line="727"/>
+        <location filename="../history.py" line="740"/>
         <source>导出失败</source>
         <translation>Export failed</translation>
     </message>
     <message>
-        <location filename="../history.py" line="739"/>
+        <location filename="../history.py" line="731"/>
         <source>导出产物</source>
         <translation>Export artifact</translation>
     </message>
     <message>
-        <location filename="../history.py" line="741"/>
+        <location filename="../history.py" line="733"/>
         <source>所有文件 (*)</source>
         <translation>All files (*)</translation>
     </message>
     <message>
-        <location filename="../history.py" line="758"/>
+        <location filename="../history.py" line="750"/>
         <source>将删除产物：
 {}
 
@@ -289,23 +284,23 @@ Lifetime: {}
 The file or directory will be deleted and this cannot be undone.</translation>
     </message>
     <message>
-        <location filename="../history.py" line="761"/>
+        <location filename="../history.py" line="753"/>
         <source>Manual 产物可能包含用户输入数据，请确认路径。</source>
         <translation>Manual artifacts may contain user input data; verify the path.</translation>
     </message>
     <message>
-        <location filename="../history.py" line="774"/>
-        <location filename="../history.py" line="781"/>
+        <location filename="../history.py" line="766"/>
+        <location filename="../history.py" line="773"/>
         <source>无法删除产物</source>
         <translation>Cannot delete artifact</translation>
     </message>
     <message>
-        <location filename="../history.py" line="777"/>
+        <location filename="../history.py" line="769"/>
         <source>删除失败</source>
         <translation>Delete failed</translation>
     </message>
     <message>
-        <location filename="../history.py" line="781"/>
+        <location filename="../history.py" line="773"/>
         <source>产物记录已不可用。</source>
         <translation>The artifact record is no longer available.</translation>
     </message>
@@ -447,31 +442,26 @@ The file or directory will be deleted and this cannot be undone.</translation>
     </message>
     <message>
         <location filename="../history.py" line="597"/>
-        <source>工具版本:</source>
-        <translation>Tool versions:</translation>
-    </message>
-    <message>
-        <location filename="../history.py" line="605"/>
         <source>参数:</source>
         <translation>Parameters:</translation>
     </message>
     <message>
-        <location filename="../history.py" line="608"/>
+        <location filename="../history.py" line="600"/>
         <source>输入来源:</source>
         <translation>Input source:</translation>
     </message>
     <message>
-        <location filename="../history.py" line="618"/>
+        <location filename="../history.py" line="610"/>
         <source>生命周期: {}</source>
         <translation>Lifetime: {}</translation>
     </message>
     <message>
-        <location filename="../history.py" line="621"/>
+        <location filename="../history.py" line="613"/>
         <source>原因: {}</source>
         <translation>Reason: {}</translation>
     </message>
     <message>
-        <location filename="../history.py" line="623"/>
+        <location filename="../history.py" line="615"/>
         <source>大小: {} 字节</source>
         <translation>Size: {} bytes</translation>
     </message>

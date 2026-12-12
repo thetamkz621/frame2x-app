@@ -593,14 +593,6 @@ class HistoryDialog(QDialog):
             self.tr("输入模式: {}").format(record.variant or self.tr("默认")),
             self.tr("耗时: {:.2f}s").format(record.duration),
         ]
-        if record.tool_versions:
-            lines.append(self.tr("工具版本:"))
-            for key, version in sorted(record.tool_versions.items()):
-                if version:
-                    value = version
-                else:
-                    value = self.tr("未探测到版本")
-                lines.append(f"  {key}: {value}")
         if record.parameters:
             lines.append(self.tr("参数:"))
             lines.append(json.dumps(record.parameters, ensure_ascii=False, indent=2, default=str))
