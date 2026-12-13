@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import faulthandler
 import sys
 from pathlib import Path
 
@@ -11,6 +12,7 @@ from frame2x import tools
 from frame2x.core.logging import (
     LOGGER,
     log_environment,
+    native_log_path,
     report_crash,
     reset_logging,
     set_crash_callback,
@@ -36,12 +38,20 @@ def test_setup_logging_writes_rotating_log(tmp_path, monkeypatch):
     path = setup_logging()
 
     assert path is not None
+    native = native_log_path()
+    assert native is not None
+    assert native.exists()
+    assert faulthandler.is_enabled()
     LOGGER.info("hello from the test")
     _flush()
 
     text = path.read_text(encoding="utf-8")
     assert "frame2x-app" in text
     assert "hello from the test" in text
+
+    reset_logging()
+    assert not native.exists()
+    assert not faulthandler.is_enabled()
 
 
 def test_report_crash_writes_traceback_and_notifies(tmp_path, monkeypatch):
@@ -61,6 +71,25 @@ def test_report_crash_writes_traceback_and_notifies(tmp_path, monkeypatch):
     assert "RuntimeError: boom" in text
     assert "source: test" in text
     assert calls == [path]
+
+
+def test_report_crash_notifies_when_report_cannot_be_written(tmp_path, monkeypatch):
+    monkeypatch.setenv("FRAME2X_LOG_DIR", str(tmp_path / "logs"))
+    setup_logging()
+    calls: list[Path | None] = []
+    set_crash_callback(calls.append)
+    monkeypatch.setattr(
+        "frame2x.core.logging._crash_path",
+        lambda: tmp_path / "missing" / "crash.log",
+    )
+
+    try:
+        raise RuntimeError("unwritable")
+    except RuntimeError:
+        path = report_crash(*sys.exc_info(), source="test")
+
+    assert path is None
+    assert calls == [None]
 
 
 def test_log_environment_writes_tool_status(tmp_path, monkeypatch):

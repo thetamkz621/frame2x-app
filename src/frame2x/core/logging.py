@@ -1,12 +1,14 @@
 """Application log files and crash reports.
 
 Logs live outside the workspace so changing or cleaning a workspace does not
-remove diagnostics. A crash report is written next to the normal log and the
-GUI can install a callback to show its location.
+remove diagnostics. Python crash reports and native fault traces are written
+next to the normal log and the GUI can show their directory.
 """
 
 from __future__ import annotations
 
+import atexit
+import faulthandler
 import logging
 import logging.handlers
 import os
@@ -26,18 +28,26 @@ from .i18n import tr
 LOGGER_NAME = "frame2x"
 LOGGER = logging.getLogger(LOGGER_NAME)
 LOG_FILENAME = "frame2x.log"
+NATIVE_CRASH_PREFIX = "native-crash"
 MAX_BYTES = 2 * 1024 * 1024
 BACKUP_COUNT = 5
 
 _HANDLER: logging.Handler | None = None
-_CRASH_CALLBACK: Callable[[Path], None] | None = None
+_NATIVE_FILE: Any | None = None
+_NATIVE_PATH: Path | None = None
+_CRASH_CALLBACK: Callable[[Path | None], None] | None = None
 _HOOKS_INSTALLED = False
+_ATEXIT_REGISTERED = False
 _CONTEXT: dict[str, str] = {}
 
 
 def setup_logging(level: int = logging.INFO) -> Path | None:
     """Configure the rotating file logger; return its path if writable."""
-    global _HANDLER
+    global _ATEXIT_REGISTERED, _HANDLER, _NATIVE_FILE, _NATIVE_PATH
+    if not _ATEXIT_REGISTERED:
+        atexit.register(reset_logging)
+        _ATEXIT_REGISTERED = True
+    _reset_native_handler()
     LOGGER.setLevel(level)
     LOGGER.propagate = False
     try:
@@ -66,6 +76,26 @@ def setup_logging(level: int = logging.INFO) -> Path | None:
             pass
     LOGGER.addHandler(handler)
     _HANDLER = handler
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    native_path = directory / f"{NATIVE_CRASH_PREFIX}-{stamp}-{os.getpid()}.log"
+    native_file = None
+    try:
+        native_file = native_path.open("w", encoding="utf-8")
+        faulthandler.enable(file=native_file, all_threads=True)
+    except (OSError, RuntimeError) as exc:
+        if native_file is not None:
+            try:
+                native_file.close()
+            except OSError:
+                pass
+        try:
+            native_path.unlink()
+        except OSError:
+            pass
+        LOGGER.error("%s", tr("无法启用原生崩溃日志: {}", exc))
+    else:
+        _NATIVE_FILE = native_file
+        _NATIVE_PATH = native_path
     LOGGER.info(
         "frame2x-app %s starting; python=%s platform=%s frozen=%s",
         __version__,
@@ -73,20 +103,45 @@ def setup_logging(level: int = logging.INFO) -> Path | None:
         platform.platform(),
         bool(getattr(sys, "frozen", False)),
     )
+    if _NATIVE_PATH is not None:
+        LOGGER.info("native fault log=%s", _NATIVE_PATH)
     return path
 
 
 def reset_logging() -> None:
     """Remove the configured file handler; used by tests and shutdown."""
     global _HANDLER
-    if _HANDLER is None:
-        return
-    LOGGER.removeHandler(_HANDLER)
-    try:
-        _HANDLER.close()
-    except OSError:
-        pass
-    _HANDLER = None
+    if _HANDLER is not None:
+        LOGGER.removeHandler(_HANDLER)
+        try:
+            _HANDLER.close()
+        except OSError:
+            pass
+        _HANDLER = None
+    _reset_native_handler()
+
+
+def _reset_native_handler() -> None:
+    global _NATIVE_FILE, _NATIVE_PATH
+    faulthandler.disable()
+    if _NATIVE_FILE is not None:
+        try:
+            _NATIVE_FILE.close()
+        except OSError:
+            pass
+        _NATIVE_FILE = None
+    if _NATIVE_PATH is not None:
+        try:
+            if _NATIVE_PATH.stat().st_size == 0:
+                _NATIVE_PATH.unlink()
+        except OSError:
+            pass
+        _NATIVE_PATH = None
+
+
+def native_log_path() -> Path | None:
+    """Return the current process's native fault log, if enabled."""
+    return _NATIVE_PATH
 
 
 def set_context(**values: Any) -> None:
@@ -95,7 +150,7 @@ def set_context(**values: Any) -> None:
         _CONTEXT[str(key)] = str(value)
 
 
-def set_crash_callback(callback: Callable[[Path], None] | None) -> None:
+def set_crash_callback(callback: Callable[[Path | None], None] | None) -> None:
     global _CRASH_CALLBACK
     _CRASH_CALLBACK = callback
 
@@ -150,14 +205,13 @@ def report_crash(
     lines.append("".join(traceback.format_exception(exc_type, exc_value, exc_tb)))
     text = "\n".join(lines)
 
+    LOGGER.critical("unhandled exception from %s", source, exc_info=(exc_type, exc_value, exc_tb))
     try:
         path = _crash_path()
         path.write_text(text, encoding="utf-8")
     except OSError:
         LOGGER.exception("%s", tr("无法写入崩溃报告"))
-        return None
-
-    LOGGER.critical("unhandled exception from %s", source, exc_info=(exc_type, exc_value, exc_tb))
+        path = None
     if _CRASH_CALLBACK is not None:
         try:
             _CRASH_CALLBACK(path)

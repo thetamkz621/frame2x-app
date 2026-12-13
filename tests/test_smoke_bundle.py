@@ -73,7 +73,11 @@ while True:
     assert smoke_bundle.main([str(bundle_dir), "--gui-smoke"]) == 0
 
 
-def test_smoke_bundle_fails_when_crash_log_appears(tmp_path):
+@pytest.mark.parametrize(
+    "crash_filename",
+    ["crash-2026.log", "native-crash-2026-1.log"],
+)
+def test_smoke_bundle_fails_when_crash_log_appears(tmp_path, crash_filename):
     bundle_dir = tmp_path / "dist" / "frame2x-app"
     cli_body = """
 import sys
@@ -103,11 +107,12 @@ if "--internal-probe-vulkan" in sys.argv[1:]:
 log_dir = Path(os.environ["FRAME2X_LOG_DIR"])
 log_dir.mkdir(parents=True, exist_ok=True)
 (log_dir / "frame2x.log").write_text("starting; frozen=True\\n", encoding="utf-8")
-(log_dir / "crash-2026.log").write_text("traceback\\n", encoding="utf-8")
+(log_dir / "CRASH_FILENAME").write_text("traceback\\n", encoding="utf-8")
 signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
 while True:
     time.sleep(0.1)
 """
+    gui_body = gui_body.replace("CRASH_FILENAME", crash_filename)
     _write_stub_executables(bundle_dir, gui_body=gui_body, cli_body=cli_body)
 
     with pytest.raises(RuntimeError, match="崩溃日志"):

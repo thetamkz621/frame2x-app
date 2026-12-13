@@ -72,6 +72,7 @@ from ..core.groups import (
     prune_group_edges,
     resolve_group_output,
 )
+from ..core.logging import LOGGER
 from ..core.pseudo import (
     PSEUDO_EXTENSION_KEY,
     PSEUDO_NODE_TYPE,
@@ -219,6 +220,7 @@ class NodeCanvas(QGraphicsView):
         self._active_popup = None
         if source is None:
             return
+        LOGGER.info("closing active node popup source=%s", type(source).__name__)
         try:
             source.hidePopup()
         except RuntimeError:
@@ -816,6 +818,7 @@ class NodeCanvas(QGraphicsView):
             if node_id not in (GROUP_INPUT_NODE, GROUP_OUTPUT_NODE)
         ]
         before = self.snapshot()
+        LOGGER.info("delete_nodes requested nodes=%s", node_ids)
         changed = False
         for node_id in node_ids:
             if node_id in self._graph.nodes:
@@ -829,6 +832,7 @@ class NodeCanvas(QGraphicsView):
             self.node_outputs.pop(node_id, None)
         self.rebuild()
         self._push_edit(before, self.tr("删除节点"))
+        LOGGER.info("delete_nodes completed nodes=%s", node_ids)
 
     def delete_selected(self) -> None:
         if not self._edit_allowed():
@@ -843,6 +847,12 @@ class NodeCanvas(QGraphicsView):
         edges = [item.edge for item in self._scene.selectedItems() if isinstance(item, EdgeItem)]
         if not node_ids and not edges:
             return
+        LOGGER.info(
+            "delete_selected requested nodes=%s edges=%d popup=%s",
+            node_ids,
+            len(edges),
+            type(self._active_popup).__name__ if self._active_popup is not None else "-",
+        )
         for edge in edges:
             self._graph.disconnect(edge)
         for node_id in node_ids:
@@ -859,6 +869,7 @@ class NodeCanvas(QGraphicsView):
             before,
             self.tr("删除") if edges and not node_ids else self.tr("删除节点"),
         )
+        LOGGER.info("delete_selected completed nodes=%s edges=%d", node_ids, len(edges))
 
     # --------------------------------------------------------------- clipboard
     def copy_selection(self) -> bool:

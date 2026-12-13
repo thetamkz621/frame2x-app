@@ -4,6 +4,7 @@ import pytest
 
 pytest.importorskip("PySide6")
 
+import threading
 import time
 from dataclasses import replace
 from pathlib import Path
@@ -45,6 +46,7 @@ from frame2x.core.groups import (
 )
 from frame2x.core.registry import REGISTRY
 from frame2x.core.scheduler import NodeRecord, NodeState, RunReport
+from frame2x.core.session import SessionStore
 from frame2x.core.settings import Settings, SettingsStore, UiSettings
 from frame2x.gui import node_info, theme
 from frame2x.gui.connections_dialog import ConnectionsDialog
@@ -135,6 +137,7 @@ def test_window_builds_demo(app):
         assert len(window.canvas.edge_items) == 5
         assert window.preview_panel.image.text() == "选择要预览的节点"
         assert window.canvas.graph.validate(window.registry) == []
+        assert window.action_open_logs.text() == "打开日志目录"
         split_def = window.registry.require("frame_extract")
         assert [port.type for port in split_def.outputs] == ["frame_sequence", "audio"]
         assert split_def.output_port("frames").optional is False
@@ -148,6 +151,47 @@ def test_window_builds_demo(app):
         audio_port_y = encode_item.port_center("audio", True).y()
         assert video_layout["param_y"] + video_layout["param_height"] < audio_port_y
         assert audio_layout["param_y"] > audio_port_y
+    finally:
+        close_window(window)
+
+
+def test_stale_session_notice_offers_log_directory(app, tmp_path):
+    SessionStore(tmp_path / "workspace").start()
+
+    window = MainWindow()
+    try:
+        toast = next(
+            item
+            for item in window.notices.toasts()
+            if "上次未正常退出" in item.text
+        )
+        assert toast.is_sticky()
+        assert toast.log_directory_button is not None
+        assert toast.log_directory_button.text() == "打开日志目录"
+    finally:
+        close_window(window)
+
+
+def test_worker_crash_callback_is_delivered_on_gui_thread(app, monkeypatch):
+    calls: list[tuple[str, Path | None]] = []
+
+    def capture_crash(_window, path):
+        calls.append((threading.current_thread().name, path))
+
+    monkeypatch.setattr(MainWindow, "_show_crash", capture_crash)
+    window = MainWindow()
+    try:
+        report = Path("/tmp/crash-test.log")
+        worker = threading.Thread(
+            target=window._schedule_crash_dialog,
+            args=(report,),
+            name="crash-worker",
+        )
+        worker.start()
+        worker.join()
+        QTest.qWait(50)
+
+        assert calls == [(threading.main_thread().name, report)]
     finally:
         close_window(window)
 

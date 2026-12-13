@@ -47,7 +47,7 @@ from ..core.groups import (
 )
 from ..core.history import DELETED, HistoryStore
 from ..core.i18n import tr as core_tr
-from ..core.logging import LOGGER, log_environment, set_crash_callback
+from ..core.logging import LOGGER, log_environment, set_context, set_crash_callback
 from ..core.pseudo import (
     PseudoPinStore,
     pseudo_pin_owners,
@@ -57,7 +57,7 @@ from ..core.registry import REGISTRY
 from ..core.scheduler import NodeState, RunReport, Scheduler, SchedulerHooks
 from ..core.session import SessionStore
 from ..core.settings import Settings, SettingsError, SettingsStore, workspace_path
-from ..paths import default_workspace, ensure_workspace
+from ..paths import default_workspace, ensure_workspace, logs_dir
 from . import node_text, theme
 from .canvas import NodeCanvas
 from .connections_dialog import ConnectionsDialog
@@ -82,6 +82,8 @@ class RunBridge(QObject):
 
 
 class MainWindow(QMainWindow):
+    crash_dialog_requested = Signal(object)
+
     def __init__(self) -> None:
         super().__init__()
         self.registry = REGISTRY
@@ -98,6 +100,7 @@ class MainWindow(QMainWindow):
             if selected_workspace is not None
             else default_workspace()
         )
+        set_context(workspace=self.workspace)
         self.session = SessionStore(self.workspace)
         self.edit_history = EditHistoryStore(self.workspace)
         self.pin_store = PseudoPinStore(self.workspace)
@@ -129,6 +132,8 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(self.canvas)
         self.notices = NoticeStack(self.canvas)
         self.notices.log_requested.connect(self._show_log)
+        self.notices.log_directory_requested.connect(self.open_log_directory)
+        self.crash_dialog_requested.connect(self._show_crash)
         self.canvas.graph_changed.connect(self._on_graph_changed)
         self.canvas.clipboard_changed.connect(self._update_edit_actions)
         self.canvas.edit_recorded.connect(self._record_edit_event)
@@ -176,7 +181,12 @@ class MainWindow(QMainWindow):
                     self._stale_session.workspace,
                 ),
             )
-            self._show_hint(self.tr("上次未正常退出；详情见日志"), "warning")
+            self._show_hint(
+                self.tr("上次未正常退出；详情见日志"),
+                "warning",
+                timeout=0,
+                show_log_directory=True,
+            )
         if self._stale_runs:
             LOGGER.warning(
                 "%s",
@@ -392,6 +402,9 @@ class MainWindow(QMainWindow):
         self.action_open_workspace = self._action(
             self.tr("打开工作区"), self.open_workspace
         )
+        self.action_open_logs = self._action(
+            self.tr("打开日志目录"), self.open_log_directory
+        )
         self.action_cleanup = self._action(
             self.tr("清理旧的中间产物…"), self.cleanup_runs
         )
@@ -506,6 +519,8 @@ class MainWindow(QMainWindow):
         run_menu.addAction(self.action_history)
 
         help_menu = bar.addMenu(self.tr("帮助"))
+        help_menu.addAction(self.action_open_logs)
+        help_menu.addSeparator()
         about = help_menu.addAction(self.tr("关于 frame2x-app"))
         about.triggered.connect(self._show_about)
 
@@ -728,9 +743,21 @@ class MainWindow(QMainWindow):
     def _on_log(self, node_id: str, label: str, message: str) -> None:
         self._append_log(label, message)
 
-    def _show_hint(self, message: str, level: str = "info") -> Toast:
+    def _show_hint(
+        self,
+        message: str,
+        level: str = "info",
+        *,
+        timeout: int | None = None,
+        show_log_directory: bool = False,
+    ) -> Toast:
         """Show a transient message without touching the persistent hint."""
-        return self.notices.notify(message, level)
+        return self.notices.notify(
+            message,
+            level,
+            timeout=timeout,
+            show_log_directory=show_log_directory,
+        )
 
     def _update_hint(self) -> None:
         if self.canvas.path:
@@ -1689,6 +1716,12 @@ class MainWindow(QMainWindow):
 
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.workspace)))
 
+    def open_log_directory(self) -> None:
+        from PySide6.QtCore import QUrl
+        from PySide6.QtGui import QDesktopServices
+
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(logs_dir())))
+
     def open_settings(self) -> None:
         dialog = SettingsDialog(
             self.settings_store, self.settings, self.workspace, self
@@ -1850,11 +1883,9 @@ class MainWindow(QMainWindow):
         return failures
 
     # ------------------------------------------------------------------ crash
-    def _schedule_crash_dialog(self, path: Path) -> None:
-        if threading.current_thread() is not threading.main_thread():
-            LOGGER.error("%s", core_tr("崩溃发生在工作线程，日志: {}", path))
-            return
-        QTimer.singleShot(0, lambda: self._show_crash(path))
+    def _schedule_crash_dialog(self, path: Path | None) -> None:
+        # Signals emitted by worker threads are delivered on the GUI thread.
+        self.crash_dialog_requested.emit(path)
 
     def _show_crash(self, path: Path | None) -> None:
         if path is None:
@@ -1897,6 +1928,7 @@ class MainWindow(QMainWindow):
         )
 
     def closeEvent(self, event) -> None:
+        LOGGER.info("main window close requested; running=%s", self._running)
         if self._running:
             reply = QMessageBox.question(
                 self,

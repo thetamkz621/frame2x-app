@@ -83,8 +83,10 @@ frame2x-run      # 无界面运行工作流
 
 ## 日志
 
-日志写入 `<用户数据目录>/logs/frame2x.log`（轮转），崩溃时写 `crash-*.log` 并弹出提示。
-可用 `FRAME2X_LOG_DIR` 指定其他日志目录。
+日志写入 `<用户数据目录>/logs/frame2x.log`（轮转）。未捕获的 Python 异常写
+`crash-*.log` 并弹出诊断提示；原生致命错误写 `native-crash-*.log`。异常退出后的下次
+启动会提示打开日志目录，也可从「帮助 → 打开日志目录」进入。可用 `FRAME2X_LOG_DIR`
+指定其他日志目录。
 
 ## 设置
 

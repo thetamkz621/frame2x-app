@@ -161,6 +161,11 @@ def verify_gui_smoke(
                 proc.wait(timeout=5)
 
     crash_logs = sorted(log_dir.glob("crash-*.log"))
+    crash_logs.extend(
+        path
+        for path in sorted(log_dir.glob("native-crash-*.log"))
+        if path.stat().st_size > 0
+    )
     if crash_logs:
         raise RuntimeError(f"GUI 冒烟产生崩溃日志: {crash_logs[0]}")
 

@@ -372,5 +372,5 @@ ENGLISH: dict[str, str] = {
     "该历史记录没有可用的执行图快照": "This history record has no usable execution graph snapshot",
     "该历史记录没有类型化输出信息": "This history record has no typed output information",
     "运行失败: {}": "Run failed: {}",
-    "崩溃发生在工作线程，日志: {}": "Crash occurred in a worker thread; log: {}"
+    "无法启用原生崩溃日志: {}": "Cannot enable the native crash log: {}"
 }

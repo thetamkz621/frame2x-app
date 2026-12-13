@@ -26,12 +26,14 @@ class Toast(QFrame):
 
     dismissed = Signal(object)
     log_requested = Signal()
+    log_directory_requested = Signal()
 
     def __init__(
         self,
         text: str,
         level: str = "info",
         timeout: int | None = None,
+        show_log_directory: bool = False,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -58,6 +60,7 @@ class Toast(QFrame):
         row.addWidget(label, 1)
         self.label = label
         self.log_button: QToolButton | None = None
+        self.log_directory_button: QToolButton | None = None
 
         if self.level == "error":
             action = QToolButton(self)
@@ -67,6 +70,13 @@ class Toast(QFrame):
             action.clicked.connect(self.log_requested.emit)
             row.addWidget(action, 0, Qt.AlignmentFlag.AlignTop)
             self.log_button = action
+        if show_log_directory:
+            action = QToolButton(self)
+            action.setObjectName("toastAction")
+            action.setText(self.tr("打开日志目录"))
+            action.clicked.connect(self.log_directory_requested.emit)
+            row.addWidget(action, 0, Qt.AlignmentFlag.AlignTop)
+            self.log_directory_button = action
 
         close = QToolButton(self)
         close.setObjectName("toastClose")
@@ -100,6 +110,7 @@ class NoticeStack(QWidget):
     """Stacks toasts at the top-right corner of its parent canvas."""
 
     log_requested = Signal()
+    log_directory_requested = Signal()
 
     def __init__(self, parent: QWidget) -> None:
         super().__init__(parent)
@@ -113,7 +124,11 @@ class NoticeStack(QWidget):
 
     # ------------------------------------------------------------------ public
     def notify(
-        self, text: str, level: str = "info", timeout: int | None = None
+        self,
+        text: str,
+        level: str = "info",
+        timeout: int | None = None,
+        show_log_directory: bool = False,
     ) -> Toast:
         """Show a message, coalescing identical text already on screen."""
         level = level if level in LEVELS else "info"
@@ -128,10 +143,17 @@ class NoticeStack(QWidget):
                 self._toasts[0],
             )
             victim.dismiss()
-        toast = Toast(text, level, timeout, self)
+        toast = Toast(
+            text,
+            level,
+            timeout,
+            show_log_directory=show_log_directory,
+            parent=self,
+        )
         toast.setFixedWidth(self._card_width())
         toast.dismissed.connect(self._remove)
         toast.log_requested.connect(self.log_requested.emit)
+        toast.log_directory_requested.connect(self.log_directory_requested.emit)
         self._toasts.append(toast)
         self._layout.addWidget(toast)
         self.show()

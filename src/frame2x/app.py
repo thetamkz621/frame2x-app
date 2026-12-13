@@ -35,7 +35,7 @@ def main(argv: list[str] | None = None) -> int:
     from PySide6.QtWidgets import QApplication
 
     from . import __version__, nodes  # noqa: F401  (registers built-in nodes)
-    from .core.logging import LOGGER, install_excepthooks, setup_logging
+    from .core.logging import LOGGER, install_excepthooks, reset_logging, setup_logging
     from .core.plugins import load_configured_plugins
     from .core.settings import load_quiet
     from .gui import theme
@@ -67,6 +67,7 @@ def main(argv: list[str] | None = None) -> int:
     window.show()
     code = app.exec()
     LOGGER.info("frame2x-app exiting with %s", code)
+    reset_logging()
     return code
 
 
