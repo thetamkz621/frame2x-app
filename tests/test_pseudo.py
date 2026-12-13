@@ -272,6 +272,7 @@ def test_pseudo_pins_protect_cache_and_run_cleanup(tmp_path):
     store.sync_workflow(graph.workflow_id, pseudo_pin_owners(graph))
 
     assert store.protected_cache_keys() == {"cache-key"}
+    assert store.protected_run_ids() == {"run-pseudo"}
     assert cache.enforce_limit(protected_keys=store.protected_cache_keys()) == []
     result = cleanup_old_runs(
         tmp_path,

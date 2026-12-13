@@ -13,6 +13,7 @@ import os
 import shutil
 import threading
 import time
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -105,6 +106,15 @@ _EXPLICIT_STATUSES = {RELEASED, DELETED}
 
 class ArtifactInUseError(RuntimeError):
     """A history artifact cannot be deleted because another record uses it."""
+
+
+@dataclass(frozen=True)
+class HistoryDeleteResult:
+    """Outcome of deleting one or more execution history records."""
+
+    deleted: int = 0
+    kept: int = 0
+    failed: int = 0
 
 
 def _is_within(path: Path, base: Path) -> bool:
@@ -416,6 +426,53 @@ class HistoryStore:
 
     def load_log(self, run_id: str) -> list[RunLogEntry]:
         return load_run_log(self.log_path(run_id))
+
+    def delete_runs(
+        self,
+        run_ids: Iterable[str],
+        *,
+        keep_run_ids: Collection[str] = (),
+    ) -> HistoryDeleteResult:
+        """Delete run JSON and log files while preserving requested IDs."""
+        keep = {str(run_id) for run_id in keep_run_ids}
+        unique_ids = list(dict.fromkeys(str(run_id) for run_id in run_ids))
+        deleted = 0
+        kept = 0
+        failed = 0
+        with self._lock:
+            for run_id in unique_ids:
+                if not run_id or "/" in run_id or "\\" in run_id:
+                    failed += 1
+                    continue
+                json_path = self.root / f"{run_id}.json"
+                log_path = self.log_path(run_id)
+                if not json_path.is_file() and not log_path.is_file():
+                    continue
+                if run_id in keep:
+                    kept += 1
+                    continue
+                errors = False
+                for path in (log_path, json_path):
+                    try:
+                        path.unlink(missing_ok=True)
+                    except OSError:
+                        errors = True
+                if errors:
+                    failed += 1
+                else:
+                    deleted += 1
+        return HistoryDeleteResult(deleted=deleted, kept=kept, failed=failed)
+
+    def clear(self, *, keep_run_ids: Collection[str] = ()) -> HistoryDeleteResult:
+        """Clear retained runs and logs."""
+        if not self.root.is_dir():
+            return HistoryDeleteResult()
+        run_ids = {path.stem for path in self.root.glob("*.json")}
+        run_ids.update(
+            path.name.removesuffix(".log.jsonl")
+            for path in self.root.glob("*.log.jsonl")
+        )
+        return self.delete_runs(run_ids, keep_run_ids=keep_run_ids)
 
     def save(self, history: RunHistory, *, final: bool = True) -> Path:
         with self._lock:

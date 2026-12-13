@@ -7,26 +7,32 @@ import shutil
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import QCoreApplication, Qt, QUrl
+from PySide6.QtCore import QCoreApplication, Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QDialog,
     QFileDialog,
+    QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
     QListWidget,
     QListWidgetItem,
+    QMenu,
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
+    QScrollArea,
+    QToolButton,
     QTreeWidget,
     QTreeWidgetItem,
     QVBoxLayout,
+    QWidget,
+    QWidgetAction,
 )
 
-from ..core.edit_history import EditEvent, EditHistoryStore
 from ..core.history import (
     AVAILABLE,
     DELETED,
@@ -40,9 +46,11 @@ from ..core.history import (
 )
 from ..core.pseudo import (
     PseudoError,
+    PseudoPinStore,
     PseudoSnapshot,
     pseudo_output_is_optional,
 )
+from ..core.registry import REGISTRY
 from ..core.run_log import format_run_log
 
 
@@ -80,6 +88,115 @@ def _format_bytes(size: int) -> str:
             return f"{value:.1f} {unit}" if unit != "B" else f"{int(value)} B"
         value /= 1024
     return f"{int(size)} B"
+
+
+class MultiSelectFilterButton(QToolButton):
+    """Compact tool button with a checkable filter menu."""
+
+    changed = Signal()
+
+    def __init__(self, title: str, parent=None) -> None:
+        super().__init__(parent)
+        self._title = title
+        self._options: list[tuple[str, str]] = []
+        self._selected: set[str] = set()
+        self.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+        self.setMinimumWidth(150)
+
+        self._menu = QMenu(self)
+        self._scroll = QScrollArea(self._menu)
+        self._scroll.setWidgetResizable(True)
+        self._scroll.setMinimumWidth(220)
+        self._scroll.setMaximumHeight(360)
+        self._scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self._content = QWidget()
+        self._content_layout = QVBoxLayout(self._content)
+        self._content_layout.setContentsMargins(8, 6, 8, 6)
+        self._content_layout.setSpacing(4)
+        self._scroll.setWidget(self._content)
+        action = QWidgetAction(self._menu)
+        action.setDefaultWidget(self._scroll)
+        self._menu.addAction(action)
+        self.setMenu(self._menu)
+        self._update_text()
+
+    def set_options(
+        self,
+        options: list[tuple[str, str]] | tuple[tuple[str, str], ...],
+        *,
+        selected: set[str] | None = None,
+    ) -> None:
+        previous = set(self._selected) if selected is None else set(selected)
+        self._options = [(str(value), str(label)) for value, label in options]
+        valid = {value for value, _label in self._options}
+        self._selected = previous & valid
+        while self._content_layout.count():
+            item = self._content_layout.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.deleteLater()
+        for value, label in self._options:
+            checkbox = QCheckBox(label)
+            checkbox.setChecked(value in self._selected)
+            checkbox.toggled.connect(
+                lambda checked, option=value: self._set_option(option, checked)
+            )
+            self._content_layout.addWidget(checkbox)
+        self._content_layout.addStretch(1)
+        height = min(360, max(44, 32 * len(self._options) + 16))
+        self._scroll.setFixedHeight(height)
+        self._update_text()
+
+    def selected_values(self) -> tuple[str, ...]:
+        return tuple(value for value, _label in self._options if value in self._selected)
+
+    def set_checked_values(self, values: set[str] | tuple[str, ...]) -> None:
+        valid = {value for value, _label in self._options}
+        self._selected = set(values) & valid
+        for index in range(self._content_layout.count()):
+            widget = self._content_layout.itemAt(index).widget()
+            if not isinstance(widget, QCheckBox):
+                continue
+            value = self._options[index][0]
+            widget.blockSignals(True)
+            widget.setChecked(value in self._selected)
+            widget.blockSignals(False)
+        self._update_text()
+        self.changed.emit()
+
+    def _set_option(self, value: str, checked: bool) -> None:
+        if checked:
+            self._selected.add(value)
+        else:
+            self._selected.discard(value)
+        self._update_text()
+        self.changed.emit()
+
+    def _update_text(self) -> None:
+        labels = [
+            label for value, label in self._options if value in self._selected
+        ]
+        if not labels:
+            self.setText(
+                QCoreApplication.translate("HistoryDialog", "{}：全部").format(
+                    self._title
+                )
+            )
+        elif len(labels) <= 2:
+            self.setText(
+                QCoreApplication.translate("HistoryDialog", "{}：{}").format(
+                    self._title, ", ".join(labels)
+                )
+            )
+        else:
+            self.setText(
+                QCoreApplication.translate("HistoryDialog", "{}：{} +{}").format(
+                    self._title,
+                    ", ".join(labels[:2]),
+                    len(labels) - 2,
+                )
+            )
 
 
 class RunLogDialog(QDialog):
@@ -142,7 +259,7 @@ class RunLogDialog(QDialog):
 
 
 class HistoryDialog(QDialog):
-    """Lists runs, node results and the state of their artefacts."""
+    """Lists execution records and the state of their artifacts."""
 
     def __init__(
         self,
@@ -154,14 +271,14 @@ class HistoryDialog(QDialog):
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle(self.tr("执行历史"))
-        self.resize(980, 600)
+        self.resize(1040, 620)
         self.store = HistoryStore(workspace)
-        self.edit_store = EditHistoryStore(workspace)
+        self.pin_store = PseudoPinStore(workspace)
         self.workflow_id = str(workflow_id)
         self.initial_run_id = initial_run_id
         self._runs: list[RunHistory] = []
-        self._edits: list[EditEvent] = []
-        self._timeline: list[tuple[str, RunHistory | EditEvent]] = []
+        self._filtered_runs: list[RunHistory] = []
+        self._pinned_run_ids: set[str] = set()
         self.restored_run: RunHistory | None = None
         self.pseudo_snapshot: PseudoSnapshot | None = None
 
@@ -175,13 +292,18 @@ class HistoryDialog(QDialog):
         self.search_edit.setPlaceholderText(self.tr("搜索节点、运行或产物…"))
         self.search_edit.textChanged.connect(self._apply_filter)
         filters.addWidget(self.search_edit, 2)
-        self.state_filter = QComboBox()
-        self.state_filter.addItem(self.tr("全部记录"), "")
-        self.state_filter.addItem(self.tr("编辑事件"), "edit")
-        for state in ("succeeded", "failed", "cancelled", "interrupted"):
-            self.state_filter.addItem(state_label(state), state)
-        self.state_filter.currentIndexChanged.connect(self._apply_filter)
-        filters.addWidget(self.state_filter, 1)
+
+        self.status_filter = MultiSelectFilterButton(self.tr("状态"))
+        self.status_filter.setToolTip(self.tr("选择一种或多种运行状态"))
+        self.status_filter.set_options(
+            [
+                (state, state_label(state))
+                for state in ("succeeded", "failed", "cancelled", "interrupted")
+            ]
+        )
+        self.status_filter.changed.connect(self._apply_filter)
+        filters.addWidget(self.status_filter, 1)
+
         self.workflow_filter = QComboBox()
         if self.workflow_id:
             self.workflow_filter.addItem(self.tr("当前工作流"), "current")
@@ -190,16 +312,17 @@ class HistoryDialog(QDialog):
             self.workflow_filter.addItem(self.tr("全部工作流"), "all")
         self.workflow_filter.currentIndexChanged.connect(self._apply_filter)
         filters.addWidget(self.workflow_filter, 1)
-        self.node_filter = QComboBox()
-        self.node_filter.addItem(self.tr("全部节点"), "")
-        self.node_filter.currentIndexChanged.connect(self._apply_filter)
+
+        self.node_filter = MultiSelectFilterButton(self.tr("节点"))
+        self.node_filter.setToolTip(self.tr("按节点定义类型选择一种或多种节点"))
+        self.node_filter.changed.connect(self._apply_filter)
         filters.addWidget(self.node_filter, 1)
         layout.addLayout(filters)
 
         content = QHBoxLayout()
         self.run_list = QListWidget()
-        self.run_list.setMinimumWidth(260)
-        self.run_list.currentRowChanged.connect(self._show_timeline_item)
+        self.run_list.setMinimumWidth(280)
+        self.run_list.currentRowChanged.connect(self._show_run_row)
         content.addWidget(self.run_list, 1)
 
         self.tree = QTreeWidget()
@@ -230,6 +353,10 @@ class HistoryDialog(QDialog):
         self.pseudo_button.clicked.connect(self._instantiate_pseudo)
         refresh = QPushButton(self.tr("刷新"))
         refresh.clicked.connect(self.reload)
+        self.delete_history_button = QPushButton(self.tr("删除记录"))
+        self.delete_history_button.clicked.connect(self._delete_selected_history)
+        self.clear_history_button = QPushButton(self.tr("清空历史…"))
+        self.clear_history_button.clicked.connect(self._clear_history)
         close = QPushButton(self.tr("关闭"))
         close.clicked.connect(self.accept)
         buttons.addWidget(self.open_button)
@@ -241,6 +368,8 @@ class HistoryDialog(QDialog):
         buttons.addWidget(self.pseudo_button)
         buttons.addStretch(1)
         buttons.addWidget(refresh)
+        buttons.addWidget(self.delete_history_button)
+        buttons.addWidget(self.clear_history_button)
         buttons.addWidget(close)
         layout.addLayout(buttons)
 
@@ -248,222 +377,94 @@ class HistoryDialog(QDialog):
 
     # ------------------------------------------------------------------ data
     def reload(self) -> None:
-        current_run = self.current_run_id()
-        current_item = self.run_list.currentItem()
-        current_key = current_item.data(Qt.ItemDataRole.UserRole) if current_item else None
+        selected = self.selected_run()
+        selected_run_id = selected.run_id if selected is not None else None
         self._runs = self.store.load_all()
-        self._edits = self.edit_store.load_all()
+        self._pinned_run_ids = self.pin_store.protected_run_ids()
         self._refresh_node_filter()
-        self._apply_filter(
-            current_run=current_run, current_key=current_key
-        )
+        self._apply_filter(selected_run_id=selected_run_id)
 
     def _refresh_node_filter(self) -> None:
-        selected = self.node_filter.currentData() or ""
+        selected = set(self.node_filter.selected_values())
         nodes: dict[str, str] = {}
         for run in self._runs:
             for record in run.records:
-                nodes.setdefault(
-                    record.node_id,
-                    f"{record.label} ({record.node_type})",
-                )
-        for event in self._edits:
-            for node_id in event.changed_nodes:
-                nodes.setdefault(node_id, node_id)
-        self.node_filter.blockSignals(True)
-        self.node_filter.clear()
-        self.node_filter.addItem(self.tr("全部节点"), "")
-        for node_id, label in sorted(nodes.items(), key=lambda item: item[1].lower()):
-            self.node_filter.addItem(label, node_id)
-        index = self.node_filter.findData(selected)
-        self.node_filter.setCurrentIndex(max(0, index))
-        self.node_filter.blockSignals(False)
+                node_type = str(record.node_type or "")
+                if node_type and node_type not in nodes:
+                    nodes[node_type] = self._node_type_label(record)
+        label_counts: dict[str, int] = {}
+        for label in nodes.values():
+            label_counts[label] = label_counts.get(label, 0) + 1
+        options = []
+        for node_type, label in sorted(
+            nodes.items(), key=lambda item: (item[1].lower(), item[0])
+        ):
+            display = (
+                f"{label} ({node_type})"
+                if label_counts.get(label, 0) > 1
+                else label
+            )
+            options.append((node_type, display))
+        self.node_filter.set_options(options, selected=selected)
+        self.node_filter.setEnabled(bool(options))
+
+    @staticmethod
+    def _node_type_label(record: ExecutionRecord) -> str:
+        definition = REGISTRY.get(record.node_type, record.definition_version)
+        if definition is not None:
+            return definition.label
+        return record.label or record.node_type or "?"
 
     def _workflow_selected(self, item_workflow_id: str) -> bool:
         mode = str(self.workflow_filter.currentData() or "all")
         return mode == "all" or not self.workflow_id or item_workflow_id == self.workflow_id
 
-    @staticmethod
-    def _edit_matches(
-        event: EditEvent, *, node_id: str, needle: str
-    ) -> bool:
-        if node_id and node_id not in event.changed_nodes:
-            return False
-        if not needle:
-            return True
-        values = [
-            event.action,
-            event.kind,
-            event.workflow_id,
-            event.before.get("digest", ""),
-            event.after.get("digest", ""),
-            *event.changed_nodes,
-            *event.changed_edges,
-            *event.changed_groups,
-        ]
-        return needle in "\n".join(str(value) for value in values if value).lower()
-
-    def _apply_filter(
-        self,
-        *_args,
-        current_run: str | None = None,
-        current_key=None,
-    ) -> None:
-        if current_run is None:
-            current_run = self.current_run_id()
-        selected_key = current_key
-        if selected_key is None:
-            item = self.run_list.currentItem()
-            selected_key = item.data(Qt.ItemDataRole.UserRole) if item else None
-        if isinstance(selected_key, list) and len(selected_key) == 2:
-            selected_key = tuple(str(item) for item in selected_key)
-        state = str(self.state_filter.currentData() or "")
-        node_id = str(self.node_filter.currentData() or "")
-        needle = self.search_edit.text().strip().lower()
-        entries: list[tuple[float, str, RunHistory | EditEvent]] = []
-        if state != "edit":
-            for run in self._runs:
-                if not self._workflow_selected(run.workflow_id):
-                    continue
-                if self._run_matches(run, state=state, node_id=node_id, needle=needle):
-                    entries.append((run.started_at, "run", run))
-        if not state or state == "edit":
-            for event in self._edits:
-                if not self._workflow_selected(event.workflow_id):
-                    continue
-                if self._edit_matches(event, node_id=node_id, needle=needle):
-                    entries.append((event.timestamp, "edit", event))
-        entries.sort(key=lambda item: (item[0], getattr(item[2], "run_id", "")), reverse=True)
-        self._timeline = [(kind, value) for _stamp, kind, value in entries]
-        self.run_list.blockSignals(True)
-        self.run_list.clear()
-        for kind, value in self._timeline:
-            if kind == "run":
-                run = value
-                item = QListWidgetItem(
-                    f"{self._run_title(run)} · {run.workflow_id or '-'}"
-                )
-                item.setData(
-                    Qt.ItemDataRole.UserRole,
-                    ("run", run.run_id),
-                )
-                item.setToolTip(
-                    self.tr("{}\n用时 {:.1f}s").format(run.run_id, run.duration)
-                    + (f"\n{run.error}" if run.error else "")
-                )
-            else:
-                event = value
-                stamp = datetime.fromtimestamp(event.timestamp).strftime(
-                    "%Y-%m-%d %H:%M:%S"
-                )
-                item = QListWidgetItem(
-                    f"{stamp} · {self._edit_kind_label(event.kind)} · {event.action}"
-                )
-                item.setData(
-                    Qt.ItemDataRole.UserRole,
-                    ("edit", event.event_id),
-                )
-                item.setToolTip(
-                    self.tr("工作流 {} · revision {} → {}").format(
-                        event.workflow_id,
-                        event.before.get("revision", 0),
-                        event.after.get("revision", 0),
-                    )
-                )
-            self.run_list.addItem(item)
-        self.run_list.blockSignals(False)
-        if not self._runs and not self._edits:
-            self.summary.setText(self.tr("暂无执行或编辑历史"))
-            self.tree.clear()
-            self._sync_buttons()
-            return
-        if not self._timeline:
-            self.summary.setText(
-                self.tr("没有匹配的记录 · 共 {} 条").format(
-                    len(self._runs) + len(self._edits)
-                )
-            )
-            self.tree.clear()
-            self._sync_buttons()
-            return
-        visible_runs = [value for kind, value in self._timeline if kind == "run"]
-        available_bytes = sum(
-            artifact.size
-            for run in visible_runs
-            for record in run.records
-            for artifact in record.artifacts
-            if artifact.status == AVAILABLE
-        )
-        self.summary.setText(
-            self.tr("显示 {} / {} 条时间线记录 · 可用产物 {} · {}").format(
-                len(self._timeline),
-                len(self._runs) + len(self._edits),
-                _format_bytes(available_bytes),
-                self.store.root,
-            )
-        )
-        row = 0
-        if self.initial_run_id:
-            row = next(
-                (
-                    index
-                    for index, (kind, value) in enumerate(self._timeline)
-                    if kind == "run" and value.run_id == self.initial_run_id
-                ),
-                0,
-            )
-            self.initial_run_id = None
-        elif selected_key is not None:
-            row = next(
-                (
-                    index
-                    for index, (kind, value) in enumerate(self._timeline)
-                    if (kind, getattr(value, "run_id", getattr(value, "event_id", "")))
-                    == selected_key
-                ),
-                0,
-            )
-        elif current_run:
-            row = next(
-                (
-                    index
-                    for index, (kind, value) in enumerate(self._timeline)
-                    if kind == "run" and value.run_id == current_run
-                ),
-                0,
-            )
-        self.run_list.setCurrentRow(row)
-        self._show_timeline_item(row)
-
-    @staticmethod
-    def _edit_kind_label(kind: str) -> str:
-        return {
-            "edit": QCoreApplication.translate("HistoryDialog", "编辑"),
-            "undo": QCoreApplication.translate("HistoryDialog", "撤销"),
-            "redo": QCoreApplication.translate("HistoryDialog", "重做"),
-        }.get(kind, kind)
-
-    @staticmethod
     def _run_matches(
-        run: RunHistory, *, state: str, node_id: str, needle: str
+        self,
+        run: RunHistory,
+        *,
+        statuses: set[str],
+        node_types: set[str],
+        needle: str,
     ) -> bool:
-        if state and run.state != state:
+        if statuses and run.state not in statuses:
             return False
-        if node_id and not any(record.node_id == node_id for record in run.records):
+        if node_types and not any(
+            record.node_type in node_types for record in run.records
+        ):
             return False
         if not needle:
             return True
-        values = [run.run_id, run.state, run.error]
+        values: list[object] = [
+            run.run_id,
+            run.state,
+            run.error,
+            run.workflow_id,
+            run.graph_digest,
+        ]
         for record in run.records:
             values.extend(
                 (
                     record.node_id,
                     record.node_type,
+                    self._node_type_label(record),
                     record.label,
                     record.message,
                     record.error,
                     record.variant,
                     record.execution_id,
+                    json.dumps(
+                        record.parameters,
+                        ensure_ascii=False,
+                        sort_keys=True,
+                        default=str,
+                    ),
+                    json.dumps(
+                        record.inputs,
+                        ensure_ascii=False,
+                        sort_keys=True,
+                        default=str,
+                    ),
                 )
             )
             for artifact in record.artifacts:
@@ -471,89 +472,121 @@ class HistoryDialog(QDialog):
         haystack = "\n".join(str(value) for value in values if value).lower()
         return needle in haystack
 
-    def _selected_timeline_item(self) -> tuple[str, RunHistory | EditEvent] | None:
-        item = self.run_list.currentItem()
-        if item is None:
-            return None
-        key = item.data(Qt.ItemDataRole.UserRole)
-        if not isinstance(key, (tuple, list)) or len(key) != 2:
-            return None
-        kind, identifier = str(key[0]), str(key[1])
-        for candidate_kind, value in self._timeline:
-            if candidate_kind != kind:
-                continue
-            value_id = (
-                str(value.run_id)
-                if isinstance(value, RunHistory)
-                else str(value.event_id)
+    def _apply_filter(self, *_args, selected_run_id: str | None = None) -> None:
+        if selected_run_id is None:
+            selected = self.selected_run()
+            if selected is not None:
+                selected_run_id = selected.run_id
+        statuses = set(self.status_filter.selected_values())
+        node_types = set(self.node_filter.selected_values())
+        needle = self.search_edit.text().strip().lower()
+        self._filtered_runs = [
+            run
+            for run in self._runs
+            if self._workflow_selected(run.workflow_id)
+            and self._run_matches(
+                run,
+                statuses=statuses,
+                node_types=node_types,
+                needle=needle,
             )
-            if value_id == identifier:
-                return candidate_kind, value
-        return None
+        ]
+        self._filtered_runs.sort(
+            key=lambda run: (run.started_at, run.run_id), reverse=True
+        )
+
+        self.run_list.blockSignals(True)
+        self.run_list.clear()
+        for run in self._filtered_runs:
+            stamp = datetime.fromtimestamp(run.started_at).strftime(
+                "%Y-%m-%d %H:%M:%S"
+            )
+            item = QListWidgetItem(
+                f"{stamp} · {state_label(run.state)} · {run.run_id}"
+            )
+            item.setData(Qt.ItemDataRole.UserRole, run.run_id)
+            lines = [
+                self.tr("工作流: {}").format(run.workflow_id or "-"),
+                self.tr("节点记录: {}").format(len(run.records)),
+                self.tr("用时: {:.1f}s").format(run.duration),
+            ]
+            if run.error:
+                lines.append(run.error)
+            item.setToolTip("\n".join(lines))
+            self.run_list.addItem(item)
+        self.run_list.blockSignals(False)
+
+        if not self._runs:
+            self.summary.setText(self.tr("暂无执行历史"))
+            self.tree.clear()
+            self._sync_buttons()
+            return
+        if not self._filtered_runs:
+            self.summary.setText(
+                self.tr("没有匹配的执行记录 · 共 {} 条").format(len(self._runs))
+            )
+            self.tree.clear()
+            self._sync_buttons()
+            return
+        available_bytes = sum(
+            artifact.size
+            for run in self._filtered_runs
+            for record in run.records
+            for artifact in record.artifacts
+            if artifact.status == AVAILABLE
+        )
+        self.summary.setText(
+            self.tr("显示 {} / {} 条执行记录 · 可用产物 {} · {}").format(
+                len(self._filtered_runs),
+                len(self._runs),
+                _format_bytes(available_bytes),
+                self.store.root,
+            )
+        )
+
+        row = 0
+        if self.initial_run_id:
+            row = next(
+                (
+                    index
+                    for index, run in enumerate(self._filtered_runs)
+                    if run.run_id == self.initial_run_id
+                ),
+                0,
+            )
+            self.initial_run_id = None
+        elif selected_run_id is not None:
+            row = next(
+                (
+                    index
+                    for index, run in enumerate(self._filtered_runs)
+                    if run.run_id == selected_run_id
+                ),
+                0,
+            )
+        self.run_list.setCurrentRow(row)
+        self._show_run_row(row)
 
     def selected_run(self) -> RunHistory | None:
-        selected = self._selected_timeline_item()
-        if selected is None or selected[0] != "run":
+        row = self.run_list.currentRow()
+        if row < 0 or row >= len(self._filtered_runs):
             return None
-        return selected[1]
+        return self._filtered_runs[row]
 
     def current_run_id(self) -> str | None:
         run = self.selected_run()
         return run.run_id if run is not None else None
 
-    @staticmethod
-    def _run_title(run: RunHistory) -> str:
-        stamp = datetime.fromtimestamp(run.started_at).strftime("%Y-%m-%d %H:%M:%S")
-        return f"{stamp} · {state_label(run.state)} · {run.run_id}"
-
-    def _show_timeline_item(self, row: int) -> None:
+    def _show_run_row(self, row: int) -> None:
         self.tree.clear()
-        if row < 0 or row >= len(self._timeline):
+        if row < 0 or row >= len(self._filtered_runs):
             self._sync_buttons()
             return
-        kind, value = self._timeline[row]
-        if kind == "edit":
-            self._show_edit(value)
-            return
-        self._show_run(value)
-        self._sync_buttons()
-
-    def _show_edit(self, event: EditEvent) -> None:
-        summary = QTreeWidgetItem(
-            [
-                self.tr("{} · {}").format(self._edit_kind_label(event.kind), event.action),
-                self.tr("工作流"),
-                event.workflow_id,
-            ]
-        )
-        summary.setToolTip(
-            2,
-            self.tr("revision {} → {} · digest {} → {}").format(
-                event.before.get("revision", 0),
-                event.after.get("revision", 0),
-                str(event.before.get("digest", ""))[:12],
-                str(event.after.get("digest", ""))[:12],
-            ),
-        )
-        self.tree.addTopLevelItem(summary)
-        for label, identifiers in (
-            (self.tr("节点"), event.changed_nodes),
-            (self.tr("连接"), event.changed_edges),
-            (self.tr("节点组"), event.changed_groups),
-        ):
-            if not identifiers:
-                continue
-            group = QTreeWidgetItem(
-                [label, self.tr("{} 项").format(len(identifiers)), ""]
-            )
-            summary.addChild(group)
-            for identifier in identifiers:
-                group.addChild(QTreeWidgetItem([identifier, "", ""]))
-        summary.setExpanded(True)
-        self.tree.resizeColumnToContents(0)
-        self._sync_buttons()
+        self._show_run(self._filtered_runs[row])
 
     def _show_run(self, run: RunHistory) -> None:
+        matching_types = set(self.node_filter.selected_values())
+        matching_item: QTreeWidgetItem | None = None
         for record in run.records:
             node_item = QTreeWidgetItem(
                 [
@@ -566,6 +599,12 @@ class HistoryDialog(QDialog):
             node_item.setToolTip(0, self._record_tooltip(record))
             node_item.setToolTip(2, record.error or record.message)
             self.tree.addTopLevelItem(node_item)
+            if (
+                matching_item is None
+                and matching_types
+                and record.node_type in matching_types
+            ):
+                matching_item = node_item
             for artifact in record.artifacts:
                 child = QTreeWidgetItem(
                     [
@@ -582,6 +621,8 @@ class HistoryDialog(QDialog):
         if run.error:
             error_item = QTreeWidgetItem([self.tr("运行错误"), "", run.error])
             self.tree.addTopLevelItem(error_item)
+        if matching_item is not None:
+            self.tree.setCurrentItem(matching_item)
         self.tree.resizeColumnToContents(0)
         self._sync_buttons()
 
@@ -595,7 +636,14 @@ class HistoryDialog(QDialog):
         ]
         if record.parameters:
             lines.append(self.tr("参数:"))
-            lines.append(json.dumps(record.parameters, ensure_ascii=False, indent=2, default=str))
+            lines.append(
+                json.dumps(
+                    record.parameters,
+                    ensure_ascii=False,
+                    indent=2,
+                    default=str,
+                )
+            )
         if record.inputs:
             lines.append(self.tr("输入来源:"))
             for port, source in record.inputs.items():
@@ -614,6 +662,7 @@ class HistoryDialog(QDialog):
         if artifact.size:
             detail.append(self.tr("大小: {} 字节").format(artifact.size))
         return "\n".join(detail)
+
 
     # --------------------------------------------------------------- actions
     def _selected_record(self) -> ExecutionRecord | None:
@@ -644,6 +693,16 @@ class HistoryDialog(QDialog):
         self.log_button.setEnabled(
             run is not None and self.store.log_path(run.run_id).is_file()
         )
+        pinned = run is not None and run.run_id in self._pinned_run_ids
+        self.delete_history_button.setEnabled(run is not None and not pinned)
+        self.delete_history_button.setToolTip(
+            self.tr("该记录被历史节点引用，已自动保留")
+            if pinned
+            else self.tr("删除当前执行记录和日志，不删除产物")
+        )
+        self.clear_history_button.setEnabled(
+            any(run.run_id not in self._pinned_run_ids for run in self._runs)
+        )
         record = self._selected_record()
         self.pseudo_button.setEnabled(
             run is not None
@@ -661,6 +720,91 @@ class HistoryDialog(QDialog):
                 for port, detail in record.outputs.items()
                 if isinstance(detail, dict)
             )
+        )
+
+    def _delete_selected_history(self) -> None:
+        run = self.selected_run()
+        if run is None:
+            return
+        if run.run_id in self._pinned_run_ids:
+            QMessageBox.information(
+                self,
+                self.tr("记录已保留"),
+                self.tr("该记录被历史节点引用，已自动保留。"),
+            )
+            return
+        answer = QMessageBox.warning(
+            self,
+            self.tr("删除执行记录"),
+            self.tr(
+                "将删除运行 {} 的执行记录和日志。\n\n"
+                "产物、缓存和运行目录不会被删除。此操作无法撤销。"
+            ).format(run.run_id),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        result = self.store.delete_runs(
+            [run.run_id], keep_run_ids=self._pinned_run_ids
+        )
+        self.reload()
+        if result.failed:
+            QMessageBox.critical(
+                self,
+                self.tr("删除记录失败"),
+                self.tr("部分记录文件无法删除，请检查文件权限。"),
+            )
+            return
+        if result.deleted:
+            QMessageBox.information(
+                self,
+                self.tr("记录已删除"),
+                self.tr("已删除运行 {} 的执行记录和日志。").format(run.run_id),
+            )
+
+    def _clear_history(self) -> None:
+        run_ids = {run.run_id for run in self._runs}
+        kept = len(run_ids & self._pinned_run_ids)
+        deletable = len(run_ids) - kept
+        if not deletable:
+            QMessageBox.information(
+                self,
+                self.tr("没有可清除的记录"),
+                self.tr("当前执行历史均被历史节点引用，已自动保留。"),
+            )
+            return
+        answer = QMessageBox.warning(
+            self,
+            self.tr("清空执行历史"),
+            self.tr(
+                "将清除当前工作区的 {} 条执行记录和日志。\n"
+                "其中 {} 条因被历史节点引用而保留。\n\n"
+                "产物、缓存、运行目录和固定记录不会被删除。此操作无法撤销。"
+            ).format(deletable, kept),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        result = self.store.clear(keep_run_ids=self._pinned_run_ids)
+        self.reload()
+        if result.failed:
+            QMessageBox.warning(
+                self,
+                self.tr("清空历史未完全成功"),
+                self.tr(
+                    "已删除 {} 条记录，保留 {} 条固定记录；"
+                    "另有 {} 项因文件权限或其他错误未能删除。"
+                ).format(result.deleted, result.kept, result.failed),
+            )
+            return
+        QMessageBox.information(
+            self,
+            self.tr("执行历史已清空"),
+            self.tr("已删除 {} 条记录，保留 {} 条固定记录。").format(
+                result.deleted, result.kept
+            ),
         )
 
     def _instantiate_pseudo(self) -> None:

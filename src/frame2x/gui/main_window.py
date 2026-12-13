@@ -30,7 +30,6 @@ from ..core.artifacts import cleanup_old_runs, directory_size, run_cleanup_candi
 from ..core.cache import OutputCache
 from ..core.data_types import DATA_TYPES
 from ..core.demo import demo_graph
-from ..core.edit_history import EditHistoryStore
 from ..core.failures import migrate_legacy_failures
 from ..core.graph import (
     GROUP_INPUT_NODE,
@@ -108,7 +107,6 @@ class MainWindow(QMainWindow):
         )
         set_context(workspace=self.workspace)
         self.session = SessionStore(self.workspace)
-        self.edit_history = EditHistoryStore(self.workspace)
         self.pin_store = PseudoPinStore(self.workspace)
         self._stale_session = self.session.read()
         self.session.start()
@@ -142,7 +140,6 @@ class MainWindow(QMainWindow):
         self.crash_dialog_requested.connect(self._show_crash)
         self.canvas.graph_changed.connect(self._on_graph_changed)
         self.canvas.clipboard_changed.connect(self._update_edit_actions)
-        self.canvas.edit_recorded.connect(self._record_edit_event)
         self.canvas.pseudo_source_requested.connect(self.show_pseudo_source)
         self.canvas.graph_changed.connect(self._sync_pseudo_pins)
         self.canvas.status_message.connect(self._show_hint)
@@ -1642,20 +1639,6 @@ class MainWindow(QMainWindow):
         self._update_failure_actions()
 
     # ------------------------------------------------------------------ files
-    def _record_edit_event(self, payload: dict) -> None:
-        try:
-            self.edit_history.record(
-                workflow_id=str(payload.get("workflow_id", "")),
-                kind=str(payload.get("kind", "edit")),
-                action=str(payload.get("action", "")),
-                before=dict(payload.get("before") or {}),
-                after=dict(payload.get("after") or {}),
-                merge_key=str(payload.get("merge_key", "")),
-                timestamp=float(payload.get("timestamp", time.time())),
-            )
-        except (OSError, TypeError, ValueError):
-            pass
-
     def _on_graph_changed(self) -> None:
         self._update_connection_action()
         self._update_edit_actions()

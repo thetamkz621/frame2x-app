@@ -607,3 +607,41 @@ def test_delete_artifact_rejects_a_shared_cache_reference(tmp_path):
     with pytest.raises(ArtifactInUseError):
         store.delete_artifact("r1", first.id)
     assert path.exists()
+
+
+def test_delete_runs_removes_records_and_logs_but_keeps_artifacts(tmp_path):
+    store = HistoryStore(tmp_path)
+    path = tmp_path / "outputs" / "kept.bin"
+    store.save(make_run("r1", make_artifact(path)))
+    store.log_path("r1").write_text('{"message":"kept"}\n', encoding="utf-8")
+
+    result = store.delete_runs(["r1"])
+
+    assert result.deleted == 1
+    assert not (store.root / "r1.json").exists()
+    assert not store.log_path("r1").exists()
+    assert path.exists()
+
+
+def test_delete_runs_keeps_requested_ids(tmp_path):
+    store = HistoryStore(tmp_path)
+    store.save(make_run("r1", make_artifact(tmp_path / "outputs" / "kept.bin")))
+
+    result = store.delete_runs(["r1"], keep_run_ids={"r1"})
+
+    assert result.deleted == 0
+    assert result.kept == 1
+    assert store.load("r1") is not None
+
+
+def test_clear_history_preserves_pinned_runs(tmp_path):
+    store = HistoryStore(tmp_path)
+    store.save(make_run("r1", make_artifact(tmp_path / "outputs" / "one.bin")))
+    store.save(make_run("r2", make_artifact(tmp_path / "outputs" / "two.bin")))
+
+    result = store.clear(keep_run_ids={"r2"})
+
+    assert result.deleted == 1
+    assert result.kept == 1
+    assert store.load("r1") is None
+    assert store.load("r2") is not None

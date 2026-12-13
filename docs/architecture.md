@@ -193,7 +193,6 @@ node definition version/variant 以及 namespaced metadata/extensions；默认�
   cache/<key>/products/      该结果的中间产物（拆帧、RIFE、CUGAN 等）
   history/<run-id>.json      执行历史、图快照、类型化输出与产物状态
   history/<run-id>.log.jsonl 该次运行的结构化全量日志
-  history/edits/*.json       每个工作流的图编辑元数据时间线
   pins.json                  Pseudo 历史节点的产物固定台账
   outputs/                   编码节点默认输出
   tmp/
@@ -211,9 +210,10 @@ node definition version/variant 以及 namespaced metadata/extensions；默认�
 `FRAME2X_HISTORY_MAX_RUNS` 可调，0 表示不裁剪。`frame2x-run --no-history` 可关闭写入；
 GUI 通过「运行 → 执行历史…」查看。
 
-历史窗口把编辑事件与运行记录合并为一条时间线。编辑事件只存 action、revision、图摘要、
-changed IDs 和撤销/重做类型，不保存完整图快照。工作流快照可从运行记录恢复为新的未保存副本：
-新 `workflow_id`、`revision=0`，不自动运行；节点 ID 和参数保持，因此缓存仍可命中。
+历史窗口只展示执行记录。状态和节点定义类型均支持多选筛选；删除单条记录或清空历史只移除
+JSON 与日志，不删除产物、缓存和运行目录；被 Pseudo 历史节点引用的记录会自动保留。撤销/重做仍
+只使用画布内快照。工作流快照可从运行记录恢复为新的未保存副本：新 `workflow_id`、`revision=0`，
+不自动运行；节点 ID 和参数保持，因此缓存仍可命中。
 
 每次运行另写 JSONL 日志 sidecar，记录启动、scheduler/executor 输出、取消和结束摘要；
 日志与运行历史使用相同的保留策略。运行日志可从历史窗口全文查看、搜索和导出。

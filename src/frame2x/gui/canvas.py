@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import math
-import time
 from dataclasses import replace
 from pathlib import Path
 
@@ -101,7 +100,6 @@ from .node_item import NodeItem
 class NodeCanvas(QGraphicsView):
     graph_changed = Signal()
     clipboard_changed = Signal()
-    edit_recorded = Signal(dict)
     pseudo_source_requested = Signal(str)
     status_message = Signal(str, str)
     context_changed = Signal(str)
@@ -1649,35 +1647,9 @@ class NodeCanvas(QGraphicsView):
                 self.tr("已隐藏 {} 条与组端口不兼容的连线").format(dropped), "warning"
             )
         self.undo_stack.push(GraphSnapshotCommand(self, before, after, text, merge_key))
-        self._emit_edit_event("edit", text, before, after, merge_key)
         if self._path and self._endpoint_signature() != self._boundary_signature:
             self._refresh_boundaries()
         self.on_graph_changed()
-
-    def _emit_edit_event(
-        self,
-        kind: str,
-        text: str,
-        before: dict,
-        after: dict,
-        merge_key: str = "",
-    ) -> None:
-        self.edit_recorded.emit(
-            {
-                "workflow_id": self._root.workflow_id,
-                "kind": kind,
-                "action": text,
-                "before": before,
-                "after": after,
-                "merge_key": merge_key,
-                "timestamp": time.time(),
-            }
-        )
-
-    def record_history_transition(
-        self, kind: str, text: str, before: dict, after: dict
-    ) -> None:
-        self._emit_edit_event(kind, text, before, after)
 
     def apply_history(self, data: dict) -> None:
         if not self._edit_allowed():

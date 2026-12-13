@@ -40,12 +40,6 @@ class GraphSnapshotCommand(QUndoCommand):
             self._applied = False
             return
         self._canvas.apply_history(self._after)
-        self._canvas.record_history_transition(
-            "redo", self.text(), self._before, self._after
-        )
 
     def undo(self) -> None:
         self._canvas.apply_history(self._before)
-        self._canvas.record_history_transition(
-            "undo", self.text(), self._before, self._after
-        )

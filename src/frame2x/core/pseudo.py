@@ -466,6 +466,13 @@ class PseudoPinStore:
             if owner.get("cache_key")
         }
 
+    def protected_run_ids(self) -> set[str]:
+        return {
+            str(owner.get("source_run_id", ""))
+            for owner in self.load().values()
+            if owner.get("source_run_id")
+        }
+
     def protected_paths(self) -> list[Path]:
         paths: list[Path] = []
         for owner in self.load().values():

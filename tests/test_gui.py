@@ -5,7 +5,6 @@ import pytest
 pytest.importorskip("PySide6")
 
 import threading
-import time
 from dataclasses import replace
 from pathlib import Path
 
@@ -2883,63 +2882,6 @@ def test_open_node_popup_blocks_zoom_but_still_receives_wheel(app):
         close_window(window)
 
 
-def test_edit_timeline_records_edit_undo_and_redo(app, tmp_path, monkeypatch):
-    from frame2x.gui import main_window as main_window_module
-
-    monkeypatch.setattr(main_window_module, "default_workspace", lambda: tmp_path)
-    window = MainWindow()
-    try:
-        workflow_id = window.canvas.root_graph.workflow_id
-        node_id = window.canvas.add_node("realcugan")
-        assert node_id is not None
-        window.canvas.undo_stack.undo()
-        window.canvas.undo_stack.redo()
-        events = window.edit_history.load(workflow_id)
-        assert [event.kind for event in events][-3:] == ["edit", "undo", "redo"]
-        from frame2x.core.history import HistoryStore, RunHistory
-
-        HistoryStore(tmp_path).save(
-            RunHistory(
-                run_id="timeline-run",
-                state="succeeded",
-                started_at=time.time() + 1.0,
-                ended_at=time.time() + 2.0,
-                workflow_id=workflow_id,
-            )
-        )
-
-        dialog = HistoryDialog(
-            tmp_path,
-            window,
-            workflow_id=workflow_id,
-        )
-        try:
-            dialog.state_filter.setCurrentIndex(
-                dialog.state_filter.findData("edit")
-            )
-            edit_texts = [
-                dialog.run_list.item(index).text()
-                for index in range(dialog.run_list.count())
-            ]
-            assert len(edit_texts) == 3
-            assert all(
-                "编辑" in text or "撤销" in text or "重做" in text
-                for text in edit_texts
-            )
-
-            dialog.state_filter.setCurrentIndex(0)
-            texts = [
-                dialog.run_list.item(index).text()
-                for index in range(dialog.run_list.count())
-            ]
-            assert len(texts) >= 4
-            assert any("timeline-run" in text for text in texts)
-        finally:
-            dialog.close()
-    finally:
-        close_window(window)
-
-
 def test_history_dialog_lists_runs_and_artifacts(app, tmp_path):
     from frame2x.core.history import (
         ArtifactRecord,
@@ -2999,9 +2941,101 @@ def test_history_dialog_lists_runs_and_artifacts(app, tmp_path):
 
         dialog.search_edit.setText("encoded.mp4")
         assert dialog.run_list.count() == 1
+        dialog.search_edit.setText("libx264")
+        assert dialog.run_list.count() == 1
         dialog.search_edit.setText("does-not-exist")
         assert dialog.run_list.count() == 0
         assert "没有匹配" in dialog.summary.text()
+    finally:
+        dialog.close()
+
+
+def test_history_dialog_filters_statuses_and_node_types(app, tmp_path):
+    from frame2x.core.history import ExecutionRecord, HistoryStore, RunHistory
+
+    store = HistoryStore(tmp_path)
+    store.save(
+        RunHistory(
+            run_id="rife-run",
+            state="succeeded",
+            started_at=300.0,
+            ended_at=301.0,
+            records=[
+                ExecutionRecord(
+                    node_id="rife-a",
+                    node_type="rife",
+                    label="RIFE",
+                    state="succeeded",
+                    parameters={"multiplier": 2},
+                ),
+                ExecutionRecord(
+                    node_id="rife-b",
+                    node_type="rife",
+                    label="RIFE",
+                    state="succeeded",
+                    parameters={"multiplier": 4},
+                ),
+            ],
+        )
+    )
+    store.save(
+        RunHistory(
+            run_id="encode-run",
+            state="failed",
+            started_at=200.0,
+            ended_at=201.0,
+            records=[
+                ExecutionRecord(
+                    node_id="encode",
+                    node_type="encode_video",
+                    label="视频编码",
+                    state="failed",
+                    parameters={"codec": "libx264"},
+                )
+            ],
+        )
+    )
+    store.save(
+        RunHistory(
+            run_id="cancel-run",
+            state="cancelled",
+            started_at=100.0,
+            ended_at=101.0,
+            records=[
+                ExecutionRecord(
+                    node_id="upscale",
+                    node_type="realcugan",
+                    label="Real-CUGAN",
+                    state="cancelled",
+                )
+            ],
+        )
+    )
+
+    dialog = HistoryDialog(tmp_path)
+    try:
+        assert dialog.run_list.count() == 3
+        assert dialog.node_filter.selected_values() == ()
+
+        dialog.status_filter.set_checked_values(("failed",))
+        assert dialog.run_list.count() == 1
+        assert "encode-run" in dialog.run_list.item(0).text()
+
+        dialog.status_filter.set_checked_values(("failed", "cancelled"))
+        assert dialog.run_list.count() == 2
+        dialog.status_filter.set_checked_values(())
+        assert dialog.run_list.count() == 3
+
+        dialog.node_filter.set_checked_values(("rife",))
+        assert dialog.run_list.count() == 1
+        assert "rife-run" in dialog.run_list.item(0).text()
+        assert dialog.tree.topLevelItemCount() == 2
+        assert "RIFE" in dialog.node_filter.text()
+
+        dialog.search_edit.setText("libx264")
+        assert dialog.run_list.count() == 0
+        dialog.node_filter.set_checked_values(())
+        assert dialog.run_list.count() == 1
     finally:
         dialog.close()
 
@@ -3461,6 +3495,140 @@ def test_history_dialog_deletes_an_artifact(app, tmp_path, monkeypatch):
         loaded = HistoryStore(tmp_path).load("r1")
         assert loaded is not None
         assert loaded.records[0].artifacts[0].status == "deleted"
+    finally:
+        dialog.close()
+
+
+def test_history_dialog_deletes_selected_record_without_artifact(
+    app, tmp_path, monkeypatch
+):
+    from frame2x.core.history import (
+        ArtifactRecord,
+        ExecutionRecord,
+        HistoryStore,
+        RunHistory,
+    )
+
+    store = HistoryStore(tmp_path)
+    path = tmp_path / "outputs" / "keep.bin"
+    path.parent.mkdir(parents=True)
+    path.write_bytes(b"keep")
+    stat = path.stat()
+    store.save(
+        RunHistory(
+            run_id="delete-record",
+            state="succeeded",
+            started_at=1.0,
+            ended_at=2.0,
+            records=[
+                ExecutionRecord(
+                    node_id="node",
+                    node_type="demo",
+                    label="Demo",
+                    state="succeeded",
+                    artifacts=[
+                        ArtifactRecord(
+                            id="delete-record:node:out",
+                            node_id="node",
+                            port="out",
+                            type="video",
+                            path=path,
+                            size=stat.st_size,
+                            mtime_ns=stat.st_mtime_ns,
+                        )
+                    ],
+                )
+            ],
+        )
+    )
+    dialog = HistoryDialog(tmp_path)
+    try:
+        monkeypatch.setattr(
+            QMessageBox,
+            "warning",
+            lambda *args, **kwargs: QMessageBox.StandardButton.Yes,
+        )
+        monkeypatch.setattr(
+            QMessageBox,
+            "information",
+            lambda *args, **kwargs: QMessageBox.StandardButton.Ok,
+        )
+
+        dialog._delete_selected_history()
+
+        assert store.load("delete-record") is None
+        assert path.exists()
+        assert dialog.run_list.count() == 0
+    finally:
+        dialog.close()
+
+
+def test_history_dialog_clear_keeps_pinned_runs(app, tmp_path, monkeypatch):
+    from frame2x.core.history import HistoryStore, RunHistory
+    from frame2x.core.pseudo import PseudoPinStore
+
+    store = HistoryStore(tmp_path)
+    store.save(
+        RunHistory(
+            run_id="pinned-run",
+            state="succeeded",
+            started_at=1.0,
+            ended_at=2.0,
+        )
+    )
+    store.save(
+        RunHistory(
+            run_id="clear-run",
+            state="failed",
+            started_at=2.0,
+            ended_at=3.0,
+        )
+    )
+    PseudoPinStore(tmp_path).sync_workflow(
+        "workflow",
+        [
+            {
+                "scope": "root",
+                "node_id": "history-node",
+                "pin_id": "pin",
+                "source_run_id": "pinned-run",
+                "paths": [],
+            }
+        ],
+    )
+
+    dialog = HistoryDialog(tmp_path)
+    try:
+        pinned_index = next(
+            index
+            for index, run in enumerate(dialog._filtered_runs)
+            if run.run_id == "pinned-run"
+        )
+        dialog.run_list.setCurrentRow(pinned_index)
+        assert not dialog.delete_history_button.isEnabled()
+        assert "历史节点" in dialog.delete_history_button.toolTip()
+        assert dialog.clear_history_button.isEnabled()
+
+        messages: list[str] = []
+        monkeypatch.setattr(
+            QMessageBox,
+            "warning",
+            lambda *args, **kwargs: QMessageBox.StandardButton.Yes,
+        )
+        monkeypatch.setattr(
+            QMessageBox,
+            "information",
+            lambda _parent, _title, text, *args, **kwargs: (
+                messages.append(text) or QMessageBox.StandardButton.Ok
+            ),
+        )
+
+        dialog._clear_history()
+
+        assert store.load("clear-run") is None
+        assert store.load("pinned-run") is not None
+        assert dialog.run_list.count() == 1
+        assert any("保留 1 条固定记录" in text for text in messages)
     finally:
         dialog.close()
 
