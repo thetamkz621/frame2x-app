@@ -95,6 +95,7 @@ _X264_TUNES = (
     "ssim",
     "fastdecode",
     "zerolatency",
+    "touhou",
 )
 _X265_TUNES = ("psnr", "ssim", "grain", "zerolatency", "fastdecode", "animation")
 _NVENC_TUNES = ("hq", "ll", "ull", "lossless")

@@ -345,6 +345,7 @@ def test_tune_choices_follow_encoder_support():
         "ssim",
         "fastdecode",
         "zerolatency",
+        "touhou",
     ]
     hevc_nvenc = [value for _label, value in tune_choices(defaults(codec="hevc_nvenc"))]
     h264_nvenc = [value for _label, value in tune_choices(defaults(codec="h264_nvenc"))]
