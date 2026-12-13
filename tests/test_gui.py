@@ -10,7 +10,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QPointF, Qt
-from PySide6.QtGui import QColor, QPalette, QPixmap, QWheelEvent
+from PySide6.QtGui import QColor, QContextMenuEvent, QPalette, QPixmap, QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
     QApplication,
@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QMessageBox,
+    QPlainTextEdit,
     QPushButton,
 )
 
@@ -114,6 +115,16 @@ def right_press_node(item) -> None:
     event.setPos(item.mapFromScene(scene_pos))
     event.setButtonDownScenePos(Qt.MouseButton.RightButton, scene_pos)
     item.mousePressEvent(event)
+
+
+def send_context_menu(canvas, scene_pos: QPointF) -> None:
+    point = canvas.mapFromScene(scene_pos)
+    event = QContextMenuEvent(
+        QContextMenuEvent.Reason.Mouse,
+        point,
+        canvas.viewport().mapToGlobal(point),
+    )
+    canvas.contextMenuEvent(event)
 
 
 @pytest.fixture(scope="module")
@@ -2160,6 +2171,223 @@ def test_multi_node_context_menu_only_has_selection_actions(app):
         assert "运行到此节点" not in texts
         assert "重跑此节点（忽略缓存）" not in texts
         assert "打开输出" not in texts
+    finally:
+        close_window(window)
+
+
+def test_context_menu_on_node_proxy_uses_owner_node(app, monkeypatch):
+    from frame2x.gui.node_item import NodeItem
+
+    menus: list[tuple[str, list[str]]] = []
+
+    def capture_menu(item, _global_pos):
+        item.prepare_context_selection()
+        menu = item._build_node_menu()
+        menus.append((item.node.id, [action.text() for action in menu.actions()]))
+
+    monkeypatch.setattr(NodeItem, "show_context_menu", capture_menu)
+    window = MainWindow()
+    try:
+        graph = WorkflowGraph()
+        source = graph.add_node("video_source", node_id="source", position=(40, 40))
+        window.canvas.set_graph(graph)
+        window.show()
+        app.processEvents()
+        item = window.canvas.node_items[source.id]
+        proxy = item._param_proxies[0]
+
+        send_context_menu(window.canvas, proxy.mapToScene(QPointF(2.0, 2.0)))
+
+        assert item.isSelected()
+        assert len(menus) == 1
+        assert menus[0][0] == source.id
+        assert "复制节点" in menus[0][1]
+        assert "运行到此节点" in menus[0][1]
+        assert "粘贴节点" not in menus[0][1]
+    finally:
+        close_window(window)
+
+
+def test_context_menu_on_text_input_uses_widget_menu(app, monkeypatch):
+    from frame2x.gui.node_item import NodeItem
+
+    node_menus: list[str] = []
+    forwarded: list[object] = []
+
+    def capture_node_menu(item, _global_pos):
+        node_menus.append(item.node.id)
+
+    monkeypatch.setattr(NodeItem, "show_context_menu", capture_node_menu)
+    window = MainWindow()
+    try:
+        graph = WorkflowGraph()
+        source = graph.add_node("video_source", node_id="source", position=(40, 40))
+        window.canvas.set_graph(graph)
+        window.show()
+        app.processEvents()
+        item = window.canvas.node_items[source.id]
+        proxy = item._param_proxies[0]
+        container = proxy.widget()
+        line_edit = container.findChild(QLineEdit)
+        assert line_edit is not None
+        monkeypatch.setattr(
+            window.canvas,
+            "_forward_context_menu",
+            lambda widget, _event: forwarded.append(widget),
+        )
+        local = line_edit.mapTo(container, line_edit.rect().center())
+        scene_pos = proxy.mapToScene(QPointF(local))
+
+        send_context_menu(window.canvas, scene_pos)
+
+        assert forwarded == [line_edit]
+        assert node_menus == []
+        source_menu = window.canvas._standard_input_context_menu(line_edit)
+        assert source_menu is not None
+        menu = window.canvas._top_level_input_menu(source_menu)
+        assert menu.actions()
+        menu.deleteLater()
+        source_menu.deleteLater()
+    finally:
+        close_window(window)
+
+
+def test_text_input_context_menu_is_top_level(app):
+    window = MainWindow()
+    try:
+        editor = QLineEdit("text")
+        editor.resize(160, 24)
+        source_menu = editor.createStandardContextMenu()
+        menu = window.canvas._top_level_input_menu(source_menu)
+
+        assert menu.parentWidget() is window
+        assert menu.isWindow()
+        assert menu.windowFlags() & Qt.WindowType.Popup
+        assert [action.text() for action in menu.actions()] == [
+            action.text() for action in source_menu.actions()
+        ]
+        menu.deleteLater()
+        source_menu.deleteLater()
+    finally:
+        close_window(window)
+
+
+def test_context_menu_on_command_template_uses_text_editor(app, monkeypatch):
+    window = MainWindow()
+    try:
+        graph = WorkflowGraph()
+        split = graph.add_node("frame_extract", node_id="split", position=(40, 40))
+        window.canvas.set_graph(graph)
+        window.show()
+        app.processEvents()
+        item = window.canvas.node_items[split.id]
+        editor = item.param_editor("template")
+        assert isinstance(editor, QPlainTextEdit)
+        item.param_editor("template_mode").setChecked(True)
+        app.processEvents()
+        proxy = next(
+            proxy
+            for proxy in item._param_proxies
+            if proxy.widget() is editor
+            or (proxy.widget() is not None and proxy.widget().isAncestorOf(editor))
+        )
+        container = proxy.widget()
+        assert container is not None
+        forwarded: list[object] = []
+        monkeypatch.setattr(
+            window.canvas,
+            "_forward_context_menu",
+            lambda widget, _event: forwarded.append(widget),
+        )
+        local = editor.mapTo(container, editor.rect().center())
+
+        send_context_menu(window.canvas, proxy.mapToScene(QPointF(local)))
+
+        assert forwarded == [editor]
+        source_menu = window.canvas._standard_input_context_menu(editor)
+        assert source_menu is not None
+        menu = window.canvas._top_level_input_menu(source_menu)
+        assert menu.actions()
+        menu.deleteLater()
+        source_menu.deleteLater()
+    finally:
+        close_window(window)
+
+
+def test_context_menu_does_not_move_command_template_cursor(app, monkeypatch):
+    class FakeMenu:
+        def exec(self, _position):
+            pass
+
+        def deleteLater(self):
+            pass
+
+    window = MainWindow()
+    try:
+        editor = QPlainTextEdit("alpha beta gamma")
+        cursor = editor.textCursor()
+        cursor.setPosition(5)
+        editor.setTextCursor(cursor)
+        source_menu = editor.createStandardContextMenu()
+        monkeypatch.setattr(
+            window.canvas,
+            "_standard_input_context_menu",
+            lambda _widget: source_menu,
+        )
+        monkeypatch.setattr(
+            window.canvas,
+            "_top_level_input_menu",
+            lambda _source: FakeMenu(),
+        )
+        point = QPoint(10, 10)
+        event = QContextMenuEvent(
+            QContextMenuEvent.Reason.Mouse,
+            point,
+            window.mapToGlobal(QPoint(10, 200)),
+        )
+
+        window.canvas._forward_context_menu(editor, event)
+
+        assert editor.textCursor().position() == 5
+    finally:
+        close_window(window)
+
+
+def test_context_menu_on_combo_popup_uses_owner_node(app, monkeypatch):
+    from frame2x.gui.node_item import NodeItem
+
+    menus: list[tuple[str, list[str]]] = []
+
+    def capture_menu(item, _global_pos):
+        item.prepare_context_selection()
+        menu = item._build_node_menu()
+        menus.append((item.node.id, [action.text() for action in menu.actions()]))
+
+    monkeypatch.setattr(NodeItem, "show_context_menu", capture_menu)
+    window = MainWindow()
+    try:
+        graph = WorkflowGraph()
+        split = graph.add_node("frame_extract", node_id="split", position=(40, 40))
+        window.canvas.set_graph(graph)
+        window.show()
+        app.processEvents()
+        item = window.canvas.node_items[split.id]
+        combo = item.param_editor("vfr_policy")
+        assert isinstance(combo, QComboBox)
+        combo.showPopup()
+        app.processEvents()
+        popup = combo._popup_proxy
+        assert popup is not None
+
+        send_context_menu(window.canvas, popup.sceneBoundingRect().center())
+
+        assert item.isSelected()
+        assert window.canvas._active_popup is None
+        assert len(menus) == 1
+        assert menus[0][0] == split.id
+        assert "复制节点" in menus[0][1]
+        assert "运行到此节点" in menus[0][1]
+        assert "粘贴节点" not in menus[0][1]
     finally:
         close_window(window)
 

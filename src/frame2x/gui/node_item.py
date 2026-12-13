@@ -893,6 +893,18 @@ class NodeItem(QGraphicsObject):
             selected = self.isSelected()
         self.setZValue(self.Z_SELECTED if selected else self.Z_BASE)
 
+    def prepare_context_selection(self) -> None:
+        """Apply right-click selection rules before opening a node menu."""
+        if self.isSelected():
+            return
+        self.scene().clearSelection()
+        self.setSelected(True)
+
+    def show_context_menu(self, global_pos) -> None:
+        """Open the standard node menu for an owned overlay or child item."""
+        self.prepare_context_selection()
+        self._build_node_menu().exec(global_pos)
+
     def mousePressEvent(self, event) -> None:
         if event.button() == Qt.MouseButton.RightButton:
             selection = tuple(self.scene().selectedItems())
@@ -906,8 +918,7 @@ class NodeItem(QGraphicsObject):
             else:
                 # Match common desktop behavior: right-clicking an unselected
                 # node makes it the sole selection before showing its menu.
-                self.scene().clearSelection()
-                self.setSelected(True)
+                self.prepare_context_selection()
             event.accept()
             return
         if self._run_locked:
@@ -1071,6 +1082,7 @@ class NodeItem(QGraphicsObject):
         return menu
 
     def contextMenuEvent(self, event) -> None:
+        self.prepare_context_selection()
         menu = QMenu()
         if self.node.type in (GROUP_INPUT_NODE, GROUP_OUTPUT_NODE):
             if self._run_locked:

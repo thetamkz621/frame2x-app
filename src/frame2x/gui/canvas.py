@@ -20,6 +20,7 @@ from PySide6.QtCore import (
 )
 from PySide6.QtGui import (
     QColor,
+    QContextMenuEvent,
     QDesktopServices,
     QKeySequence,
     QPainter,
@@ -38,6 +39,8 @@ from PySide6.QtWidgets import (
     QGraphicsView,
     QLineEdit,
     QMenu,
+    QPlainTextEdit,
+    QTextEdit,
 )
 
 from ..core.clipboard import (
@@ -2340,8 +2343,90 @@ class NodeCanvas(QGraphicsView):
                     lambda _checked=False, item=preset: self.instantiate_preset(item)
                 )
 
+    @staticmethod
+    def _owner_node_item(item):
+        current = item
+        while current is not None:
+            if isinstance(current, NodeItem):
+                return current
+            current = current.parentItem()
+        return None
+
+    def _popup_owner_node_item(self, item):
+        source = self._active_popup
+        if source is None:
+            return None
+        try:
+            popup = source._popup_proxy
+            owner_proxy = source._owner_proxy()
+        except (AttributeError, RuntimeError):
+            return None
+        if item is not popup or owner_proxy is None:
+            return None
+        return self._owner_node_item(owner_proxy)
+
+    def _context_input_widget(self, proxy, event):
+        container = proxy.widget()
+        if container is None:
+            return None
+        local = proxy.mapFromScene(self.mapToScene(event.pos()))
+        widget = container.childAt(local.toPoint())
+        while widget is not None:
+            if isinstance(widget, (QLineEdit, QPlainTextEdit, QTextEdit)):
+                return widget
+            if isinstance(widget, QComboBox) and widget.isEditable():
+                return widget.lineEdit()
+            if isinstance(widget, QAbstractSpinBox):
+                return widget.lineEdit() or widget
+            if widget is container:
+                break
+            widget = widget.parentWidget()
+        return None
+
+    def _forward_context_menu(self, widget, event) -> None:
+        global_pos = event.globalPos()
+        source_menu = self._standard_input_context_menu(widget)
+        if source_menu is not None:
+            widget.setFocus(Qt.FocusReason.MouseFocusReason)
+            menu = self._top_level_input_menu(source_menu)
+            menu.exec(global_pos)
+            menu.deleteLater()
+            source_menu.deleteLater()
+            return
+        forwarded = QContextMenuEvent(
+            event.reason(),
+            widget.mapFromGlobal(global_pos),
+            global_pos,
+            event.modifiers(),
+        )
+        QApplication.sendEvent(widget, forwarded)
+
+    @staticmethod
+    def _standard_input_context_menu(widget):
+        factory = getattr(widget, "createStandardContextMenu", None)
+        return factory() if callable(factory) else None
+
+    def _top_level_input_menu(self, source_menu: QMenu) -> QMenu:
+        menu = QMenu(self.window())
+        menu.setToolTipsVisible(source_menu.toolTipsVisible())
+        for action in source_menu.actions():
+            menu.addAction(action)
+        return menu
+
     def contextMenuEvent(self, event) -> None:
         item = self.itemAt(event.pos())
+        if isinstance(item, QGraphicsProxyWidget):
+            input_widget = self._context_input_widget(item, event)
+            if input_widget is not None:
+                self._forward_context_menu(input_widget, event)
+                event.accept()
+                return
+            owner = self._owner_node_item(item) or self._popup_owner_node_item(item)
+            if owner is not None:
+                self.close_active_popup()
+                event.accept()
+                owner.show_context_menu(event.globalPos())
+                return
         if isinstance(item, NodeItem):
             # NodeItem handles its own menu; this path is rarely reached.
             super().contextMenuEvent(event)
