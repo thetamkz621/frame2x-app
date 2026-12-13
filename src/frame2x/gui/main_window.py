@@ -81,8 +81,14 @@ class RunBridge(QObject):
     finished = Signal(object)
 
 
+class HardwareProbeBridge(QObject):
+    finished = Signal(object)
+    failed = Signal(str)
+
+
 class MainWindow(QMainWindow):
     crash_dialog_requested = Signal(object)
+    _hardware_probe_started = False
 
     def __init__(self) -> None:
         super().__init__()
@@ -153,6 +159,10 @@ class MainWindow(QMainWindow):
         self._bridge.node_progress_text.connect(self._on_node_progress_text)
         self._bridge.log.connect(self._on_log)
         self._bridge.finished.connect(self._on_run_finished)
+        self._hardware_bridge = HardwareProbeBridge()
+        self._hardware_bridge.finished.connect(self._on_hardware_probe_finished)
+        self._hardware_bridge.failed.connect(self._on_hardware_probe_failed)
+        QTimer.singleShot(250, self._start_hardware_probe)
         clipboard = QApplication.clipboard()
         if clipboard is not None:
             clipboard.dataChanged.connect(self._update_edit_actions)
@@ -206,6 +216,50 @@ class MainWindow(QMainWindow):
                     "有 {} 个失败标记；可在「运行 → 清除失败状态」清除"
                 ).format(persisted),
             )
+
+    # ----------------------------------------------------------- capabilities
+    def _start_hardware_probe(self, force: bool = False) -> None:
+        if force:
+            MainWindow._hardware_probe_started = False
+        if tools.hardware_probe_complete():
+            self.canvas.refresh_runtime_choices()
+            return
+        if MainWindow._hardware_probe_started:
+            return
+        MainWindow._hardware_probe_started = True
+        bridge = self._hardware_bridge
+
+        def work() -> None:
+            try:
+                capabilities = tools.probe_hardware_capabilities()
+            except (OSError, RuntimeError) as exc:
+                bridge.failed.emit(str(exc))
+                return
+            bridge.finished.emit(capabilities)
+
+        threading.Thread(
+            target=work,
+            name="frame2x-hardware-probe",
+            daemon=True,
+        ).start()
+
+    def _on_hardware_probe_finished(self, _capabilities) -> None:
+        self.canvas.refresh_runtime_choices()
+        encoders = sorted(
+            name
+            for name, formats in tools.hardware_capabilities().encoders.items()
+            if formats
+        )
+        if encoders:
+            self._append_log(
+                "硬件",
+                self.tr("可用硬件编码器: {}").format(", ".join(encoders)),
+            )
+        else:
+            self._append_log("硬件", self.tr("未检测到可用的硬件编码器"))
+
+    def _on_hardware_probe_failed(self, message: str) -> None:
+        LOGGER.warning("hardware capability probe failed: %s", message)
 
     # ------------------------------------------------------------------ window
     def _bind_screen(self, screen) -> None:
@@ -1733,6 +1787,7 @@ class MainWindow(QMainWindow):
         self.settings = dialog.settings
         tools.clear_tool_cache()
         self._print_environment()
+        self._start_hardware_probe(force=True)
 
         selected = workspace_path(self.settings, self.settings_store.path.parent)
         effective = selected if selected is not None else default_workspace()

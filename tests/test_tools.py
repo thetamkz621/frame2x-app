@@ -399,3 +399,75 @@ def test_probe_video_does_not_flag_matching_cfr_rates(tmp_path, monkeypatch):
 
     assert info["is_vfr"] is False
     assert info["nominal_fps"] == pytest.approx(30000 / 1001)
+
+
+def test_hardware_capability_probe_filters_failed_encoders(tmp_path, monkeypatch):
+    fake_ffmpeg = tmp_path / "ffmpeg"
+    fake_ffmpeg.write_text("", encoding="utf-8")
+    monkeypatch.setattr(
+        tools,
+        "binary_path",
+        lambda key: fake_ffmpeg if key == "ffmpeg" else None,
+    )
+
+    def listed(_ffmpeg, kind):
+        if kind == "encoders":
+            return {
+                "h264_nvenc",
+                "hevc_nvenc",
+                "av1_nvenc",
+                "h264_qsv",
+                "h264_amf",
+            }
+        raise AssertionError("decoder probing should not run")
+
+    def probe_encoder(_ffmpeg, encoder, pixel_format, _quality_args):
+        return (
+            encoder == "h264_nvenc"
+            and pixel_format in {"yuv420p", "p010le", "p210le"}
+        ) or (encoder == "av1_nvenc" and pixel_format == "yuv420p")
+
+    monkeypatch.setattr(tools, "_listed_codecs", listed)
+    monkeypatch.setattr(tools, "_probe_encoder", probe_encoder)
+
+    capabilities = tools.probe_hardware_capabilities(force=True)
+
+    assert capabilities.encoders == {
+        "h264_nvenc": frozenset({"yuv420p", "p010le", "p210le"}),
+        "av1_nvenc": frozenset({"yuv420p"}),
+    }
+    assert tools.hardware_probe_complete()
+    assert tools.hardware_encoder_formats("h264_nvenc") == frozenset(
+        {"yuv420p", "p010le", "p210le"}
+    )
+
+
+def test_hardware_probe_without_ffmpeg_is_empty(monkeypatch):
+    monkeypatch.setattr(tools, "binary_path", lambda _key: None)
+    capabilities = tools.probe_hardware_capabilities(force=True)
+    assert capabilities.encoders == {}
+
+
+def test_qsv_probe_uses_direct_software_frames(monkeypatch):
+    captured: list[list[str]] = []
+
+    class Result:
+        returncode = 0
+
+    def run(command, **_kwargs):
+        captured.append(command)
+        return Result()
+
+    monkeypatch.setattr(tools.subprocess, "run", run)
+    assert tools._probe_encoder(
+        Path("ffmpeg.exe"),
+        "h264_qsv",
+        "nv12",
+        ["-global_quality", "25"],
+    )
+    command = captured[0]
+    assert command[command.index("-init_hw_device") + 1] == "qsv=hw"
+    assert command[command.index("-pix_fmt") + 1] == "nv12"
+    assert "320x240" in command[command.index("-i") + 1]
+    assert not any("hwupload" in item for item in command)
+    assert "-filter_hw_device" not in command

@@ -112,10 +112,11 @@ class NodeItem(QGraphicsObject):
         self._param_proxies: list[QGraphicsProxyWidget] = []
         self._param_editors: dict[str, QWidget] = {}
         self._param_labels: dict[str, QLabel] = {}
+        self._param_rows: dict[str, tuple[QWidget, ...]] = {}
+        self._multi_toggle_available: dict[str, bool] = {}
         self._info_panel: NodeInfoPanel | None = None
         self._info_proxy: QGraphicsProxyWidget | None = None
         self._info_y = 0.0
-        self._template_shown: bool | None = None
         self._build_section_layout()
         self._normalize_dependent_choices()
         self._wire_multi_choices()
@@ -302,10 +303,12 @@ class NodeItem(QGraphicsObject):
                     lambda checked, pid=param.id: self._set_param(pid, bool(checked))
                 )
                 self._param_editors[param.id] = checkbox
+                self._param_rows[param.id] = (checkbox,)
+                checkbox.setVisible(param.is_visible(self._param_values()))
                 layout.addWidget(checkbox)
                 continue
 
-            label = QLabel(node_text.translate(param.label))
+            label = QLabel(node_text.translate(param.resolved_label(self._param_values())))
             label.setStyleSheet(
                 f"color:{theme.TEXT_MUTED}; font-size:11px; background:transparent;"
             )
@@ -314,6 +317,10 @@ class NodeItem(QGraphicsObject):
             editor = self._make_editor(param, value)
             if editor is not None:
                 self._param_editors[param.id] = editor
+                self._param_rows[param.id] = (label, editor)
+                visible = param.is_visible(self._param_values())
+                label.setVisible(visible)
+                editor.setVisible(visible)
                 layout.addWidget(editor)
         layout.addStretch(1)
         return container
@@ -321,17 +328,19 @@ class NodeItem(QGraphicsObject):
     def _make_editor(self, param: ParamDef, value) -> QWidget | None:
         if param.kind == "choice":
             combo = NodeComboBox()
-            choices = param.resolved_choices(self._param_values())
+            values = self._param_values()
+            choices = param.resolved_choices(values)
             for index, (label, stored) in enumerate(choices):
                 display = node_text.translate(label)
                 combo.addItem(display, stored)
                 combo.setItemData(index, display, Qt.ItemDataRole.ToolTipRole)
             index = combo.findData(value)
             if index < 0 and choices:
-                # The saved value is not supported by the selected model;
-                # align the parameter with what the combo will show.
-                index = 0
-                self.node.parameters[param.id] = combo.itemData(0)
+                # The saved value is not supported by the selected codec or
+                # mode; select the dependency's contextual default.
+                default = str(param.resolved_default(values))
+                index = max(combo.findData(default), 0)
+                self.node.parameters[param.id] = combo.itemData(index)
             combo.setCurrentIndex(max(index, 0))
             combo.currentIndexChanged.connect(
                 lambda _index, cb=combo, pid=param.id: self._set_param(pid, cb.currentData())
@@ -357,7 +366,13 @@ class NodeItem(QGraphicsObject):
 
         if param.kind == "int":
             spin = QSpinBox()
-            spin.setRange(int(param.minimum) if param.minimum is not None else -1_000_000, int(param.maximum) if param.maximum is not None else 1_000_000)
+            values = self._param_values()
+            minimum = param.resolved_minimum(values)
+            maximum = param.resolved_maximum(values)
+            spin.setRange(
+                int(minimum) if minimum is not None else -1_000_000,
+                int(maximum) if maximum is not None else 1_000_000,
+            )
             spin.setSingleStep(int(param.step) if param.step else 1)
             spin.setValue(int(value))
             spin.valueChanged.connect(lambda v, pid=param.id: self._set_param(pid, int(v)))
@@ -366,9 +381,12 @@ class NodeItem(QGraphicsObject):
         if param.kind == "float":
             spin = QDoubleSpinBox()
             spin.setDecimals(3)
+            values = self._param_values()
+            minimum = param.resolved_minimum(values)
+            maximum = param.resolved_maximum(values)
             spin.setRange(
-                float(param.minimum) if param.minimum is not None else -1_000_000.0,
-                float(param.maximum) if param.maximum is not None else 1_000_000.0,
+                float(minimum) if minimum is not None else -1_000_000.0,
+                float(maximum) if maximum is not None else 1_000_000.0,
             )
             spin.setSingleStep(float(param.step) if param.step else 0.1)
             spin.setValue(float(value))
@@ -485,6 +503,9 @@ class NodeItem(QGraphicsObject):
             )
             editor.setEnabled(not selector.is_cpu())
             selector.set_multi(editor.isChecked(), seed_all=False)
+            self._multi_toggle_available[param.toggle_param] = (
+                selector.device_count() >= 2
+            )
             if selector.device_count() < 2:
                 if editor.isChecked():
                     editor.blockSignals(True)
@@ -492,7 +513,7 @@ class NodeItem(QGraphicsObject):
                     editor.blockSignals(False)
                     self.node.parameters[param.toggle_param] = False
                     selector.set_multi(False, seed_all=False)
-                editor.setVisible(False)
+                self._apply_param_visibility(param.toggle_param)
         self._relayout()
 
     def _on_multi_toggled(self, checked: bool, selector: GpuSelector) -> None:
@@ -511,7 +532,7 @@ class NodeItem(QGraphicsObject):
             allowed = [stored for _, stored in choices]
             current = prospective.get(param.id)
             if allowed and current not in allowed:
-                default = str(param.default)
+                default = str(param.resolved_default(prospective))
                 chosen = default if default in allowed else allowed[0]
                 updates[param.id] = chosen
                 prospective[param.id] = chosen
@@ -521,28 +542,96 @@ class NodeItem(QGraphicsObject):
         for source in self._params:
             if not any(source.id in param.depends_on for param in self._params):
                 continue
-            updates = self._dependent_updates(source.id, self._value(source))
-            for param_id, value in updates.items():
-                self.node.parameters[param_id] = value
             self._refresh_dependents(source.id)
+        self._relayout()
 
-    def _refresh_dependents(self, param_id: str) -> None:
-        for param in self._params:
-            if param_id not in param.depends_on:
-                continue
-            combo = self._param_editors.get(param.id)
-            if not isinstance(combo, QComboBox):
-                continue
+    def _refresh_param_ui(self, param_id: str) -> None:
+        param = next((item for item in self._params if item.id == param_id), None)
+        if param is None:
+            return
+        values = self._param_values()
+        editor = self._param_editors.get(param.id)
+        if isinstance(editor, QComboBox):
+            if editor.view().isVisible():
+                # Rebuilding a model under an open native popup can delete the
+                # popup before Qt tears it down. The next rebuild will refresh.
+                return
+            choices = param.resolved_choices(values)
             current = self.node.parameters.get(param.id, self._value(param))
-            choices = param.resolved_choices(self._param_values())
-            combo.blockSignals(True)
-            combo.clear()
+            allowed = [stored for _label, stored in choices]
+            if allowed and current not in allowed:
+                default = str(param.resolved_default(values))
+                current = default if default in allowed else allowed[0]
+                self.node.parameters[param.id] = current
+            editor.blockSignals(True)
+            editor.clear()
             for index, (label, stored) in enumerate(choices):
                 display = node_text.translate(label)
-                combo.addItem(display, stored)
-                combo.setItemData(index, display, Qt.ItemDataRole.ToolTipRole)
-            combo.setCurrentIndex(max(combo.findData(current), 0))
-            combo.blockSignals(False)
+                editor.addItem(display, stored)
+                editor.setItemData(index, display, Qt.ItemDataRole.ToolTipRole)
+            editor.setCurrentIndex(max(editor.findData(current), 0))
+            editor.blockSignals(False)
+        elif isinstance(editor, (QSpinBox, QDoubleSpinBox)):
+            minimum = param.resolved_minimum(values)
+            maximum = param.resolved_maximum(values)
+            low = float(minimum) if minimum is not None else -1_000_000.0
+            high = float(maximum) if maximum is not None else 1_000_000.0
+            current_value = editor.value()
+            clamped = max(low, min(high, current_value))
+            editor.blockSignals(True)
+            editor.setRange(low, high)
+            editor.setValue(clamped)
+            editor.blockSignals(False)
+            if clamped != current_value:
+                self.node.parameters[param.id] = (
+                    int(clamped)
+                    if param.kind == "int"
+                    else float(clamped)
+                )
+        label = self._param_labels.get(param.id)
+        if label is not None:
+            label.setText(node_text.translate(param.resolved_label(values)))
+        self._apply_param_visibility(param.id)
+
+    def _refresh_dependents(self, param_id: str) -> None:
+        """Refresh choices, ranges, labels and visibility after a dependency."""
+        for param in self._params:
+            if param_id in param.depends_on:
+                self._refresh_param_ui(param.id)
+
+    def refresh_dynamic_ui(self) -> bool:
+        """Refresh runtime-dependent choices after hardware capability discovery."""
+        before = dict(self.node.parameters)
+        for param in self._params:
+            self._refresh_param_ui(param.id)
+        self._store_variant_parameters()
+        self._apply_command_mode()
+        return before != self.node.parameters
+
+    def _param_visible(self, param: ParamDef) -> bool:
+        values = self._param_values()
+        visible = param.is_visible(values)
+        if param.id == "template":
+            mode = self.definition.param("template_mode", self.node.variant)
+            visible = bool(self._value(mode)) if mode is not None else visible
+        if param.id in self._multi_toggle_available:
+            visible = visible and self._multi_toggle_available[param.id]
+        return visible
+
+    def _apply_param_visibility(self, param_id: str) -> None:
+        param = next((item for item in self._params if item.id == param_id), None)
+        if param is None:
+            return
+        visible = self._param_visible(param)
+        for widget in self._param_rows.get(param.id, ()):
+            widget.setVisible(visible)
+        editor = self._param_editors.get(param.id)
+        if editor is not None and not visible and editor.hasFocus():
+            editor.clearFocus()
+
+    def _apply_all_visibility(self) -> None:
+        for param in self._params:
+            self._apply_param_visibility(param.id)
 
     def _store_variant_parameters(self) -> None:
         interface_id = self.interface.id
@@ -558,10 +647,10 @@ class NodeItem(QGraphicsObject):
             self.node.parameters[dependent_id] = dependent_value
         if param_id == "template_mode" and value:
             self._prefill_template()
+        self._refresh_dependents(param_id)
         self._store_variant_parameters()
         self.canvas.on_node_parameters_changed(self.node.id)
         self._apply_command_mode()
-        self._refresh_dependents(param_id)
         if self._info_panel is not None:
             self._info_panel.on_parameters_changed(param_id)
 
@@ -591,39 +680,27 @@ class NodeItem(QGraphicsObject):
 
     def _apply_command_mode(self) -> None:
         mode = self.definition.param("template_mode", self.node.variant)
-        if mode is None:
-            return
-        active = bool(self._value(mode))
-        keep = {"template_mode", *self.definition.template_active_params}
-        for param_id, editor in self._param_editors.items():
-            if param_id == "template":
-                enabled = active
-            elif active:
-                enabled = param_id in keep
-            else:
-                enabled = True
-            editor.setEnabled(enabled)
-            if not enabled and editor.hasFocus():
-                editor.clearFocus()
-            label = self._param_labels.get(param_id)
-            if label is not None:
-                label.setEnabled(enabled)
-                color = theme.TEXT_MUTED if enabled else theme.DISABLED_TEXT
-                label.setStyleSheet(
-                    f"color:{color}; font-size:11px; background:transparent;"
-                )
-        self._set_template_visible(active)
-
-    def _set_template_visible(self, visible: bool) -> None:
-        if self._template_shown == visible:
-            return
-        self._template_shown = visible
-        for widget in (
-            self._param_labels.get("template"),
-            self._param_editors.get("template"),
-        ):
-            if widget is not None:
-                widget.setVisible(visible)
+        if mode is not None:
+            active = bool(self._value(mode))
+            keep = {"template_mode", *self.definition.template_active_params}
+            for param_id, editor in self._param_editors.items():
+                if param_id == "template":
+                    enabled = active
+                elif active:
+                    enabled = param_id in keep
+                else:
+                    enabled = True
+                editor.setEnabled(enabled)
+                if not enabled and editor.hasFocus():
+                    editor.clearFocus()
+                label = self._param_labels.get(param_id)
+                if label is not None:
+                    label.setEnabled(enabled)
+                    color = theme.TEXT_MUTED if enabled else theme.DISABLED_TEXT
+                    label.setStyleSheet(
+                        f"color:{color}; font-size:11px; background:transparent;"
+                    )
+        self._apply_all_visibility()
         self._relayout()
 
     def param_editor(self, param_id: str) -> QWidget | None:

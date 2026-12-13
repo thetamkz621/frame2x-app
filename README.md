@@ -18,7 +18,8 @@ RIFE 插帧、Real-CUGAN 超分和视频/图片输出等节点组成，可编辑
 - 参数校验与输入约束统一由节点定义、图校验和 GUI 共用；隐藏连接可查看原因、恢复或删除。
 - 运行支持跳过选中节点、取消中间状态、重试失败分支及可选重跑上游；运行期间画布只读，执行历史可恢复为新的工作流副本。
 - 历史节点可以固定某次运行的类型化产物作为只读来源，不重新执行记录中的上游。
-- 视频拆分同时输出帧序列和独立音轨；视频编码可直接接收帧序列或视频，并默认直接复制音轨。
+- 视频拆分同时输出帧序列和独立音轨，支持 PNG/JPEG/WebP 和图像质量控制。
+- 视频编码可接收帧序列或视频，支持 H.264/HEVC/AV1 软件编码，以及可选的 NVENC/QSV/AMF 硬件编码；提供 CRF/恒定质量、VBR、CBR、软件编码器双遍 VBR、平均/最大码率和码率控制缓冲区，以及按编码器动态显示的 Tune 菜单、H.264 10-bit/可用 4:2:2 格式、MP4/MKV/MOV/WebM 和 copy/AAC/Opus/FLAC/无音轨输出。
 - 可从磁盘载入已有帧序列；也可导入单图、跨目录有序图片队列或目录中的全部图片，交给 Real-CUGAN 独立超分。
 - 超分节点还包括 Real-ESRGAN、RealSR、SRMD 和 waifu2x；插帧节点还包括 CAIN、DAIN 和 IFRNet。
 - VFR 视频默认按标称帧率转为 CFR 以保持时长和音画同步，也可选择保留平均帧率或拒绝。
@@ -38,6 +39,7 @@ RIFE 插帧、Real-CUGAN 超分和视频/图片输出等节点组成，可编辑
 - FFmpeg / FFprobe
 - RIFE、Real-CUGAN、Real-ESRGAN、RealSR、SRMD、waifu2x、CAIN、DAIN、IFRNet 及对应模型
 - Vulkan 驱动；无独立 GPU 时可使用 CPU Vulkan，速度较慢
+- 硬件编码为可选项，需要对应显卡驱动和包含 NVENC/QSV/AMF 的 FFmpeg 构建
 
 ## 安装
 
@@ -108,7 +110,10 @@ frame2x-run      # 无界面运行工作流
 编码节点默认输出到 `outputs/encoded.mp4`。相对路径相对于工作区解析。
 
 「视频拆分」输出帧序列和音频两个端口。将音频输出接到编码节点的「音频输入」后，
-编码默认使用 `copy` 复用音轨；也可改为 AAC 重编码。
+编码默认使用 `copy` 复用音轨；也可按目标封装改为 AAC、Opus、FLAC 或丢弃音轨。
+视频编码默认使用 `libx264`。软件编码器包括 `libx264`、`libx265` 和 `libsvtav1`；
+硬件编码器只有在启动探测确认当前机器可用后才会出现在列表中。硬件质量参数按后端显示为
+NVENC CQ、QSV ICQ 或 AMF QVBR，不与软件 CRF 混淆。
 
 拆分和编码节点都可以打开「使用命令模板」，用 `{video}`、`{frames}`、`{audio}`、
 `{output}` 等路径变量自行拼出完整的 FFmpeg 命令；每行一条命令，不经过 shell。

@@ -314,9 +314,18 @@ class FFmpegProgress:
     def is_progress_line(cls, line: str) -> bool:
         return bool(cls._LINE_RE.match(line))
 
-    def __init__(self, ctx: ExecutionContext, total_frames: int | None) -> None:
+    def __init__(
+        self,
+        ctx: ExecutionContext,
+        total_frames: int | None,
+        *,
+        base: float = 0.0,
+        span: float = 1.0,
+    ) -> None:
         self.ctx = ctx
         self.total = int(total_frames) if total_frames else 0
+        self.base = max(0.0, min(1.0, float(base)))
+        self.span = max(0.0, min(1.0 - self.base, float(span)))
 
     def __call__(self, line: str) -> None:
         if not self.total or not line.startswith("frame="):
@@ -325,4 +334,4 @@ class FFmpegProgress:
             frame = int(line.split("=", 1)[1].strip())
         except (ValueError, IndexError):
             return
-        self.ctx.progress(min(1.0, frame / self.total))
+        self.ctx.progress(min(1.0, self.base + self.span * frame / self.total))

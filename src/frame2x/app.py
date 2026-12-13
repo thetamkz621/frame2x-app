@@ -11,6 +11,31 @@ from .vulkan import PROBE_FLAG
 _WINDOWS_APP_ID = "frame2x.frame2x-app"
 
 
+def _detach_gui_stdio() -> None:
+    """Disconnect the GUI process from inherited terminal streams.
+
+    Hardware probes and Qt diagnostics are handled by the application log and
+    captured subprocess pipes. Keeping terminal descriptors would let a
+    background launch receive SIGTTOU/SIGTTIN as soon as a dependency writes
+    to the controlling TTY.
+    """
+    try:
+        devnull = os.open(os.devnull, os.O_RDWR)
+    except OSError:
+        return
+    try:
+        for descriptor in (0, 1, 2):
+            try:
+                os.dup2(devnull, descriptor)
+            except OSError:
+                continue
+    finally:
+        try:
+            os.close(devnull)
+        except OSError:
+            pass
+
+
 def _set_windows_app_id() -> None:
     """Ensure Windows taskbar groups and pins the app under its own identity."""
     if os.name != "nt":
@@ -27,6 +52,8 @@ def main(argv: list[str] | None = None) -> int:
         from .vulkan import _main as probe_vulkan_main
 
         return probe_vulkan_main()
+
+    _detach_gui_stdio()
 
     from pathlib import Path
 

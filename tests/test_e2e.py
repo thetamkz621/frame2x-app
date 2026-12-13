@@ -506,3 +506,370 @@ def test_template_mode_runs_user_commands(tmp_path):
     assert second.state == "succeeded"
     assert second.records[ids[1]].state is not NodeState.CACHED
 
+
+
+def test_split_webp_uses_requested_quality(tmp_path):
+    if tools.binary_path("ffmpeg") is None:
+        pytest.skip("FFmpeg not available")
+    ffmpeg = tools.require_binary("ffmpeg", "FFmpeg")
+    source = tmp_path / "webp-source.mp4"
+    _make_source(ffmpeg, source)
+    output = tmp_path / "webp-output.mp4"
+    graph, ids = _split_encode_workflow(source, output)
+    graph.nodes[ids[1]].parameters.update(
+        {
+            "format": "webp",
+            "image_quality": 72,
+            "start": 0.1,
+            "duration": 0.5,
+        }
+    )
+    graph.edges.append(Edge(ids[1], "audio", ids[2], "audio"))
+
+    report = Scheduler(registry=REGISTRY, workspace=tmp_path / "ws-webp").run(graph)
+
+    assert report.state == "succeeded", report.error
+    frames = report.records[ids[1]].outputs["frames"]
+    assert isinstance(frames, FrameSequence)
+    assert frames.frame_count > 0
+    assert frames.fps == pytest.approx(8.0)
+    assert all(path.suffix == ".webp" for path in frames.frame_paths())
+
+
+def test_encode_av1_webm_with_opus(tmp_path):
+    if tools.binary_path("ffmpeg") is None:
+        pytest.skip("FFmpeg not available")
+    ffmpeg = tools.require_binary("ffmpeg", "FFmpeg")
+    source = tmp_path / "av1-source.mp4"
+    _make_source(ffmpeg, source)
+    output = tmp_path / "av1-output.webm"
+    graph, ids = _split_encode_workflow(source, output)
+    graph.nodes[ids[2]].parameters.update(
+        {
+            "codec": "libsvtav1",
+            "preset": "12",
+            "rate_mode": "bitrate",
+            "bitrate_kbps": 300,
+            "pixel_format": "yuv420p",
+            "audio_mode": "opus",
+            "audio_bitrate": 96,
+        }
+    )
+    graph.edges.append(Edge(ids[1], "audio", ids[2], "audio"))
+
+    report = Scheduler(registry=REGISTRY, workspace=tmp_path / "ws-av1").run(graph)
+
+    assert report.state == "succeeded", report.error
+    info = tools.probe_video(output)
+    assert info["codec"] == "av1"
+    assert info["audio_codec"] == "opus"
+
+
+def test_encode_hevc_mkv_with_flac(tmp_path):
+    if tools.binary_path("ffmpeg") is None:
+        pytest.skip("FFmpeg not available")
+    ffmpeg = tools.require_binary("ffmpeg", "FFmpeg")
+    source = tmp_path / "hevc-source.mp4"
+    _make_source(ffmpeg, source)
+    output = tmp_path / "hevc-output.mkv"
+    graph, ids = _split_encode_workflow(source, output)
+    graph.nodes[ids[2]].parameters.update(
+        {
+            "codec": "libx265",
+            "preset": "ultrafast",
+            "crf": 30,
+            "pixel_format": "yuv420p",
+            "audio_mode": "flac",
+        }
+    )
+    graph.edges.append(Edge(ids[1], "audio", ids[2], "audio"))
+
+    report = Scheduler(registry=REGISTRY, workspace=tmp_path / "ws-hevc").run(graph)
+
+    assert report.state == "succeeded", report.error
+    info = tools.probe_video(output)
+    assert info["codec"] == "hevc"
+    assert info["audio_codec"] == "flac"
+
+
+def test_direct_video_template_mode(tmp_path):
+    if tools.binary_path("ffmpeg") is None:
+        pytest.skip("FFmpeg not available")
+    ffmpeg = tools.require_binary("ffmpeg", "FFmpeg")
+    source = tmp_path / "template-source.mp4"
+    _make_source(ffmpeg, source)
+    output = tmp_path / "template-output.mp4"
+
+    graph = WorkflowGraph()
+    source_node = graph.add_node("video_source", node_id="source")
+    encode = graph.add_node("encode_video", node_id="encode")
+    encode.variant = "video"
+    encode.parameters = REGISTRY.default_parameters(
+        REGISTRY.require("encode_video"), "video"
+    )
+    source_node.parameters["path"] = str(source)
+    encode.parameters.update(
+        {
+            "output": str(output),
+            "template_mode": True,
+            "template": (
+                "{ffmpeg} -hide_banner -loglevel error -y -i {video} "
+                "-map 0:v:0 -map 0:a:0? -c:v libx264 -preset ultrafast "
+                "-c:a aac {output}"
+            ),
+        }
+    )
+    graph.connect(source_node.id, "video", encode.id, "video", REGISTRY)
+
+    report = Scheduler(registry=REGISTRY, workspace=tmp_path / "ws-template").run(graph)
+
+    assert report.state == "succeeded", report.error
+    info = tools.probe_video(output)
+    assert info["codec"] == "h264"
+    assert info["has_audio"]
+
+
+def test_available_hardware_encoder_smoke(tmp_path):
+    if tools.binary_path("ffmpeg") is None:
+        pytest.skip("FFmpeg not available")
+    capabilities = tools.probe_hardware_capabilities()
+    if not capabilities.encoders:
+        pytest.skip("No usable hardware video encoder")
+    ffmpeg = tools.require_binary("ffmpeg", "FFmpeg")
+    source = tmp_path / "hardware-source.mp4"
+    _make_source(ffmpeg, source)
+    encoder = next(iter(capabilities.encoders))
+    output = tmp_path / "hardware-output.mp4"
+    graph, ids = _split_encode_workflow(source, output)
+    graph.nodes[ids[2]].parameters.update(
+        {
+            "codec": encoder,
+            "preset": "medium",
+            "rate_mode": "quality",
+            "pixel_format": "yuv420p",
+            "audio_mode": "none",
+        }
+    )
+
+    report = Scheduler(registry=REGISTRY, workspace=tmp_path / "ws-hw-enc").run(graph)
+
+    assert report.state == "succeeded", report.error
+    assert tools.probe_video(output)["frame_count"] > 0
+
+
+def test_encode_two_pass_vbr(tmp_path):
+    if tools.binary_path("ffmpeg") is None:
+        pytest.skip("FFmpeg not available")
+    ffmpeg = tools.require_binary("ffmpeg", "FFmpeg")
+    source = tmp_path / "two-pass-source.mp4"
+    _make_source(ffmpeg, source)
+    output = tmp_path / "two-pass-output.mp4"
+    graph, ids = _split_encode_workflow(source, output)
+    graph.nodes[ids[2]].parameters.update(
+        {
+            "codec": "libx264",
+            "preset": "ultrafast",
+            "rate_mode": "two_pass",
+            "bitrate_kbps": 500,
+            "max_bitrate_kbps": 800,
+            "buffer_kbps": 1200,
+            "audio_mode": "none",
+        }
+    )
+
+    report = Scheduler(registry=REGISTRY, workspace=tmp_path / "ws-two-pass").run(graph)
+
+    assert report.state == "succeeded", report.error
+    info = tools.probe_video(output)
+    assert info["codec"] == "h264"
+    assert info["frame_count"] == 6
+
+
+def test_encode_software_cbr(tmp_path):
+    if tools.binary_path("ffmpeg") is None:
+        pytest.skip("FFmpeg not available")
+    ffmpeg = tools.require_binary("ffmpeg", "FFmpeg")
+    source = tmp_path / "cbr-source.mp4"
+    _make_source(ffmpeg, source)
+    output = tmp_path / "cbr-output.mp4"
+    graph, ids = _split_encode_workflow(source, output)
+    graph.nodes[ids[2]].parameters.update(
+        {
+            "codec": "libx264",
+            "preset": "ultrafast",
+            "rate_mode": "cbr",
+            "bitrate_kbps": 600,
+            "buffer_kbps": 1200,
+            "audio_mode": "none",
+        }
+    )
+
+    report = Scheduler(registry=REGISTRY, workspace=tmp_path / "ws-cbr").run(graph)
+
+    assert report.state == "succeeded", report.error
+    assert tools.probe_video(output)["frame_count"] == 6
+
+
+def test_encode_svt_av1_cbr(tmp_path):
+    if tools.binary_path("ffmpeg") is None:
+        pytest.skip("FFmpeg not available")
+    ffmpeg = tools.require_binary("ffmpeg", "FFmpeg")
+    source = tmp_path / "svt-cbr-source.mp4"
+    _make_source(ffmpeg, source)
+    output = tmp_path / "svt-cbr-output.mp4"
+    graph, ids = _split_encode_workflow(source, output)
+    graph.nodes[ids[2]].parameters.update(
+        {
+            "codec": "libsvtav1",
+            "preset": "12",
+            "rate_mode": "cbr",
+            "bitrate_kbps": 350,
+            "buffer_kbps": 700,
+            "audio_mode": "none",
+        }
+    )
+
+    report = Scheduler(registry=REGISTRY, workspace=tmp_path / "ws-svt-cbr").run(graph)
+
+    assert report.state == "succeeded", report.error
+    assert tools.probe_video(output)["codec"] == "av1"
+
+
+def test_encode_x265_two_pass_vbr(tmp_path):
+    if tools.binary_path("ffmpeg") is None:
+        pytest.skip("FFmpeg not available")
+    ffmpeg = tools.require_binary("ffmpeg", "FFmpeg")
+    source = tmp_path / "x265-two-pass-source.mp4"
+    _make_source(ffmpeg, source)
+    output = tmp_path / "x265-two-pass-output.mkv"
+    graph, ids = _split_encode_workflow(source, output)
+    graph.nodes[ids[2]].parameters.update(
+        {
+            "codec": "libx265",
+            "preset": "ultrafast",
+            "rate_mode": "two_pass",
+            "bitrate_kbps": 450,
+            "max_bitrate_kbps": 700,
+            "buffer_kbps": 1000,
+            "audio_mode": "none",
+        }
+    )
+
+    report = Scheduler(registry=REGISTRY, workspace=tmp_path / "ws-x265-two-pass").run(graph)
+
+    assert report.state == "succeeded", report.error
+    assert tools.probe_video(output)["codec"] == "hevc"
+
+
+def test_encode_svt_av1_two_pass_vbr(tmp_path):
+    if tools.binary_path("ffmpeg") is None:
+        pytest.skip("FFmpeg not available")
+    ffmpeg = tools.require_binary("ffmpeg", "FFmpeg")
+    source = tmp_path / "svt-two-pass-source.mp4"
+    _make_source(ffmpeg, source)
+    output = tmp_path / "svt-two-pass-output.mp4"
+    graph, ids = _split_encode_workflow(source, output)
+    graph.nodes[ids[2]].parameters.update(
+        {
+            "codec": "libsvtav1",
+            "preset": "12",
+            "rate_mode": "two_pass",
+            "bitrate_kbps": 350,
+            "max_bitrate_kbps": 600,
+            "buffer_kbps": 900,
+            "audio_mode": "none",
+        }
+    )
+
+    report = Scheduler(registry=REGISTRY, workspace=tmp_path / "ws-svt-two-pass").run(graph)
+
+    assert report.state == "succeeded", report.error
+    assert tools.probe_video(output)["codec"] == "av1"
+
+
+def test_direct_video_two_pass_vbr(tmp_path):
+    if tools.binary_path("ffmpeg") is None:
+        pytest.skip("FFmpeg not available")
+    ffmpeg = tools.require_binary("ffmpeg", "FFmpeg")
+    source = tmp_path / "direct-two-pass-source.mp4"
+    _make_source(ffmpeg, source)
+    output = tmp_path / "direct-two-pass-output.mp4"
+
+    graph = WorkflowGraph()
+    source_node = graph.add_node("video_source", node_id="source")
+    encode = graph.add_node("encode_video", node_id="encode")
+    encode.variant = "video"
+    encode.parameters = REGISTRY.default_parameters(
+        REGISTRY.require("encode_video"), "video"
+    )
+    source_node.parameters["path"] = str(source)
+    encode.parameters.update(
+        {
+            "output": str(output),
+            "codec": "libx264",
+            "preset": "ultrafast",
+            "rate_mode": "two_pass",
+            "bitrate_kbps": 450,
+            "max_bitrate_kbps": 700,
+            "buffer_kbps": 1000,
+            "audio_mode": "none",
+        }
+    )
+    graph.connect(source_node.id, "video", encode.id, "video", REGISTRY)
+
+    report = Scheduler(registry=REGISTRY, workspace=tmp_path / "ws-direct-2p").run(graph)
+
+    assert report.state == "succeeded", report.error
+    assert tools.probe_video(output)["codec"] == "h264"
+
+
+@pytest.mark.parametrize(
+    ("pixel_format", "expected_pix_fmt"),
+    [
+        ("yuv420p10le", "yuv420p10le"),
+        ("yuv422p10le", "yuv422p10le"),
+    ],
+)
+def test_x264_high_bit_depth_and_422_output(tmp_path, pixel_format, expected_pix_fmt):
+    if tools.binary_path("ffmpeg") is None or tools.binary_path("ffprobe") is None:
+        pytest.skip("FFmpeg/FFprobe not available")
+    ffmpeg = tools.require_binary("ffmpeg", "FFmpeg")
+    ffprobe = tools.require_binary("ffprobe", "FFprobe")
+    source = tmp_path / f"{pixel_format}-source.mp4"
+    _make_source(ffmpeg, source)
+    output = tmp_path / f"{pixel_format}-output.mkv"
+    graph, ids = _split_encode_workflow(source, output)
+    graph.nodes[ids[2]].parameters.update(
+        {
+            "codec": "libx264",
+            "preset": "ultrafast",
+            "rate_mode": "quality",
+            "crf": 24,
+            "pixel_format": pixel_format,
+            "audio_mode": "none",
+        }
+    )
+
+    report = Scheduler(
+        registry=REGISTRY, workspace=tmp_path / f"ws-{pixel_format}"
+    ).run(graph)
+
+    assert report.state == "succeeded", report.error
+    info = subprocess.run(
+        [
+            str(ffprobe),
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "stream=pix_fmt",
+            "-of",
+            "default=nw=1:nk=1",
+            str(output),
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    assert info == expected_pix_fmt

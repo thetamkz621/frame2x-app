@@ -86,6 +86,10 @@ ChoicePairs = tuple[tuple[str, str], ...]
 # depend on another one, such as scale and denoise on the selected model.
 ChoiceSource = ChoicePairs | Callable[[dict[str, Any] | None], ChoicePairs]
 ParamValidator = Callable[[Any, dict[str, Any]], str | None]
+ParamVisibility = Callable[[dict[str, Any]], bool]
+ParamLabelSource = Callable[[dict[str, Any]], str]
+ParamNumberSource = Callable[[dict[str, Any]], float]
+ParamDefaultSource = Callable[[dict[str, Any]], Any]
 
 
 @dataclass(frozen=True)
@@ -127,6 +131,38 @@ class ParamDef:
     required: bool = False
     # Optional node-specific check returning a translated error message.
     validator: ParamValidator | None = None
+    # Dynamic presentation metadata. These callbacks affect only how the
+    # parameter is edited; executors must still coerce persisted values.
+    visible_when: ParamVisibility | None = None
+    label_source: ParamLabelSource | None = None
+    minimum_source: ParamNumberSource | None = None
+    maximum_source: ParamNumberSource | None = None
+    default_source: ParamDefaultSource | None = None
+
+    def is_visible(self, parameters: dict[str, Any] | None = None) -> bool:
+        if self.visible_when is None:
+            return True
+        return bool(self.visible_when(parameters or {}))
+
+    def resolved_label(self, parameters: dict[str, Any] | None = None) -> str:
+        if self.label_source is None:
+            return self.label
+        return self.label_source(parameters or {})
+
+    def resolved_minimum(self, parameters: dict[str, Any] | None = None) -> float | None:
+        if self.minimum_source is None:
+            return self.minimum
+        return self.minimum_source(parameters or {})
+
+    def resolved_maximum(self, parameters: dict[str, Any] | None = None) -> float | None:
+        if self.maximum_source is None:
+            return self.maximum
+        return self.maximum_source(parameters or {})
+
+    def resolved_default(self, parameters: dict[str, Any] | None = None) -> Any:
+        if self.default_source is None:
+            return self.default
+        return self.default_source(parameters or {})
 
     def resolved_choices(
         self, parameters: dict[str, Any] | None = None

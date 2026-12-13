@@ -32,6 +32,7 @@ from .template import TemplateError, render_commands
 # also usable as an input for common output containers.
 _MP4_AUDIO_CODECS = {"aac", "alac", "mp3"}
 _VFR_POLICIES = {"cfr", "passthrough", "reject"}
+_IMAGE_FORMATS = {"png", "jpg", "jpeg", "webp"}
 
 
 def _frame_rate_policy(video: VideoData, policy: str) -> tuple[float, str]:
@@ -69,9 +70,47 @@ def _expected_frames(video: VideoData, start: float, duration: float, fps: float
     return round(span * fps) if span else video.frame_count
 
 
+def _normalise_format(value: object) -> str:
+    image_format = str(value or "png").lower()
+    if image_format == "jpeg":
+        image_format = "jpg"
+    if image_format not in _IMAGE_FORMATS:
+        raise ExecutionError(tr("未知的图像格式: {}", image_format))
+    return image_format
+
+
+def _quality_visible(parameters: dict) -> bool:
+    return str(parameters.get("format") or "png").lower() in {
+        "jpg",
+        "jpeg",
+        "webp",
+    }
+
+
+def _image_quality(parameters: dict) -> int:
+    try:
+        quality = int(float(str(parameters.get("image_quality", 100))))
+    except (TypeError, ValueError):
+        quality = 100
+    return max(1, min(100, quality))
+
+
+def _image_codec_args(image_format: str, quality: int) -> list[str]:
+    if image_format == "jpg":
+        # FFmpeg's JPEG qscale is inverse: 2 is highest quality, 31 lowest.
+        qscale = round(31 - 29 * (quality - 1) / 99)
+        return ["-q:v", str(max(2, min(31, qscale)))]
+    if image_format == "webp":
+        # Without an explicit encoder, the WebP muxer selects libwebp_anim and
+        # writes one animated file instead of the requested numbered sequence.
+        return ["-c:v", "libwebp", "-quality", str(quality)]
+    return []
+
+
 def default_template(parameters: dict, _connected: set[str]) -> str:
     """Starter command for template mode; paths stay as placeholders."""
-    image_format = as_str(parameters.get("format"), "png").lower()
+    image_format = _normalise_format(parameters.get("format"))
+    quality = _image_quality(parameters)
     start = max(0.0, as_float(parameters.get("start"), 0.0))
     duration = max(0.0, as_float(parameters.get("duration"), 0.0))
     frames = [
@@ -92,8 +131,7 @@ def default_template(parameters: dict, _connected: set[str]) -> str:
     if duration > 0:
         frames += ["-t", f"{duration:.6f}"]
     frames += ["-fps_mode", "passthrough", "-start_number", "1"]
-    if image_format in {"jpg", "jpeg"}:
-        frames += ["-q:v", "2"]
+    frames += _image_codec_args(image_format, quality)
     frames += ["{frames_pattern}"]
 
     audio = [
@@ -121,14 +159,24 @@ class VideoSplitExecutor(NodeExecutor):
     def run(self, node, parameters: dict, inputs: dict, ctx: ExecutionContext) -> dict:
         video: VideoData = inputs["video"]
         ffmpeg = tools.require_binary("ffmpeg", "FFmpeg")
-        image_format = as_str(parameters.get("format"), "png").lower()
+        image_format = _normalise_format(parameters.get("format"))
+        quality = _image_quality(parameters)
         start = max(0.0, as_float(parameters.get("start"), 0.0))
         duration = max(0.0, as_float(parameters.get("duration"), 0.0))
         if parameters.get("template_mode"):
             fps = video.fps or 24.0
             return self._run_template(
-                video, parameters, ctx, ffmpeg, image_format, start, duration, fps
+                video,
+                parameters,
+                ctx,
+                ffmpeg,
+                image_format,
+                quality,
+                start,
+                duration,
+                fps,
             )
+
         requested_policy = as_str(parameters.get("vfr_policy"), "cfr").lower()
         fps, fps_mode = _frame_rate_policy(video, requested_policy)
         if video.is_vfr:
@@ -152,23 +200,15 @@ class VideoSplitExecutor(NodeExecutor):
 
         output_dir = ctx.fresh_dir("frames")
         pattern = f"frame_%08d.{image_format}"
-        cmd = [
-            str(ffmpeg),
-            *ffmpeg_common(ctx),
-            "-y",
-            "-ss",
-            f"{start:.6f}",
-            "-i",
-            str(video.path),
-        ]
+        cmd = [str(ffmpeg), *ffmpeg_common(ctx), "-y"]
+        cmd += ["-ss", f"{start:.6f}", "-i", str(video.path)]
         if duration > 0:
             cmd += ["-t", f"{duration:.6f}"]
         cmd += ["-fps_mode", fps_mode]
         if fps_mode == "cfr":
             cmd += ["-r", f"{fps:.8f}"]
         cmd += ["-start_number", "1"]
-        if image_format in {"jpg", "jpeg"}:
-            cmd += ["-q:v", "2"]
+        cmd += _image_codec_args(image_format, quality)
         cmd += [str(output_dir / pattern)]
 
         expected = _expected_frames(video, start, duration, fps)
@@ -194,6 +234,8 @@ class VideoSplitExecutor(NodeExecutor):
             )
 
         frames = scan_frames(output_dir, fps)
+        if frames.frame_count == 0:
+            raise ExecutionError(tr("FFmpeg 拆帧完成，但没有生成帧序列: {}", output_dir))
         ctx.log(tr("拆帧完成: {} 帧 → {}", frames.frame_count, output_dir))
         ctx.progress(0.9)
         audio = self._extract_audio(video, start, duration, ffmpeg, ctx)
@@ -207,6 +249,7 @@ class VideoSplitExecutor(NodeExecutor):
         ctx: ExecutionContext,
         ffmpeg,
         image_format: str,
+        quality: int,
         start: float,
         duration: float,
         fps: float,
@@ -231,6 +274,7 @@ class VideoSplitExecutor(NodeExecutor):
             "fps": f"{fps:.6f}",
             "start": f"{start:.6f}",
             "duration": f"{duration:.6f}",
+            "image_quality": str(quality),
         }
         ffprobe = tools.binary_path("ffprobe")
         if ffprobe is not None:
@@ -292,15 +336,8 @@ class VideoSplitExecutor(NodeExecutor):
         if audio_path.exists():
             audio_path.unlink()
 
-        cmd = [
-            str(ffmpeg),
-            *ffmpeg_common(ctx),
-            "-y",
-            "-ss",
-            f"{start:.6f}",
-            "-i",
-            str(video.path),
-        ]
+        cmd = [str(ffmpeg), *ffmpeg_common(ctx), "-y"]
+        cmd += ["-ss", f"{start:.6f}", "-i", str(video.path)]
         if duration > 0:
             cmd += ["-t", f"{duration:.6f}"]
         cmd += [
@@ -347,9 +384,45 @@ REGISTRY.register(
         ),
         sections=("main", "command"),
         params=(
-            ParamDef(id="format", label="图像格式", kind="choice", default="png", choices=choice_pairs(["png", "jpg"])),
-            ParamDef(id="start", label="起始时间 (秒)", kind="float", default=0.0, minimum=0.0, step=0.1),
-            ParamDef(id="duration", label="时长 (秒，0=全部)", kind="float", default=0.0, minimum=0.0, step=0.1),
+            ParamDef(
+                id="format",
+                label="图像格式",
+                kind="choice",
+                default="png",
+                choices=choice_pairs(
+                    [
+                        ("PNG", "png"),
+                        ("JPEG", "jpg"),
+                        ("WebP", "webp"),
+                    ]
+                ),
+            ),
+            ParamDef(
+                id="image_quality",
+                label="图像质量 (1–100)",
+                kind="int",
+                default=100,
+                minimum=1,
+                maximum=100,
+                depends_on=("format",),
+                visible_when=_quality_visible,
+            ),
+            ParamDef(
+                id="start",
+                label="起始时间 (秒)",
+                kind="float",
+                default=0.0,
+                minimum=0.0,
+                step=0.1,
+            ),
+            ParamDef(
+                id="duration",
+                label="时长 (秒，0=全部)",
+                kind="float",
+                default=0.0,
+                minimum=0.0,
+                step=0.1,
+            ),
             ParamDef(
                 id="vfr_policy",
                 label="VFR 处理",
@@ -362,7 +435,6 @@ REGISTRY.register(
                         ("拒绝 VFR", "reject"),
                     ]
                 ),
-                help="结构化模式自动处理 VFR；命令模板模式由模板自行处理时间戳。",
             ),
             ParamDef(
                 id="template_mode",
@@ -370,7 +442,7 @@ REGISTRY.register(
                 kind="bool",
                 default=False,
                 section="command",
-                help="打开后结构化参数（除图像格式）不再生效，只按模板执行。",
+                help="打开后结构化参数（图像格式与质量除外）不再生效，只按模板执行。",
             ),
             ParamDef(
                 id="template",
@@ -392,6 +464,6 @@ REGISTRY.register(
         tools=("ffmpeg", "ffprobe"),
         cacheable_when=lambda params: not params.get("template_mode"),
         template_builder=default_template,
-        template_active_params=("format",),
+        template_active_params=("format", "image_quality"),
     )
 )

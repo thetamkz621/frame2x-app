@@ -19,11 +19,13 @@ environment or saving settings.
 
 from __future__ import annotations
 
+import concurrent.futures
 import json
 import os
 import re
 import shutil
 import subprocess
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -63,6 +65,7 @@ _TOOL_LABELS = {
 }
 
 _EXE_SUFFIX = ".exe" if os.name == "nt" else ""
+_SUBPROCESS_FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 _NCNN_BINARY_SPECS = {
     "realesrgan": (
         ("realesrgan", "real-esrgan"),
@@ -109,6 +112,26 @@ _SETTINGS: Settings | None = None
 _SETTINGS_PATH: Path | None = None
 _SETTINGS_ERROR = ""
 
+# Hardware encoders are identified by their stable FFmpeg encoder names.
+# Each value lists the pixel formats that are meaningful for this codec family;
+# runtime probing still decides which formats the current GPU/driver supports.
+_HARDWARE_ENCODERS: dict[str, tuple[str, str, tuple[str, ...]]] = {
+    "h264_nvenc": ("nvidia", "h264", ("yuv420p", "p010le", "p210le")),
+    "hevc_nvenc": ("nvidia", "hevc", ("yuv420p", "p010le", "p210le")),
+    "av1_nvenc": ("nvidia", "av1", ("yuv420p", "p010le")),
+    "h264_qsv": ("intel", "h264", ("nv12",)),
+    "hevc_qsv": ("intel", "hevc", ("nv12", "p010le", "yuyv422", "y210le")),
+    "av1_qsv": ("intel", "av1", ("nv12", "p010le")),
+    "h264_amf": ("amd", "h264", ("yuv420p",)),
+    "hevc_amf": ("amd", "hevc", ("yuv420p", "p010le")),
+    "av1_amf": ("amd", "av1", ("yuv420p", "p010le")),
+}
+_HARDWARE_PROBE_LOCK = threading.Lock()
+_HARDWARE_PROBE_DONE = threading.Event()
+_HARDWARE_PROBE_RUNNING = False
+_HARDWARE_PROBED = False
+_HARDWARE_ENCODER_FORMATS: dict[str, frozenset[str]] = {}
+
 
 class ToolNotFoundError(ExecutionError):
     """Raised when an external program required by a node is unavailable."""
@@ -128,6 +151,13 @@ class ToolStatus:
     @property
     def ok(self) -> bool:
         return self.path is not None and not self.error
+
+
+@dataclass(frozen=True)
+class HardwareCapabilities:
+    """Runtime-probed hardware video encoder support."""
+
+    encoders: dict[str, frozenset[str]]
 
 
 @dataclass(frozen=True)
@@ -332,10 +362,16 @@ def require_binary(key: str, label: str) -> Path:
 
 def clear_tool_cache() -> None:
     global _SETTINGS, _SETTINGS_PATH, _SETTINGS_ERROR
+    global _HARDWARE_PROBED, _HARDWARE_PROBE_RUNNING
     _CACHE.clear()
     _SETTINGS = None
     _SETTINGS_PATH = None
     _SETTINGS_ERROR = ""
+    with _HARDWARE_PROBE_LOCK:
+        _HARDWARE_PROBED = False
+        _HARDWARE_PROBE_RUNNING = False
+        _HARDWARE_PROBE_DONE.clear()
+        _HARDWARE_ENCODER_FORMATS.clear()
 
 
 def _is_model_dir(path: Path) -> bool:
@@ -645,18 +681,190 @@ def _run_capture(cmd: list[str], timeout: float = 30.0) -> str:
     try:
         proc = subprocess.run(
             cmd,
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             check=False,
             text=True,
             encoding="utf-8",
             errors="replace",
             timeout=timeout,
+            creationflags=_SUBPROCESS_FLAGS,
         )
     except (OSError, subprocess.SubprocessError) as exc:
         raise ToolNotFoundError(tr("无法执行 {}: {}", cmd[0], exc)) from exc
     if proc.returncode != 0:
         raise RuntimeError(proc.stderr.strip() or f"{cmd[0]} exited with {proc.returncode}")
     return proc.stdout
+
+
+def _listed_codecs(ffmpeg: Path, kind: str) -> set[str]:
+    try:
+        output = _run_capture(
+            [str(ffmpeg), "-hide_banner", f"-{kind}"], timeout=15.0
+        )
+    except (RuntimeError, ToolNotFoundError):
+        return set()
+    names: set[str] = set()
+    for line in output.splitlines():
+        match = re.match(r"\s*[VAS][.A-Z]{5}\s+(\S+)\s+", line)
+        if match:
+            names.add(match.group(1))
+    return names
+
+
+def _probe_encoder(
+    ffmpeg: Path, encoder: str, pixel_format: str, quality_args: list[str]
+) -> bool:
+    vendor = _HARDWARE_ENCODERS[encoder][0]
+    command = [str(ffmpeg), "-hide_banner", "-nostdin", "-loglevel", "error"]
+    if vendor == "intel":
+        command += ["-init_hw_device", "qsv=hw"]
+    command += [
+        "-f",
+        "lavfi",
+        "-i",
+        "color=c=black:s=320x240:r=1:d=0.1",
+        "-pix_fmt",
+        pixel_format,
+    ]
+    command += ["-frames:v", "1", "-an", "-c:v", encoder, *quality_args]
+    command += ["-f", "null", "-"]
+    try:
+        result = subprocess.run(
+            command,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            check=False,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=10.0,
+            creationflags=_SUBPROCESS_FLAGS,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return result.returncode == 0
+
+
+def probe_hardware_capabilities(force: bool = False) -> HardwareCapabilities:
+    """Probe hardware video encoders with the resolved FFmpeg."""
+    global _HARDWARE_PROBED, _HARDWARE_PROBE_RUNNING
+    with _HARDWARE_PROBE_LOCK:
+        if not _HARDWARE_PROBE_RUNNING:
+            if force:
+                _HARDWARE_PROBED = False
+                _HARDWARE_PROBE_DONE.clear()
+                _HARDWARE_ENCODER_FORMATS.clear()
+            if _HARDWARE_PROBED:
+                return HardwareCapabilities(
+                    encoders=dict(_HARDWARE_ENCODER_FORMATS)
+                )
+            _HARDWARE_PROBE_RUNNING = True
+            _HARDWARE_PROBE_DONE.clear()
+            owner = True
+        else:
+            owner = False
+
+    if not owner:
+        _HARDWARE_PROBE_DONE.wait(timeout=90.0)
+        if force:
+            return probe_hardware_capabilities(force=True)
+        return hardware_capabilities()
+
+    encoder_results: dict[str, frozenset[str]] = {}
+    try:
+        ffmpeg = binary_path("ffmpeg")
+        if ffmpeg is not None:
+            encoders = _listed_codecs(ffmpeg, "encoders")
+
+            encoder_jobs: list[tuple[str, str, list[str]]] = []
+            for encoder, (vendor, _codec, pixel_formats) in _HARDWARE_ENCODERS.items():
+                if encoder not in encoders:
+                    continue
+                if vendor == "nvidia":
+                    args = ["-tune", "hq", "-rc", "vbr", "-cq", "25", "-b:v", "0"]
+                elif vendor == "intel":
+                    args = ["-global_quality", "25"]
+                else:
+                    args = ["-rc", "qvbr", "-qvbr_quality_level", "25"]
+                for pixel_format in pixel_formats:
+                    encoder_jobs.append((encoder, pixel_format, args))
+
+            found_encoders: dict[str, set[str]] = {}
+            with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+                futures = {
+                    pool.submit(_probe_encoder, ffmpeg, encoder, pixel_format, args): (
+                        encoder,
+                        pixel_format,
+                    )
+                    for encoder, pixel_format, args in encoder_jobs
+                }
+                for future, (encoder, pixel_format) in futures.items():
+                    try:
+                        ok = future.result()
+                    except concurrent.futures.CancelledError:
+                        ok = False
+                    if ok:
+                        found_encoders.setdefault(encoder, set()).add(pixel_format)
+            encoder_results = {
+                encoder: frozenset(pixel_formats)
+                for encoder, pixel_formats in found_encoders.items()
+            }
+
+    finally:
+        with _HARDWARE_PROBE_LOCK:
+            _HARDWARE_ENCODER_FORMATS.clear()
+            _HARDWARE_ENCODER_FORMATS.update(encoder_results)
+            _HARDWARE_PROBED = True
+            _HARDWARE_PROBE_RUNNING = False
+            _HARDWARE_PROBE_DONE.set()
+    return HardwareCapabilities(encoders=dict(encoder_results))
+
+
+def hardware_capabilities() -> HardwareCapabilities:
+    """Return the current snapshot without starting a hardware probe."""
+    with _HARDWARE_PROBE_LOCK:
+        return HardwareCapabilities(encoders=dict(_HARDWARE_ENCODER_FORMATS))
+
+
+def hardware_probe_complete() -> bool:
+    with _HARDWARE_PROBE_LOCK:
+        return _HARDWARE_PROBED
+
+
+def hardware_encoder_formats(encoder: str) -> frozenset[str]:
+    """Return probed pixel formats for a hardware encoder."""
+    probe_hardware_capabilities()
+    return hardware_capabilities().encoders.get(encoder, frozenset())
+
+
+def software_encoder_available(encoder: str) -> bool:
+    ffmpeg = binary_path("ffmpeg")
+    if ffmpeg is None:
+        return False
+    return encoder in _listed_codecs(ffmpeg, "encoders")
+
+
+def require_video_encoder(encoder: str) -> None:
+    """Raise a clear error if the selected video encoder is unavailable."""
+    if encoder in _HARDWARE_ENCODERS:
+        if not hardware_encoder_formats(encoder):
+            raise ToolNotFoundError(
+                tr(
+                    "{} 当前不可用。请检查显卡驱动和 FFmpeg 硬件编码支持，"
+                    "或改用软件编码器。",
+                    encoder,
+                )
+            )
+        return
+    if not software_encoder_available(encoder):
+        raise ToolNotFoundError(
+            tr(
+                "当前 FFmpeg 不包含视频编码器 {}。"
+                "请更换 FFmpeg 构建或改用其他编码器。",
+                encoder,
+            )
+        )
 
 
 def _fraction_to_float(value: str | None) -> float | None:

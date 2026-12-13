@@ -48,7 +48,7 @@ GROUP_PRESET_DIR = PRESET_DIR / "groups"
 LANGUAGE = "en"
 CATALOG_MODULE = "node_text.py"
 CORE_TABLE_MODULE = "i18n_en.py"
-CJK = re.compile(r"[\u4e00-\u9fff]")
+CJK = re.compile(r"[\u3000-\u303f\u4e00-\u9fff\uff01-\uff60]")
 # Short Chinese strings score low in difflib, so keep the cutoff modest; the
 # candidate pools only hold entries the current sources no longer produce.
 SIMILARITY = 0.5

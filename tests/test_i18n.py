@@ -123,3 +123,63 @@ def test_lrelease_command_does_not_spawn_python_when_frozen(monkeypatch):
     monkeypatch.setattr(sys, "executable", "/nonexistent/frame2x-app")
 
     assert translations._lrelease_command() is None
+
+
+def test_development_uses_fresh_cache_before_stale_packaged_qm(
+    tmp_path, monkeypatch
+):
+    from frame2x.gui import translations
+
+    i18n_dir = tmp_path / "i18n"
+    i18n_dir.mkdir()
+    source = i18n_dir / "frame2x_en.ts"
+    source.write_text("<TS/>", encoding="utf-8")
+    packaged = i18n_dir / "frame2x_en.qm"
+    packaged.write_text("old", encoding="utf-8")
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    cached = cache / "frame2x_en.qm"
+    cached.write_text("new", encoding="utf-8")
+    source.touch()
+    cached.touch()
+    packaged.touch()
+    # Force clear ordering even on filesystems with coarse timestamps.
+    source_mtime = source.stat().st_mtime
+    import os
+
+    os.utime(cached, (source_mtime + 2, source_mtime + 2))
+    os.utime(packaged, (source_mtime - 2, source_mtime - 2))
+    monkeypatch.setattr(translations, "_I18N_DIR", i18n_dir)
+    monkeypatch.setattr(translations, "is_frozen", lambda: False)
+    monkeypatch.setenv("FRAME2X_I18N_DIR", str(cache))
+
+    assert translation_path("en") == cached
+
+
+def test_stale_cache_is_recompiled_before_packaged_fallback(tmp_path, monkeypatch):
+    from frame2x.gui import translations
+
+    i18n_dir = tmp_path / "i18n"
+    i18n_dir.mkdir()
+    source = i18n_dir / "frame2x_en.ts"
+    source.write_text("<TS/>", encoding="utf-8")
+    packaged = i18n_dir / "frame2x_en.qm"
+    packaged.write_text("old", encoding="utf-8")
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    stale = cache / "frame2x_en.qm"
+    stale.write_text("stale", encoding="utf-8")
+    source.touch()
+    stale.touch()
+    import os
+
+    source_mtime = source.stat().st_mtime
+    os.utime(stale, (source_mtime - 2, source_mtime - 2))
+    fresh = tmp_path / "fresh.qm"
+    fresh.write_text("fresh", encoding="utf-8")
+    monkeypatch.setattr(translations, "_I18N_DIR", i18n_dir)
+    monkeypatch.setattr(translations, "is_frozen", lambda: False)
+    monkeypatch.setenv("FRAME2X_I18N_DIR", str(cache))
+    monkeypatch.setattr(translations, "compile_translation", lambda _code: fresh)
+
+    assert translation_path("en") == fresh

@@ -563,6 +563,16 @@ class NodeCanvas(QGraphicsView):
         self._sync_breadcrumb()
         self.viewport().update()
 
+    def refresh_runtime_choices(self) -> None:
+        """Refresh choices that depend on asynchronously probed hardware."""
+        changed: list[str] = []
+        for node_id, item in self.node_items.items():
+            if item.refresh_dynamic_ui():
+                changed.append(node_id)
+        for node_id in changed:
+            self.on_node_parameters_changed(node_id)
+        self.viewport().update()
+
     def set_graph(self, graph: WorkflowGraph) -> None:
         if not self._edit_allowed():
             return

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from frame2x.core.executor import NcnnProgress
+from frame2x.core.executor import FFmpegProgress, NcnnProgress
 
 
 class _Context:
@@ -44,3 +44,12 @@ def test_progress_stops_below_one_until_the_process_ends():
     progress("a.jpg -> out/0001.png done")
 
     assert ctx.values == [0.99]
+
+
+def test_ffmpeg_pass_weight_is_applied():
+    ctx = _Context()
+    progress = FFmpegProgress(ctx, 10, base=0.5, span=0.5)
+
+    progress("frame=5")
+
+    assert ctx.values == [pytest.approx(0.75)]

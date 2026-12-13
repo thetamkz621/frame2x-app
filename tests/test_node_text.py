@@ -15,7 +15,7 @@ from frame2x.core.registry import REGISTRY
 ROOT = Path(__file__).resolve().parents[1]
 TS_PATH = ROOT / "src" / "frame2x" / "gui" / "i18n" / "frame2x_en.ts"
 PRESET_DIR = ROOT / "presets" / "groups"
-CJK = re.compile(r"[\u4e00-\u9fff]")
+CJK = re.compile(r"[\u3000-\u303f\u4e00-\u9fff\uff01-\uff60]")
 
 
 def node_text_translations() -> dict[str, str]:

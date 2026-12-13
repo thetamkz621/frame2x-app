@@ -55,3 +55,17 @@ def test_implausibly_high_nominal_rate_falls_back_to_rounded_average():
         is_vfr=True,
     )
     assert _frame_rate_policy(video, "cfr") == (60.0, "cfr")
+
+
+def test_image_quality_maps_to_jpeg_qscale_and_webp_quality():
+    from frame2x.nodes.frame_extract import _image_codec_args
+
+    assert _image_codec_args("jpg", 100) == ["-q:v", "2"]
+    assert _image_codec_args("jpg", 1) == ["-q:v", "31"]
+    assert _image_codec_args("webp", 83) == [
+        "-c:v",
+        "libwebp",
+        "-quality",
+        "83",
+    ]
+    assert _image_codec_args("png", 83) == []

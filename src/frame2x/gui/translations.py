@@ -108,14 +108,31 @@ def compile_translation(code: str) -> Path | None:
     return target
 
 
+def _is_current(compiled: Path, source: Path) -> bool:
+    try:
+        return compiled.is_file() and compiled.stat().st_mtime >= source.stat().st_mtime
+    except OSError:
+        return False
+
+
 def translation_path(code: str) -> Path | None:
-    """Compiled resource for *code*, compiling it on first use."""
+    """Return the current compiled resource, compiling stale sources on demand."""
     if code == "zh_CN":
         return None
     packaged = _I18N_DIR / f"frame2x_{code}.qm"
+    if is_frozen() and packaged.is_file():
+        return packaged
+
+    source = source_path(code)
+    cached = i18n_cache_dir() / f"frame2x_{code}.qm"
+    if source is not None:
+        if _is_current(cached, source):
+            return cached
+        compiled = compile_translation(code)
+        if compiled is not None:
+            return compiled
     if packaged.is_file():
         return packaged
-    cached = i18n_cache_dir() / f"frame2x_{code}.qm"
     if cached.is_file():
         return cached
     return compile_translation(code)

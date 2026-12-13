@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
+    QSpinBox,
 )
 
 from frame2x import (
@@ -3868,5 +3869,162 @@ def test_hidden_edge_can_be_deleted_from_canvas(app):
         window.canvas.set_node_variant(encode.id, "frames")
         assert window.canvas.delete_connection(edge.id)
         assert window.canvas.graph.edges == []
+    finally:
+        close_window(window)
+
+
+def test_encode_dynamic_crf_range_and_av1_preset(app):
+    window = MainWindow()
+    try:
+        graph = WorkflowGraph()
+        encode = graph.add_node("encode_video", node_id="encode")
+        encode.parameters = REGISTRY.default_parameters(REGISTRY.require("encode_video"))
+        window.canvas.set_graph(graph)
+        app.processEvents()
+        item = window.canvas.node_items["encode"]
+        codec = item.param_editor("codec")
+        preset = item.param_editor("preset")
+        crf = item.param_editor("crf")
+        assert isinstance(codec, QComboBox)
+        assert isinstance(preset, QComboBox)
+        assert isinstance(crf, QSpinBox)
+
+        codec.setCurrentIndex(codec.findData("libsvtav1"))
+        app.processEvents()
+        assert item._param_labels["crf"].text() == "CRF (0–63)"
+        assert crf.maximum() == 63
+        assert [preset.itemData(index) for index in range(preset.count())] == [
+            str(index) for index in range(14)
+        ]
+        assert preset.currentData() == "8"
+
+        crf.setValue(60)
+        codec.setCurrentIndex(codec.findData("libx264"))
+        app.processEvents()
+        assert item._param_labels["crf"].text() == "CRF (0–51)"
+        assert crf.maximum() == 51
+        assert crf.value() == 51
+        assert encode.parameters["crf"] == 51
+    finally:
+        close_window(window)
+
+
+def test_encode_rate_mode_switches_quality_vbr_cbr_and_two_pass_editors(app):
+    window = MainWindow()
+    try:
+        graph = WorkflowGraph()
+        encode = graph.add_node("encode_video", node_id="encode")
+        encode.parameters = REGISTRY.default_parameters(REGISTRY.require("encode_video"))
+        window.canvas.set_graph(graph)
+        app.processEvents()
+        item = window.canvas.node_items["encode"]
+        mode = item.param_editor("rate_mode")
+        assert isinstance(mode, QComboBox)
+        assert [mode.itemData(index) for index in range(mode.count())] == [
+            "quality",
+            "bitrate",
+            "cbr",
+            "two_pass",
+        ]
+        crf = item.param_editor("crf")
+        bitrate = item.param_editor("bitrate_kbps")
+        maximum = item.param_editor("max_bitrate_kbps")
+        buffer_size = item.param_editor("buffer_kbps")
+        assert not crf.isHidden()
+        assert bitrate.isHidden()
+
+        mode.setCurrentIndex(mode.findData("bitrate"))
+        app.processEvents()
+        assert crf.isHidden()
+        assert not bitrate.isHidden()
+        assert not maximum.isHidden()
+        assert not buffer_size.isHidden()
+        assert item._param_labels["bitrate_kbps"].text() == "平均码率 (kbps)"
+
+        mode.setCurrentIndex(mode.findData("cbr"))
+        app.processEvents()
+        assert maximum.isHidden()
+        assert not buffer_size.isHidden()
+        assert item._param_labels["bitrate_kbps"].text() == "目标码率 (kbps)"
+
+        mode.setCurrentIndex(mode.findData("two_pass"))
+        app.processEvents()
+        assert not maximum.isHidden()
+        assert not buffer_size.isHidden()
+    finally:
+        close_window(window)
+
+
+def test_encode_refreshes_hardware_codec_after_probe(app, monkeypatch):
+    window = MainWindow()
+    try:
+        graph = WorkflowGraph()
+        encode = graph.add_node("encode_video", node_id="encode")
+        encode.parameters = REGISTRY.default_parameters(REGISTRY.require("encode_video"))
+        window.canvas.set_graph(graph)
+        app.processEvents()
+        monkeypatch.setattr(
+            tools,
+            "hardware_capabilities",
+            lambda: tools.HardwareCapabilities(
+                encoders={"h264_nvenc": frozenset({"yuv420p", "p010le", "p210le"})}
+            ),
+        )
+        item = window.canvas.node_items["encode"]
+        assert item.refresh_dynamic_ui() is False
+        codec = item.param_editor("codec")
+        assert isinstance(codec, QComboBox)
+        assert codec.findData("h264_nvenc") >= 0
+        codec.setCurrentIndex(codec.findData("h264_nvenc"))
+        app.processEvents()
+        assert not item.param_editor("nvenc_cq").isHidden()
+        assert item.param_editor("crf").isHidden()
+        pixel_format = item.param_editor("pixel_format")
+        assert isinstance(pixel_format, QComboBox)
+        assert [
+            pixel_format.itemData(index) for index in range(pixel_format.count())
+        ] == ["yuv420p", "p010le", "p210le"]
+        rate_mode = item.param_editor("rate_mode")
+        assert isinstance(rate_mode, QComboBox)
+        assert rate_mode.findData("two_pass") < 0
+    finally:
+        close_window(window)
+
+
+def test_encode_tune_menu_follows_encoder_support(app, monkeypatch):
+    window = MainWindow()
+    try:
+        graph = WorkflowGraph()
+        encode = graph.add_node("encode_video", node_id="encode")
+        encode.parameters = REGISTRY.default_parameters(REGISTRY.require("encode_video"))
+        window.canvas.set_graph(graph)
+        app.processEvents()
+        item = window.canvas.node_items["encode"]
+        codec = item.param_editor("codec")
+        tune = item.param_editor("tune")
+        extra = item.param_editor("extra_args")
+        assert isinstance(codec, QComboBox)
+        assert isinstance(tune, QComboBox)
+        assert not tune.isHidden()
+        assert tune.findData("animation") >= 0
+        assert extra.placeholderText() == "例如 -g 120"
+
+        codec.setCurrentIndex(codec.findData("libsvtav1"))
+        app.processEvents()
+        assert tune.isHidden()
+
+        monkeypatch.setattr(
+            tools,
+            "hardware_capabilities",
+            lambda: tools.HardwareCapabilities(
+                encoders={"h264_nvenc": frozenset({"yuv420p"})}
+            ),
+        )
+        item.refresh_dynamic_ui()
+        codec.setCurrentIndex(codec.findData("h264_nvenc"))
+        app.processEvents()
+        assert not tune.isHidden()
+        assert tune.findData("hq") >= 0
+        assert tune.findData("uhq") < 0
     finally:
         close_window(window)
