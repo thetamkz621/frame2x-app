@@ -603,6 +603,8 @@ class NodeItem(QGraphicsObject):
             else:
                 enabled = True
             editor.setEnabled(enabled)
+            if not enabled and editor.hasFocus():
+                editor.clearFocus()
             label = self._param_labels.get(param_id)
             if label is not None:
                 label.setEnabled(enabled)

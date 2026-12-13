@@ -182,15 +182,31 @@ QToolButton { padding: 5px 10px; border-radius: 4px; background: transparent; co
 QToolButton:hover { background: @surface_hover; }
 QToolButton:pressed { background: @surface_pressed; }
 QToolButton:disabled { color: @disabled_text; }
-QPlainTextEdit { background: @log_bg; color: @log_text; border: 1px solid @border; font-family: "JetBrains Mono", "Cascadia Mono", monospace; font-size: 12px; }
+QPlainTextEdit, QTextEdit {
+    background: @log_bg; color: @log_text; border: 1px solid @border; border-radius: 3px;
+    font-family: "JetBrains Mono", "Cascadia Mono", monospace; font-size: 12px;
+}
 /* Spin boxes are deliberately left to the Fusion style: a border/background
    rule on QSpinBox makes its step arrows disappear inside QGraphicsProxyWidget. */
 QLineEdit, QComboBox {
     background: @field_bg; color: @text; border: 1px solid @field_border; border-radius: 3px;
     padding: 3px 5px; selection-background-color: @selection_bg; selection-color: @selection_text;
 }
-QLineEdit:disabled, QComboBox:disabled { color: @disabled_text; background: @panel; }
-QLineEdit:focus, QComboBox:focus { border-color: @focus_border; }
+QLineEdit:focus, QLineEdit[contextMenuActive="true"],
+QComboBox:focus, QComboBox[contextMenuActive="true"],
+QPlainTextEdit:focus, QPlainTextEdit[contextMenuActive="true"],
+QTextEdit:focus, QTextEdit[contextMenuActive="true"] {
+    border-color: @focus_border;
+}
+QSpinBox[contextMenuActive="true"], QDoubleSpinBox[contextMenuActive="true"] {
+    border: 1px solid @focus_border; border-radius: 3px;
+}
+QLineEdit:disabled, QLineEdit:disabled[contextMenuActive="true"],
+QComboBox:disabled, QComboBox:disabled[contextMenuActive="true"],
+QPlainTextEdit:disabled, QPlainTextEdit:disabled[contextMenuActive="true"],
+QTextEdit:disabled, QTextEdit:disabled[contextMenuActive="true"] {
+    color: @disabled_text; background: @panel; border-color: @field_border;
+}
 QScrollArea#gpuDeviceList {
     background: @field_bg; border: 1px solid @field_border; border-radius: 3px;
 }

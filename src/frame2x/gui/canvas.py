@@ -2389,9 +2389,19 @@ class NodeCanvas(QGraphicsView):
         if source_menu is not None:
             widget.setFocus(Qt.FocusReason.MouseFocusReason)
             menu = self._top_level_input_menu(source_menu)
-            menu.exec(global_pos)
-            menu.deleteLater()
-            source_menu.deleteLater()
+            highlight_widgets = self._context_highlight_widgets(widget)
+            for target in highlight_widgets:
+                target.setProperty("contextMenuActive", True)
+                self._repolish_widget(target)
+            try:
+                menu.exec(global_pos)
+            finally:
+                for target in highlight_widgets:
+                    target.setProperty("contextMenuActive", False)
+                    self._repolish_widget(target)
+                widget.setFocus(Qt.FocusReason.OtherFocusReason)
+                menu.deleteLater()
+                source_menu.deleteLater()
             return
         forwarded = QContextMenuEvent(
             event.reason(),
@@ -2412,6 +2422,23 @@ class NodeCanvas(QGraphicsView):
         for action in source_menu.actions():
             menu.addAction(action)
         return menu
+
+    @staticmethod
+    def _repolish_widget(widget) -> None:
+        style = widget.style()
+        style.unpolish(widget)
+        style.polish(widget)
+
+    @staticmethod
+    def _context_highlight_widgets(widget) -> tuple[object, ...]:
+        widgets = [widget]
+        parent = widget.parentWidget()
+        while parent is not None:
+            if isinstance(parent, (QAbstractSpinBox, QComboBox)):
+                widgets.append(parent)
+                break
+            parent = parent.parentWidget()
+        return tuple(widgets)
 
     def contextMenuEvent(self, event) -> None:
         item = self.itemAt(event.pos())

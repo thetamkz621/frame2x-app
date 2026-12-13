@@ -428,6 +428,10 @@ def test_dark_theme_uses_light_text_on_dark_fields(app):
         assert palette.color(QPalette.ColorRole.Text).lightness() > 170
         assert palette.color(QPalette.ColorRole.ButtonText).lightness() > 170
         assert app.styleSheet() == theme.STYLESHEET
+        assert 'QPlainTextEdit[contextMenuActive="true"]' in app.styleSheet()
+        assert "QPlainTextEdit:focus" in app.styleSheet()
+        assert 'QSpinBox[contextMenuActive="true"]' in app.styleSheet()
+        assert 'QComboBox:disabled[contextMenuActive="true"]' in app.styleSheet()
         encode = next(
             n for n in window.canvas.graph.nodes.values() if n.type == "encode_video"
         )
@@ -2316,8 +2320,14 @@ def test_context_menu_on_command_template_uses_text_editor(app, monkeypatch):
 
 def test_context_menu_does_not_move_command_template_cursor(app, monkeypatch):
     class FakeMenu:
+        def __init__(self, widget):
+            self.widget = widget
+            self.context_active = False
+
         def exec(self, _position):
-            pass
+            self.context_active = bool(
+                self.widget.property("contextMenuActive")
+            )
 
         def deleteLater(self):
             pass
@@ -2334,10 +2344,11 @@ def test_context_menu_does_not_move_command_template_cursor(app, monkeypatch):
             "_standard_input_context_menu",
             lambda _widget: source_menu,
         )
+        menu = FakeMenu(editor)
         monkeypatch.setattr(
             window.canvas,
             "_top_level_input_menu",
-            lambda _source: FakeMenu(),
+            lambda _source: menu,
         )
         point = QPoint(10, 10)
         event = QContextMenuEvent(
@@ -2349,6 +2360,86 @@ def test_context_menu_does_not_move_command_template_cursor(app, monkeypatch):
         window.canvas._forward_context_menu(editor, event)
 
         assert editor.textCursor().position() == 5
+        assert menu.context_active
+        assert not editor.property("contextMenuActive")
+    finally:
+        close_window(window)
+
+
+def test_numeric_context_menu_keeps_outer_control_highlight(app, monkeypatch):
+    class FakeMenu:
+        def __init__(self, spin, line_edit):
+            self.spin = spin
+            self.line_edit = line_edit
+            self.spin_active = False
+            self.line_edit_active = False
+
+        def exec(self, _position):
+            self.spin_active = bool(self.spin.property("contextMenuActive"))
+            self.line_edit_active = bool(
+                self.line_edit.property("contextMenuActive")
+            )
+
+        def deleteLater(self):
+            pass
+
+    window = MainWindow()
+    try:
+        graph = WorkflowGraph()
+        split = graph.add_node("frame_extract", node_id="split", position=(40, 40))
+        window.canvas.set_graph(graph)
+        item = window.canvas.node_items[split.id]
+        spin = item.param_editor("start")
+        line_edit = spin.lineEdit()
+        assert line_edit is not None
+        source_menu = line_edit.createStandardContextMenu()
+        menu = FakeMenu(spin, line_edit)
+        monkeypatch.setattr(
+            window.canvas,
+            "_standard_input_context_menu",
+            lambda _widget: source_menu,
+        )
+        monkeypatch.setattr(
+            window.canvas,
+            "_top_level_input_menu",
+            lambda _source: menu,
+        )
+        point = QPoint(10, 10)
+        event = QContextMenuEvent(
+            QContextMenuEvent.Reason.Mouse,
+            point,
+            window.mapToGlobal(QPoint(10, 200)),
+        )
+
+        window.canvas._forward_context_menu(line_edit, event)
+
+        assert menu.spin_active
+        assert menu.line_edit_active
+        assert not spin.property("contextMenuActive")
+        assert not line_edit.property("contextMenuActive")
+    finally:
+        close_window(window)
+
+
+def test_command_template_clears_disabled_control_focus(app):
+    window = MainWindow()
+    try:
+        graph = WorkflowGraph()
+        split = graph.add_node("frame_extract", node_id="split", position=(40, 40))
+        window.canvas.set_graph(graph)
+        window.show()
+        app.processEvents()
+        item = window.canvas.node_items[split.id]
+        combo = item.param_editor("vfr_policy")
+        combo.setFocus()
+        app.processEvents()
+        assert combo.hasFocus()
+
+        item.param_editor("template_mode").setChecked(True)
+        app.processEvents()
+
+        assert not combo.isEnabled()
+        assert not combo.hasFocus()
     finally:
         close_window(window)
 
