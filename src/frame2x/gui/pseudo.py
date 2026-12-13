@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from PySide6.QtCore import QPointF, Qt, QTimer
+from PySide6.QtCore import QCoreApplication, QPointF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import (
     QDialog,
@@ -14,15 +14,29 @@ from PySide6.QtWidgets import (
     QGraphicsView,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
+    QMessageBox,
     QPlainTextEdit,
     QPushButton,
     QSplitter,
+    QTreeWidget,
+    QTreeWidgetItem,
     QVBoxLayout,
     QWidget,
 )
 
 from ..core.graph import GraphError, WorkflowGraph
-from ..core.pseudo import PseudoError, PseudoSnapshot
+from ..core.pseudo import (
+    PIN_ACTIVE,
+    PIN_MISSING_ARTIFACT,
+    PIN_ORPHAN,
+    PIN_SESSION,
+    PIN_UNVERIFIED,
+    PseudoError,
+    PseudoPinEntry,
+    PseudoPinStore,
+    PseudoSnapshot,
+)
 from ..core.registry import REGISTRY, NodeDefinition
 from . import node_text, theme
 from .edge_item import edge_path
@@ -441,3 +455,236 @@ class PseudoProvenanceDialog(QDialog):
                     f"{artifact.get('path', '')}"
                 )
         self.details.setPlainText("\n".join(lines))
+
+
+class PseudoPinManagerDialog(QDialog):
+    """Inspect and clean Pseudo pin owners for the current workspace."""
+
+    locate_requested = Signal(str, str, str)
+
+    def __init__(self, store: PseudoPinStore, parent=None) -> None:
+        super().__init__(parent)
+        self.store = store
+        self.entries: list[PseudoPinEntry] = []
+        self.setWindowTitle(self.tr("历史产物固定"))
+        self.resize(1100, 620)
+
+        layout = QVBoxLayout(self)
+        self.summary = QLabel("")
+        self.summary.setObjectName("hintLabel")
+        self.summary.setWordWrap(True)
+        layout.addWidget(self.summary)
+
+        filters = QHBoxLayout()
+        self.search = QLineEdit()
+        self.search.setPlaceholderText(self.tr("搜索工作流、节点或产物…"))
+        self.search.setClearButtonEnabled(True)
+        self.search.textChanged.connect(self._render)
+        filters.addWidget(self.search, 1)
+        refresh = QPushButton(self.tr("刷新"))
+        refresh.clicked.connect(self.reload)
+        filters.addWidget(refresh)
+        layout.addLayout(filters)
+
+        self.tree = QTreeWidget()
+        self.tree.setColumnCount(6)
+        self.tree.setHeaderLabels(
+            [
+                self.tr("状态"),
+                self.tr("工作流"),
+                self.tr("历史节点"),
+                self.tr("来源运行"),
+                self.tr("产物"),
+                self.tr("大小"),
+            ]
+        )
+        self.tree.setRootIsDecorated(False)
+        self.tree.setAlternatingRowColors(True)
+        self.tree.setSortingEnabled(True)
+        self.tree.currentItemChanged.connect(self._sync_buttons)
+        layout.addWidget(self.tree, 1)
+
+        buttons = QHBoxLayout()
+        self.locate_button = QPushButton(self.tr("定位节点"))
+        self.locate_button.clicked.connect(self._locate)
+        self.clear_button = QPushButton(self.tr("清理选中孤立项"))
+        self.clear_button.clicked.connect(self._clear_selected)
+        self.clear_orphans_button = QPushButton(self.tr("清理全部孤立项…"))
+        self.clear_orphans_button.clicked.connect(self._clear_orphans)
+        close = QPushButton(self.tr("关闭"))
+        close.clicked.connect(self.accept)
+        buttons.addWidget(self.locate_button)
+        buttons.addWidget(self.clear_button)
+        buttons.addWidget(self.clear_orphans_button)
+        buttons.addStretch(1)
+        buttons.addWidget(close)
+        layout.addLayout(buttons)
+        self.reload()
+
+    def reload(self) -> None:
+        self.entries = self.store.entries()
+        self._render()
+
+    @staticmethod
+    def _status_label(entry: PseudoPinEntry) -> str:
+        return {
+            PIN_ACTIVE: QCoreApplication.translate("PseudoPinManagerDialog", "活跃"),
+            PIN_SESSION: QCoreApplication.translate(
+                "PseudoPinManagerDialog", "当前会话"
+            ),
+            PIN_MISSING_ARTIFACT: QCoreApplication.translate(
+                "PseudoPinManagerDialog", "产物缺失"
+            ),
+            PIN_UNVERIFIED: QCoreApplication.translate(
+                "PseudoPinManagerDialog", "未验证"
+            ),
+            PIN_ORPHAN: QCoreApplication.translate(
+                "PseudoPinManagerDialog", "孤立"
+            ),
+        }.get(entry.status, entry.status)
+
+    @staticmethod
+    def _format_size(size: int) -> str:
+        value = float(max(0, size))
+        units = ("B", "KiB", "MiB", "GiB", "TiB")
+        for unit in units:
+            if value < 1024 or unit == units[-1]:
+                return f"{value:.1f} {unit}" if unit != "B" else f"{int(value)} B"
+            value /= 1024
+        return f"{int(size)} B"
+
+    def _visible_entries(self) -> list[PseudoPinEntry]:
+        needle = self.search.text().strip().lower()
+        if not needle:
+            return self.entries
+        result: list[PseudoPinEntry] = []
+        for entry in self.entries:
+            owner = entry.owner
+            values = (
+                self._status_label(entry),
+                owner.get("workflow_title", ""),
+                owner.get("workflow_path", ""),
+                owner.get("node_label", ""),
+                owner.get("node_id", ""),
+                owner.get("source_run_id", ""),
+                owner.get("workflow_id", ""),
+                " ".join(str(item) for item in owner.get("paths") or []),
+            )
+            if needle in "\n".join(str(value) for value in values if value).lower():
+                result.append(entry)
+        return result
+
+    def _render(self, *_args) -> None:
+        self.tree.setSortingEnabled(False)
+        self.tree.clear()
+        for entry in self._visible_entries():
+            owner = entry.owner
+            paths = [str(path) for path in owner.get("paths") or []]
+            outputs = owner.get("outputs") or []
+            if outputs:
+                output_text = ", ".join(
+                    str(item.get("port", ""))
+                    for item in outputs
+                    if isinstance(item, dict)
+                )
+            else:
+                output_text = self.tr("{} 个路径").format(len(paths))
+            item = QTreeWidgetItem(
+                [
+                    self._status_label(entry),
+                    str(owner.get("workflow_title") or owner.get("workflow_id", "")),
+                    str(owner.get("node_label") or owner.get("node_id", "")),
+                    str(owner.get("source_run_id", "")),
+                    output_text,
+                    self._format_size(entry.size),
+                ]
+            )
+            item.setData(0, Qt.ItemDataRole.UserRole, entry)
+            item.setToolTip(
+                0,
+                entry.reason or str(owner.get("workflow_path", "")),
+            )
+            item.setToolTip(4, "\n".join(paths))
+            self.tree.addTopLevelItem(item)
+        self.tree.setSortingEnabled(True)
+        orphan_count = sum(1 for entry in self.entries if entry.orphan)
+        self.summary.setText(
+            self.tr("共 {} 个固定记录 · {} 个孤立候选 · {}").format(
+                len(self.entries),
+                orphan_count,
+                self.store.path,
+            )
+        )
+        self._sync_buttons()
+
+    def _selected(self) -> PseudoPinEntry | None:
+        item = self.tree.currentItem()
+        if item is None:
+            return None
+        value = item.data(0, Qt.ItemDataRole.UserRole)
+        return value if isinstance(value, PseudoPinEntry) else None
+
+    def _sync_buttons(self, *_args) -> None:
+        entry = self._selected()
+        self.locate_button.setEnabled(
+            entry is not None
+            and entry.active
+            and (
+                (
+                    bool(entry.owner.get("workflow_path"))
+                    and Path(str(entry.owner.get("workflow_path"))).is_file()
+                )
+                or entry.owner.get("workflow_id") == self.store.workflow_id
+            )
+        )
+        self.clear_button.setEnabled(entry is not None and entry.orphan)
+        self.clear_orphans_button.setEnabled(
+            any(entry.orphan for entry in self.entries)
+        )
+
+    def _locate(self) -> None:
+        entry = self._selected()
+        if entry is None:
+            return
+        self.locate_requested.emit(
+            str(entry.owner.get("workflow_path", "")),
+            str(entry.owner.get("node_id", "")),
+            str(entry.owner.get("scope", "root")),
+        )
+        self.reload()
+
+    def _clear_selected(self) -> None:
+        entry = self._selected()
+        if entry is None or not entry.orphan:
+            return
+        answer = QMessageBox.warning(
+            self,
+            self.tr("清理孤立固定记录"),
+            self.tr(
+                "将移除该孤立固定记录。\n\n"
+                "这不会删除产物、缓存、运行目录或执行历史。是否继续？"
+            ),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer == QMessageBox.StandardButton.Yes:
+            self.store.remove_owners([entry.key])
+            self.reload()
+
+    def _clear_orphans(self) -> None:
+        keys = [entry.key for entry in self.entries if entry.orphan]
+        if not keys:
+            return
+        answer = QMessageBox.warning(
+            self,
+            self.tr("清理全部孤立固定记录"),
+            self.tr(
+                "将移除 {} 个孤立固定记录。\n\n"
+                "这不会删除产物、缓存、运行目录或执行历史。是否继续？"
+            ).format(len(keys)),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer == QMessageBox.StandardButton.Yes:
+            self.store.remove_owners(keys)
+            self.reload()

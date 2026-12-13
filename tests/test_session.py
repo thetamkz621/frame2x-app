@@ -19,6 +19,8 @@ def test_start_read_and_finish(tmp_path):
     assert info is not None
     assert info.pid == os.getpid()
     assert info.workspace == str(tmp_path.resolve())
+    assert info.session_id
+    assert info.session_id == store.session_id
 
     store.finish()
     assert not path.exists()

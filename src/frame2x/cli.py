@@ -167,6 +167,8 @@ def main(argv: list[str] | None = None) -> int:
         max_workers=workers,
         use_cache=not args.no_cache,
         record_history=not args.no_history,
+        workflow_path=args.workflow,
+        session_id=session.session_id,
     )
     targets = args.target or graph.terminal_nodes()
     try:

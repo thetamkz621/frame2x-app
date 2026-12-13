@@ -4,6 +4,7 @@ import pytest
 
 pytest.importorskip("PySide6")
 
+import json
 import threading
 from dataclasses import replace
 from pathlib import Path
@@ -3390,7 +3391,17 @@ def test_pseudo_node_instantiation_and_pin_lifecycle(app, tmp_path, monkeypatch)
         item = window.canvas.node_items[node_id]
         assert item._pseudo
         assert "HIST" not in item.toolTip()
-        assert window.pin_store.load()
+        owners = list(window.pin_store.load().values())
+        assert owners
+        assert owners[0]["owner_kind"] == "session"
+        assert owners[0]["session_id"] == window.session.session_id
+
+        workflow_path = tmp_path / "pseudo-workflow.json"
+        window._current_path = workflow_path
+        assert window.save_workflow()
+        owners = list(window.pin_store.load().values())
+        assert owners[0]["owner_kind"] == "saved"
+        assert owners[0]["workflow_path"] == str(workflow_path.resolve())
         from frame2x.gui.pseudo import PseudoProvenanceDialog
 
         provenance = PseudoProvenanceDialog(snapshot, window)
@@ -3439,6 +3450,54 @@ def test_history_dialog_views_structured_run_log(app, tmp_path):
             assert "beta" in log_dialog.text.toPlainText()
         finally:
             log_dialog.close()
+    finally:
+        dialog.close()
+
+
+def test_pseudo_pin_manager_lists_and_clears_orphan_owners(app, tmp_path, monkeypatch):
+    from frame2x.core.pseudo import PseudoPinStore
+    from frame2x.gui.pseudo import PseudoPinManagerDialog
+
+    artifact = tmp_path / "outputs" / "kept.bin"
+    artifact.parent.mkdir(parents=True)
+    artifact.write_bytes(b"kept")
+    store = PseudoPinStore(tmp_path)
+    store.path.write_text(
+        json.dumps(
+            {
+                "format": "frame2x.pseudo-pins",
+                "version": 1,
+                "owners": {
+                    "orphan": {
+                        "workflow_id": "missing-workflow",
+                        "scope": "root",
+                        "node_id": "history",
+                        "node_label": "RIFE",
+                        "pin_id": "pin",
+                        "source_run_id": "missing-run",
+                        "paths": [str(artifact)],
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    dialog = PseudoPinManagerDialog(store)
+    try:
+        assert dialog.tree.topLevelItemCount() == 1
+        assert dialog.tree.topLevelItem(0).text(0) == "孤立"
+        dialog.tree.setCurrentItem(dialog.tree.topLevelItem(0))
+        assert dialog.clear_button.isEnabled()
+        monkeypatch.setattr(
+            QMessageBox,
+            "warning",
+            lambda *args, **kwargs: QMessageBox.StandardButton.Yes,
+        )
+        dialog.clear_button.click()
+
+        assert store.load() == {}
+        assert artifact.exists()
+        assert dialog.tree.topLevelItemCount() == 0
     finally:
         dialog.close()
 
@@ -3574,6 +3633,7 @@ def test_history_dialog_clear_keeps_pinned_runs(app, tmp_path, monkeypatch):
             state="succeeded",
             started_at=1.0,
             ended_at=2.0,
+            workflow_id="workflow",
         )
     )
     store.save(
@@ -3582,9 +3642,10 @@ def test_history_dialog_clear_keeps_pinned_runs(app, tmp_path, monkeypatch):
             state="failed",
             started_at=2.0,
             ended_at=3.0,
+            workflow_id="workflow",
         )
     )
-    PseudoPinStore(tmp_path).sync_workflow(
+    PseudoPinStore(tmp_path, session_id="test-session").sync_workflow(
         "workflow",
         [
             {
@@ -3595,9 +3656,14 @@ def test_history_dialog_clear_keeps_pinned_runs(app, tmp_path, monkeypatch):
                 "paths": [],
             }
         ],
+        session_id="test-session",
     )
 
-    dialog = HistoryDialog(tmp_path)
+    dialog = HistoryDialog(
+        tmp_path,
+        workflow_id="workflow",
+        session_id="test-session",
+    )
     try:
         pinned_index = next(
             index

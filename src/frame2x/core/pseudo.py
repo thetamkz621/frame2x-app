@@ -25,11 +25,42 @@ PSEUDO_EXTENSION_KEY = "frame2x.pseudo"
 PSEUDO_FORMAT = "frame2x.pseudo"
 PSEUDO_VERSION = 1
 PSEUDO_PIN_FORMAT = "frame2x.pseudo-pins"
-PSEUDO_PIN_VERSION = 1
+PSEUDO_PIN_VERSION = 2
+
+PIN_ACTIVE = "active"
+PIN_SESSION = "session"
+PIN_MISSING_ARTIFACT = "missing_artifact"
+PIN_UNVERIFIED = "unverified"
+PIN_ORPHAN = "orphan"
 
 
 class PseudoError(ValueError):
     """A history record cannot be represented by a Pseudo node."""
+
+
+@dataclass(frozen=True)
+class PseudoPinEntry:
+    """One evaluated Pseudo pin owner."""
+
+    key: str
+    owner: dict[str, Any]
+    status: str
+    reason: str = ""
+    available: bool = True
+    size: int = 0
+
+    @property
+    def active(self) -> bool:
+        return self.status in {
+            PIN_ACTIVE,
+            PIN_SESSION,
+            PIN_MISSING_ARTIFACT,
+            PIN_UNVERIFIED,
+        }
+
+    @property
+    def orphan(self) -> bool:
+        return self.status == PIN_ORPHAN
 
 
 def pseudo_output_is_optional(
@@ -380,11 +411,24 @@ def pseudo_pin_owners(
             {
                 "scope": scope,
                 "node_id": node.id,
+                "node_label": snapshot.source_label,
                 "pin_id": snapshot.pin_id,
                 "workflow_id": graph.workflow_id,
                 "source_run_id": snapshot.source_run_id,
+                "source_execution_id": f"{snapshot.source_run_id}:{snapshot.source_node_id}",
+                "source_node_id": snapshot.source_node_id,
+                "source_node_type": snapshot.source_node_type,
                 "cache_key": snapshot.cache_key,
                 "paths": [str(output.path) for output in snapshot.outputs],
+                "outputs": [
+                    {
+                        "port": output.port,
+                        "label": output.label,
+                        "type": output.type,
+                        "path": str(output.path),
+                    }
+                    for output in snapshot.outputs
+                ],
                 "created_at": snapshot.created_at,
             }
         )
@@ -395,13 +439,52 @@ def pseudo_pin_owners(
 class PseudoPinStore:
     """Workspace pin ledger for Pseudo-owned artifacts."""
 
-    workspace: str | Path
-
     _lock = threading.Lock()
 
-    def __post_init__(self) -> None:
-        self.workspace = Path(self.workspace).expanduser().resolve()
+    def __init__(
+        self,
+        workspace: str | Path,
+        *,
+        workflow_id: str = "",
+        workflow_path: str | Path | None = None,
+        session_id: str = "",
+        workflow_graph: WorkflowGraph | None = None,
+    ) -> None:
+        self.workspace = Path(workspace).expanduser().resolve()
         self.path = self.workspace / "pins.json"
+        self.workflow_id = ""
+        self.workflow_path: Path | None = None
+        self.session_id = ""
+        self.workflow_graph: WorkflowGraph | None = None
+        self.set_context(
+            workflow_id=workflow_id,
+            workflow_path=workflow_path,
+            session_id=session_id,
+            workflow_graph=workflow_graph,
+        )
+
+    def set_context(
+        self,
+        *,
+        workflow_id: str | None = None,
+        workflow_path: str | Path | None = None,
+        session_id: str | None = None,
+        workflow_graph: WorkflowGraph | None = None,
+    ) -> None:
+        if workflow_id is not None:
+            self.workflow_id = str(workflow_id)
+        if workflow_path is not None:
+            self.workflow_path = (
+                Path(workflow_path).expanduser().resolve()
+                if str(workflow_path).strip()
+                else None
+            )
+        else:
+            self.workflow_path = None
+        if session_id is not None:
+            self.session_id = str(session_id)
+        if workflow_graph is not None:
+            self.workflow_graph = workflow_graph
 
     def _owner_key(self, owner: dict[str, Any]) -> str:
         return ":".join(
@@ -413,28 +496,127 @@ class PseudoPinStore:
             )
         )
 
+    @staticmethod
+    def _text(value: Any, default: str = "") -> str:
+        return value.strip() if isinstance(value, str) and value.strip() else default
+
+    def _normalize_owner(
+        self,
+        payload: dict[str, Any],
+        *,
+        workflow_id: str = "",
+        workflow_path: str | Path | None = None,
+        workflow_title: str = "",
+        owner_kind: str = "",
+        session_id: str = "",
+        last_seen_at: float | None = None,
+    ) -> dict[str, Any]:
+        raw_path = workflow_path
+        if raw_path is None:
+            raw_path = payload.get("workflow_path")
+        path = None
+        if raw_path is not None and str(raw_path).strip():
+            try:
+                path = Path(str(raw_path)).expanduser().resolve()
+            except (OSError, ValueError):
+                path = None
+        title = workflow_title or self._text(payload.get("workflow_title"))
+        if not title and path is not None:
+            title = path.stem
+        kind = owner_kind or self._text(payload.get("owner_kind"))
+        if not kind:
+            kind = "saved" if path is not None else "legacy"
+        outputs = [
+            dict(item)
+            for item in payload.get("outputs") or []
+            if isinstance(item, dict)
+        ]
+        paths: list[str] = []
+        for raw in payload.get("paths") or []:
+            try:
+                value = str(Path(str(raw)).expanduser().resolve())
+            except (OSError, ValueError):
+                value = str(raw)
+            if value and value not in paths:
+                paths.append(value)
+        for item in outputs:
+            raw = item.get("path")
+            if not raw:
+                continue
+            try:
+                value = str(Path(str(raw)).expanduser().resolve())
+            except (OSError, ValueError):
+                value = str(raw)
+            if value and value not in paths:
+                paths.append(value)
+        created_at = float(payload.get("created_at", 0.0) or 0.0)
+        return {
+            "workflow_id": str(workflow_id or payload.get("workflow_id", "")),
+            "workflow_path": str(path) if path is not None else "",
+            "workflow_title": title,
+            "owner_kind": kind,
+            "session_id": str(session_id or payload.get("session_id", "")),
+            "scope": str(payload.get("scope", "root")),
+            "node_id": str(payload.get("node_id", "")),
+            "node_label": self._text(payload.get("node_label")),
+            "pin_id": str(payload.get("pin_id", "")),
+            "source_run_id": str(payload.get("source_run_id", "")),
+            "source_execution_id": str(payload.get("source_execution_id", "")),
+            "cache_key": str(payload.get("cache_key", "")),
+            "paths": paths,
+            "outputs": outputs,
+            "created_at": created_at,
+            "last_seen_at": float(
+                last_seen_at
+                if last_seen_at is not None
+                else payload.get("last_seen_at", created_at) or created_at
+            ),
+        }
+
     def load(self) -> dict[str, dict[str, Any]]:
         try:
             payload = json.loads(self.path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return {}
-        if (
-            not isinstance(payload, dict)
-            or payload.get("format") != PSEUDO_PIN_FORMAT
-            or payload.get("version") != PSEUDO_PIN_VERSION
-        ):
+        if not isinstance(payload, dict) or payload.get("format") != PSEUDO_PIN_FORMAT:
+            return {}
+        try:
+            version = int(payload.get("version", 1))
+        except (TypeError, ValueError):
+            return {}
+        if version not in {1, PSEUDO_PIN_VERSION}:
             return {}
         owners = payload.get("owners")
         if not isinstance(owners, dict):
             return {}
-        return {
-            str(key): dict(value)
-            for key, value in owners.items()
-            if isinstance(value, dict)
-        }
+        result: dict[str, dict[str, Any]] = {}
+        for raw in owners.values():
+            if not isinstance(raw, dict):
+                continue
+            normalized = self._normalize_owner(
+                raw,
+                owner_kind="legacy" if version == 1 else "",
+            )
+            result[self._owner_key(normalized)] = normalized
+        return result
 
-    def sync_workflow(self, workflow_id: str, owners: Iterable[dict[str, Any]]) -> None:
+    def sync_workflow(
+        self,
+        workflow_id: str,
+        owners: Iterable[dict[str, Any]],
+        *,
+        workflow_path: str | Path | None = None,
+        workflow_title: str = "",
+        session_id: str | None = None,
+        workflow_graph: WorkflowGraph | None = None,
+    ) -> None:
         workflow_id = str(workflow_id)
+        path = self.workflow_path if workflow_path is None else workflow_path
+        if path is not None and not str(path).strip():
+            path = None
+        active_session = self.session_id if session_id is None else str(session_id)
+        kind = "saved" if path is not None else "session"
+        now = time.time()
         with self._lock:
             current = self.load()
             current = {
@@ -443,39 +625,168 @@ class PseudoPinStore:
                 if str(value.get("workflow_id", "")) != workflow_id
             }
             for owner in owners:
-                normalized = {
-                    "workflow_id": workflow_id,
-                    "scope": str(owner.get("scope", "root")),
-                    "node_id": str(owner.get("node_id", "")),
-                    "pin_id": str(owner.get("pin_id", "")),
-                    "source_run_id": str(owner.get("source_run_id", "")),
-                    "cache_key": str(owner.get("cache_key", "")),
-                    "paths": [
-                        str(Path(path).expanduser().resolve())
-                        for path in owner.get("paths") or []
-                    ],
-                    "created_at": float(owner.get("created_at", 0.0) or 0.0),
-                }
+                normalized = self._normalize_owner(
+                    owner,
+                    workflow_id=workflow_id,
+                    workflow_path=path,
+                    workflow_title=workflow_title,
+                    owner_kind=kind,
+                    session_id=active_session,
+                    last_seen_at=now,
+                )
                 current[self._owner_key(normalized)] = normalized
             self._write(current)
+        self.set_context(
+            workflow_id=workflow_id,
+            workflow_path=path,
+            session_id=active_session,
+            workflow_graph=workflow_graph,
+        )
+
+    @staticmethod
+    def _path_size(paths: Iterable[str]) -> int:
+        total = 0
+        seen: set[Path] = set()
+        for raw in paths:
+            try:
+                path = Path(str(raw)).expanduser().resolve()
+            except (OSError, ValueError):
+                continue
+            if path in seen:
+                continue
+            seen.add(path)
+            try:
+                if path.is_dir():
+                    total += sum(
+                        item.stat().st_size for item in path.rglob("*") if item.is_file()
+                    )
+                elif path.is_file():
+                    total += path.stat().st_size
+            except OSError:
+                continue
+        return total
+
+    @staticmethod
+    def _workflow_contains_pin(
+        graph: WorkflowGraph, owner: dict[str, Any]
+    ) -> bool:
+        scope = str(owner.get("scope", "root"))
+        nodes: list[NodeInstance] = []
+        if scope == "root":
+            nodes = list(graph.nodes.values())
+        elif scope.startswith("group:"):
+            group = graph.groups.get(scope[6:])
+            nodes = list(group.nodes) if group is not None else []
+        else:
+            nodes = list(graph.nodes.values())
+            for group in graph.groups.values():
+                nodes.extend(group.nodes)
+        return any(
+            (snapshot := pseudo_snapshot(node)) is not None
+            and snapshot.pin_id == str(owner.get("pin_id", ""))
+            for node in nodes
+        )
+
+    def entries(
+        self,
+        *,
+        workflow_id: str | None = None,
+        session_id: str | None = None,
+    ) -> list[PseudoPinEntry]:
+        current_workflow = self.workflow_id if workflow_id is None else str(workflow_id)
+        current_session = self.session_id if session_id is None else str(session_id)
+        graphs: dict[Path, WorkflowGraph | None] = {}
+        entries: list[PseudoPinEntry] = []
+        for key, owner in sorted(self.load().items()):
+            kind = str(owner.get("owner_kind", "legacy"))
+            status = PIN_ORPHAN
+            reason = ""
+            available = bool(owner.get("paths"))
+            if kind == "session":
+                if (
+                    owner.get("workflow_id") == current_workflow
+                    and owner.get("session_id") == current_session
+                ):
+                    available = all(
+                        Path(path).exists() for path in owner.get("paths") or []
+                    )
+                    status = PIN_SESSION if available else PIN_MISSING_ARTIFACT
+                    if not available:
+                        reason = tr("部分固定产物已丢失")
+                else:
+                    reason = tr("所属会话已结束")
+            elif kind == "saved":
+                path_text = str(owner.get("workflow_path", ""))
+                if not path_text:
+                    status = PIN_UNVERIFIED
+                    reason = tr("缺少工作流路径，暂时保留保护")
+                else:
+                    path = Path(path_text).expanduser()
+                    if path not in graphs:
+                        try:
+                            graphs[path] = WorkflowGraph.load(path)
+                        except (OSError, GraphError, ValueError):
+                            graphs[path] = None
+                    graph = None
+                    if (
+                        self.workflow_graph is not None
+                        and owner.get("workflow_id") == current_workflow
+                        and self.workflow_path is not None
+                        and path.resolve() == self.workflow_path
+                    ):
+                        graph = self.workflow_graph
+                    else:
+                        graph = graphs[path]
+                    if graph is None:
+                        status = PIN_UNVERIFIED
+                        reason = tr("工作流文件不存在或无法读取")
+                    elif graph.workflow_id != str(owner.get("workflow_id", "")):
+                        status = PIN_UNVERIFIED
+                        reason = tr("工作流 ID 不匹配")
+                    elif not self._workflow_contains_pin(graph, owner):
+                        reason = tr("工作流中已不存在对应历史节点")
+                    else:
+                        available = all(
+                            Path(item).exists() for item in owner.get("paths") or []
+                        )
+                        status = PIN_ACTIVE if available else PIN_MISSING_ARTIFACT
+                        if not available:
+                            reason = tr("部分固定产物已丢失")
+            else:
+                reason = tr("旧版固定记录缺少工作流归属")
+            size = self._path_size(owner.get("paths") or []) if status != PIN_ORPHAN else 0
+            entries.append(
+                PseudoPinEntry(
+                    key=key,
+                    owner=owner,
+                    status=status,
+                    reason=reason,
+                    available=available,
+                    size=size,
+                )
+            )
+        return entries
+
+    def active_owners(self) -> list[dict[str, Any]]:
+        return [entry.owner for entry in self.entries() if entry.active]
 
     def protected_cache_keys(self) -> set[str]:
         return {
             str(owner.get("cache_key", ""))
-            for owner in self.load().values()
+            for owner in self.active_owners()
             if owner.get("cache_key")
         }
 
     def protected_run_ids(self) -> set[str]:
         return {
             str(owner.get("source_run_id", ""))
-            for owner in self.load().values()
+            for owner in self.active_owners()
             if owner.get("source_run_id")
         }
 
     def protected_paths(self) -> list[Path]:
         paths: list[Path] = []
-        for owner in self.load().values():
+        for owner in self.active_owners():
             for raw in owner.get("paths") or []:
                 try:
                     path = Path(str(raw)).expanduser().resolve()
@@ -486,24 +797,42 @@ class PseudoPinStore:
         return paths
 
     def pinned_size(self) -> int:
-        total = 0
-        seen: set[Path] = set()
-        for path in self.protected_paths():
-            if path in seen:
-                continue
-            seen.add(path)
-            try:
-                if path.is_dir():
-                    total += sum(
-                        item.stat().st_size
-                        for item in path.rglob("*")
-                        if item.is_file()
-                    )
-                elif path.is_file():
-                    total += path.stat().st_size
-            except OSError:
-                continue
-        return total
+        return self._path_size(
+            str(path) for path in self.protected_paths()
+        )
+
+    def remove_owners(self, keys: Iterable[str]) -> int:
+        wanted = {str(key) for key in keys}
+        if not wanted:
+            return 0
+        with self._lock:
+            owners = self.load()
+            removed = [key for key in wanted if key in owners]
+            if not removed:
+                return 0
+            for key in removed:
+                owners.pop(key, None)
+            self._write(owners)
+        return len(removed)
+
+    def release_session(self, session_id: str) -> int:
+        wanted = str(session_id)
+        if not wanted:
+            return 0
+        with self._lock:
+            owners = self.load()
+            keys = [
+                key
+                for key, owner in owners.items()
+                if owner.get("owner_kind") == "session"
+                and str(owner.get("session_id", "")) == wanted
+            ]
+            if not keys:
+                return 0
+            for key in keys:
+                owners.pop(key, None)
+            self._write(owners)
+        return len(keys)
 
     def _write(self, owners: dict[str, dict[str, Any]]) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)

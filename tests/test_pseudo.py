@@ -20,8 +20,14 @@ from frame2x.core.graph import (
 )
 from frame2x.core.history import ExecutionRecord, RunHistory
 from frame2x.core.pseudo import (
+    PIN_ACTIVE,
+    PIN_MISSING_ARTIFACT,
+    PIN_ORPHAN,
+    PIN_SESSION,
+    PIN_UNVERIFIED,
     PSEUDO_EXTENSION_KEY,
     PSEUDO_NODE_TYPE,
+    PSEUDO_PIN_VERSION,
     PseudoError,
     PseudoPinStore,
     PseudoSnapshot,
@@ -294,6 +300,106 @@ def test_pin_lifecycle_follows_graph_presence(tmp_path):
     graph.remove_node(node.id)
     store.sync_workflow(graph.workflow_id, pseudo_pin_owners(graph))
     assert store.load() == {}
+
+
+def test_saved_pin_owner_requires_matching_workflow_and_pin(tmp_path):
+    snapshot = make_snapshot(tmp_path)
+    graph = WorkflowGraph()
+    node = graph.add_node(PSEUDO_NODE_TYPE, node_id="history")
+    node.extensions[PSEUDO_EXTENSION_KEY] = snapshot.to_dict()
+    workflow = tmp_path / "workflow.json"
+    graph.save(workflow)
+    store = PseudoPinStore(tmp_path)
+    store.sync_workflow(
+        graph.workflow_id,
+        pseudo_pin_owners(graph),
+        workflow_path=workflow,
+    )
+
+    entries = store.entries()
+    assert [entry.status for entry in entries] == [PIN_ACTIVE]
+    assert store.protected_run_ids() == {"run-pseudo"}
+
+    graph.remove_node(node.id)
+    graph.save(workflow)
+    entries = store.entries()
+    assert [entry.status for entry in entries] == [PIN_ORPHAN]
+    assert store.protected_run_ids() == set()
+
+    workflow.unlink()
+    entries = store.entries()
+    assert [entry.status for entry in entries] == [PIN_UNVERIFIED]
+    assert store.protected_run_ids() == {"run-pseudo"}
+
+
+def test_missing_pin_artifact_remains_owned_but_is_reported(tmp_path):
+    snapshot = make_snapshot(tmp_path)
+    graph = WorkflowGraph()
+    node = graph.add_node(PSEUDO_NODE_TYPE, node_id="history")
+    node.extensions[PSEUDO_EXTENSION_KEY] = snapshot.to_dict()
+    workflow = tmp_path / "workflow.json"
+    graph.save(workflow)
+    store = PseudoPinStore(tmp_path)
+    store.sync_workflow(
+        graph.workflow_id,
+        pseudo_pin_owners(graph),
+        workflow_path=workflow,
+    )
+
+    snapshot.outputs[0].path.unlink()
+
+    entries = store.entries()
+    assert [entry.status for entry in entries] == [PIN_MISSING_ARTIFACT]
+    assert store.protected_run_ids() == {"run-pseudo"}
+
+
+def test_session_pin_owner_is_released_with_the_session(tmp_path):
+    snapshot = make_snapshot(tmp_path)
+    graph = WorkflowGraph()
+    node = graph.add_node(PSEUDO_NODE_TYPE, node_id="history")
+    node.extensions[PSEUDO_EXTENSION_KEY] = snapshot.to_dict()
+    store = PseudoPinStore(tmp_path, session_id="session-a")
+    store.sync_workflow(graph.workflow_id, pseudo_pin_owners(graph))
+
+    assert [entry.status for entry in store.entries()] == [PIN_SESSION]
+    assert store.protected_run_ids() == {"run-pseudo"}
+    assert store.release_session("session-a") == 1
+    assert store.load() == {}
+
+
+def test_version_1_pin_owner_is_an_unprotected_orphan_candidate(tmp_path):
+    snapshot = make_snapshot(tmp_path)
+    owner = pseudo_pin_owners(
+        WorkflowGraph(
+            nodes={
+                "history": NodeInstance(
+                    "history",
+                    PSEUDO_NODE_TYPE,
+                    extensions={PSEUDO_EXTENSION_KEY: snapshot.to_dict()},
+                )
+            }
+        )
+    )[0]
+    path = tmp_path / "pins.json"
+    path.write_text(
+        json.dumps(
+            {
+                "format": "frame2x.pseudo-pins",
+                "version": 1,
+                "owners": {"legacy": owner},
+            }
+        ),
+        encoding="utf-8",
+    )
+    store = PseudoPinStore(tmp_path)
+
+    entries = store.entries()
+
+    assert [entry.status for entry in entries] == [PIN_ORPHAN]
+    assert store.protected_run_ids() == set()
+    store.sync_workflow("other", [])
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    assert payload["version"] == PSEUDO_PIN_VERSION
 
 
 def test_pseudo_descriptor_round_trip_through_workflow_json(tmp_path):

@@ -178,6 +178,8 @@ class Scheduler:
         keep_runs: int | None = None,
         cancel_timeout: float | None = None,
         retain_partial: bool | None = None,
+        workflow_path: str | Path | None = None,
+        session_id: str = "",
     ) -> None:
         self.registry = registry
         self.workspace = Path(workspace) if workspace else None
@@ -191,6 +193,12 @@ class Scheduler:
         self.record_history = record_history
         self.history_limit = history_limit
         self.keep_runs = keep_runs
+        self.workflow_path = (
+            Path(workflow_path).expanduser().resolve()
+            if workflow_path is not None
+            else None
+        )
+        self.session_id = str(session_id)
         self.cancel_timeout = (
             cancel_timeout_seconds() if cancel_timeout is None else max(0.01, float(cancel_timeout))
         )
@@ -266,10 +274,19 @@ class Scheduler:
         history_store = (
             HistoryStore(workspace, self.history_limit) if self.record_history else None
         )
-        pin_store = PseudoPinStore(workspace)
+        pin_store = PseudoPinStore(
+            workspace,
+            workflow_id=workflow_id,
+            workflow_path=self.workflow_path,
+            session_id=self.session_id,
+            workflow_graph=graph,
+        )
         try:
             pin_store.sync_workflow(
-                workflow_id, pseudo_pin_owners(graph, workspace=workspace)
+                workflow_id,
+                pseudo_pin_owners(graph, workspace=workspace),
+                workflow_path=self.workflow_path,
+                session_id=self.session_id,
             )
         except (OSError, TypeError, ValueError) as exc:
             self.hooks.emit_log("", tr("历史"), tr("同步历史产物固定失败: {}", exc))

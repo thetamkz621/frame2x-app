@@ -64,7 +64,7 @@ from .history import HistoryDialog
 from .node_item import NodeItem
 from .notices import NoticeStack, Toast
 from .preview import PreviewPanel
-from .pseudo import PseudoProvenanceDialog
+from .pseudo import PseudoPinManagerDialog, PseudoProvenanceDialog
 from .settings_dialog import SettingsDialog
 
 APP_TITLE = "frame2x-app"
@@ -107,9 +107,12 @@ class MainWindow(QMainWindow):
         )
         set_context(workspace=self.workspace)
         self.session = SessionStore(self.workspace)
-        self.pin_store = PseudoPinStore(self.workspace)
         self._stale_session = self.session.read()
         self.session.start()
+        self.pin_store = PseudoPinStore(
+            self.workspace,
+            session_id=self.session.session_id,
+        )
         try:
             self._stale_runs = HistoryStore(self.workspace).mark_stale_running()
         except OSError:
@@ -458,6 +461,9 @@ class MainWindow(QMainWindow):
         self.action_open_logs = self._action(
             self.tr("打开日志目录"), self.open_log_directory
         )
+        self.action_pin_manager = self._action(
+            self.tr("历史产物固定…"), self.show_pin_manager
+        )
         self.action_cleanup = self._action(
             self.tr("清理旧的中间产物…"), self.cleanup_runs
         )
@@ -509,6 +515,7 @@ class MainWindow(QMainWindow):
         file_menu.addAction(self.action_save_as)
         file_menu.addSeparator()
         file_menu.addAction(self.action_open_workspace)
+        file_menu.addAction(self.action_pin_manager)
         file_menu.addAction(self.action_cleanup)
         file_menu.addAction(self.action_cleanup_cache)
         file_menu.addSeparator()
@@ -977,6 +984,7 @@ class MainWindow(QMainWindow):
             editable and bool(self.canvas.inactive_connection_diagnostics())
         )
         self.action_history.setEnabled(editable)
+        self.action_pin_manager.setEnabled(editable)
         self.action_cleanup.setEnabled(editable)
         self.action_cleanup_cache.setEnabled(editable)
         self.action_settings.setEnabled(editable)
@@ -1181,6 +1189,8 @@ class MainWindow(QMainWindow):
             workspace=self.workspace,
             hooks=hooks,
             max_workers=self.settings.runtime.cpu_workers,
+            workflow_path=self._current_path,
+            session_id=self.session.session_id,
         )
         self._thread = threading.Thread(
             target=self._run_worker,
@@ -1250,6 +1260,8 @@ class MainWindow(QMainWindow):
             self.workspace,
             self,
             workflow_id=self.canvas.root_graph.workflow_id,
+            session_id=self.session.session_id,
+            workflow_graph=self.canvas.root_graph,
         )
         dialog.exec()
         if dialog.restored_run is not None:
@@ -1270,13 +1282,27 @@ class MainWindow(QMainWindow):
 
     def _sync_pseudo_pins(self) -> None:
         try:
+            self.pin_store.set_context(
+                workflow_id=self.canvas.root_graph.workflow_id,
+                workflow_path=self._current_path,
+                session_id=self.session.session_id,
+                workflow_graph=self.canvas.root_graph,
+            )
             self.pin_store.sync_workflow(
                 self.canvas.root_graph.workflow_id,
                 pseudo_pin_owners(
                     self.canvas.root_graph,
                     workspace=self.workspace,
                 ),
+                workflow_path=self._current_path,
+                session_id=self.session.session_id,
             )
+        except (OSError, TypeError, ValueError):
+            pass
+
+    def _release_session_pins(self) -> None:
+        try:
+            self.pin_store.release_session(self.session.session_id)
         except (OSError, TypeError, ValueError):
             pass
 
@@ -1308,12 +1334,13 @@ class MainWindow(QMainWindow):
                 "restored_at": time.time(),
             },
         }
+        self._release_session_pins()
+        self._current_path = None
         self.canvas.set_graph(graph)
         self._sync_pseudo_pins()
         self._update_connection_action()
         self._clear_failure_tracking()
         self._update_preview()
-        self._current_path = None
         self._dirty = True
         self._update_title()
         self._append_log(
@@ -1669,12 +1696,13 @@ class MainWindow(QMainWindow):
     def new_workflow(self) -> None:
         if not self._maybe_save():
             return
+        self._release_session_pins()
+        self._current_path = None
         self.canvas.set_graph(WorkflowGraph())
         self._sync_pseudo_pins()
         self._update_connection_action()
         self._clear_failure_tracking()
         self._update_preview()
-        self._current_path = None
         self._dirty = False
         self._update_title()
         self._show_hint(self.tr("已新建空白工作流"), "success")
@@ -1696,12 +1724,13 @@ class MainWindow(QMainWindow):
         except (OSError, GraphError, ValueError) as exc:
             QMessageBox.critical(self, self.tr("无法打开"), str(exc))
             return
+        self._release_session_pins()
+        self._current_path = Path(filename)
         self.canvas.set_graph(graph)
         self._sync_pseudo_pins()
         self._update_connection_action()
         self._clear_failure_tracking()
         self._update_preview()
-        self._current_path = Path(filename)
         self._dirty = False
         self._update_title()
         self._append_log("文件", self.tr("已打开 {}").format(filename))
@@ -1712,6 +1741,11 @@ class MainWindow(QMainWindow):
             return self.save_workflow_as()
         try:
             self.canvas.root_graph.save(self._current_path)
+            self.pin_store.set_context(
+                workflow_id=self.canvas.root_graph.workflow_id,
+                workflow_path=self._current_path,
+                session_id=self.session.session_id,
+            )
             self._sync_pseudo_pins()
         except OSError as exc:
             QMessageBox.critical(self, self.tr("保存失败"), str(exc))
@@ -1739,11 +1773,16 @@ class MainWindow(QMainWindow):
             path = path.with_suffix(".json")
         try:
             self.canvas.root_graph.save(path)
+            self._current_path = path
+            self.pin_store.set_context(
+                workflow_id=self.canvas.root_graph.workflow_id,
+                workflow_path=path,
+                session_id=self.session.session_id,
+            )
             self._sync_pseudo_pins()
         except OSError as exc:
             QMessageBox.critical(self, self.tr("保存失败"), str(exc))
             return False
-        self._current_path = path
         self._dirty = False
         self._update_title()
         self._append_log("文件", self.tr("已保存 {}").format(path))
@@ -1760,6 +1799,70 @@ class MainWindow(QMainWindow):
         from PySide6.QtGui import QDesktopServices
 
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(logs_dir())))
+
+    def show_pin_manager(self) -> None:
+        if self._running:
+            self._show_hint(self.tr("运行期间不能管理历史产物固定"), "warning")
+            return
+        self.pin_store.set_context(
+            workflow_id=self.canvas.root_graph.workflow_id,
+            workflow_path=self._current_path,
+            session_id=self.session.session_id,
+        )
+        dialog = PseudoPinManagerDialog(self.pin_store, self)
+        dialog.locate_requested.connect(self._locate_pin_owner)
+        dialog.exec()
+
+    def _locate_pin_owner(
+        self, workflow_path: str, node_id: str, scope: str
+    ) -> None:
+        path = (
+            Path(workflow_path).expanduser().resolve()
+            if workflow_path
+            else self._current_path
+        )
+        if path is not None and (
+            self._current_path is None or self._current_path.resolve() != path
+        ):
+            if not self._maybe_save():
+                return
+            try:
+                graph = WorkflowGraph.load(path)
+            except (OSError, GraphError, ValueError) as exc:
+                QMessageBox.critical(self, self.tr("无法打开"), str(exc))
+                return
+            self._release_session_pins()
+            self._current_path = path
+            self.canvas.set_graph(graph)
+            self._sync_pseudo_pins()
+            self._update_connection_action()
+            self._clear_failure_tracking()
+            self._update_preview()
+            self._dirty = False
+            self._update_title()
+        if scope.startswith("group:"):
+            group_id = scope[6:]
+            group_node_id = next(
+                (
+                    node.id
+                    for node in self.canvas.root_graph.nodes.values()
+                    if node.type == group_id
+                ),
+                "",
+            )
+            if group_node_id:
+                self.canvas.enter_group(group_node_id)
+        item = self.canvas.node_items.get(node_id)
+        if item is None:
+            QMessageBox.warning(
+                self,
+                self.tr("无法定位节点"),
+                self.tr("当前工作流中没有找到历史节点: {}").format(node_id),
+            )
+            return
+        self.canvas.scene().clearSelection()
+        item.setSelected(True)
+        self.canvas.centerOn(item)
 
     def open_settings(self) -> None:
         dialog = SettingsDialog(
@@ -1791,12 +1894,13 @@ class MainWindow(QMainWindow):
     def load_demo(self) -> None:
         if not self._maybe_save():
             return
+        self._release_session_pins()
+        self._current_path = None
         self.canvas.set_graph(demo_graph())
         self._sync_pseudo_pins()
         self._update_connection_action()
         self._clear_failure_tracking()
         self._update_preview()
-        self._current_path = None
         self._dirty = False
         self._update_title()
         self._append_log("文件", self.tr("已载入示例工作流"))
@@ -1986,6 +2090,7 @@ class MainWindow(QMainWindow):
         if not self._maybe_save():
             event.ignore()
             return
+        self._release_session_pins()
         self.canvas.close_active_popup()
         set_crash_callback(None)
         self.session.finish()

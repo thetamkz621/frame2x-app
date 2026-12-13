@@ -267,13 +267,20 @@ class HistoryDialog(QDialog):
         parent=None,
         *,
         workflow_id: str = "",
+        session_id: str = "",
+        workflow_graph=None,
         initial_run_id: str | None = None,
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle(self.tr("执行历史"))
         self.resize(1040, 620)
         self.store = HistoryStore(workspace)
-        self.pin_store = PseudoPinStore(workspace)
+        self.pin_store = PseudoPinStore(
+            workspace,
+            workflow_id=workflow_id,
+            session_id=session_id,
+            workflow_graph=workflow_graph,
+        )
         self.workflow_id = str(workflow_id)
         self.initial_run_id = initial_run_id
         self._runs: list[RunHistory] = []

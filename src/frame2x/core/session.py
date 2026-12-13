@@ -10,13 +10,14 @@ from __future__ import annotations
 import json
 import os
 import time
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
 from .. import __version__
 
 SESSION_FORMAT = "frame2x.session"
-SESSION_VERSION = 1
+SESSION_VERSION = 2
 SESSION_DIRNAME = "state"
 SESSION_FILENAME = "session.json"
 
@@ -27,6 +28,7 @@ class SessionInfo:
     started_at: float
     version: str
     workspace: str
+    session_id: str = ""
 
 
 class SessionStore:
@@ -35,9 +37,15 @@ class SessionStore:
     def __init__(self, workspace: str | Path) -> None:
         self.workspace = Path(workspace).expanduser().resolve()
         self.path = self.workspace / SESSION_DIRNAME / SESSION_FILENAME
+        self._session_id = ""
+
+    @property
+    def session_id(self) -> str:
+        return self._session_id
 
     def start(self) -> Path:
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._session_id = uuid.uuid4().hex
         payload = {
             "format": SESSION_FORMAT,
             "version": SESSION_VERSION,
@@ -45,6 +53,7 @@ class SessionStore:
             "started_at": time.time(),
             "app_version": __version__,
             "workspace": str(self.workspace),
+            "session_id": self._session_id,
         }
         temporary = self.path.with_name(f".{self.path.name}.{os.getpid()}.tmp")
         try:
@@ -83,11 +92,12 @@ class SessionStore:
             started_at = float(payload.get("started_at", 0.0) or 0.0)
         except (TypeError, ValueError):
             return None
-        if version != SESSION_VERSION or pid <= 0:
+        if version not in {1, SESSION_VERSION} or pid <= 0:
             return None
         return SessionInfo(
             pid=pid,
             started_at=started_at,
             version=str(payload.get("app_version", "")),
             workspace=str(payload.get("workspace", "")),
+            session_id=str(payload.get("session_id", "")),
         )
