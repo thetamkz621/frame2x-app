@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import threading
+from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtGui import QValidator
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -77,6 +79,11 @@ _MODEL_TOOLS = {
 }
 
 
+class HardwareProbeBridge(QObject):
+    finished = Signal(object)
+    failed = Signal(str)
+
+
 class DefaultSpinBox(QSpinBox):
     """Spin box that shows a placeholder while its value is the default."""
 
@@ -125,6 +132,13 @@ class SettingsDialog(QDialog):
         self._original = settings
         self.current_workspace = current_workspace
         self.saved = False
+        self._hardware_probe_running = False
+        self._hardware_probe_path: Path | None = None
+        self._hardware_result: tools.HardwareCapabilities | None = None
+        self._hardware_error = ""
+        self._hardware_bridge = HardwareProbeBridge(self)
+        self._hardware_bridge.finished.connect(self._on_hardware_probe_finished)
+        self._hardware_bridge.failed.connect(self._on_hardware_probe_failed)
 
         self.setWindowTitle(self.tr("设置"))
         self.resize(920, 650)
@@ -379,6 +393,23 @@ class SettingsDialog(QDialog):
         status.setWordWrap(True)
         self.tool_status_labels[key] = status
         layout.addWidget(status)
+
+        if key == "ffmpeg":
+            probe_box = QGroupBox(self.tr("硬件编码探测"))
+            probe_layout = QVBoxLayout(probe_box)
+            probe_header = QHBoxLayout()
+            self.hardware_status_label = QLabel("")
+            self.hardware_status_label.setObjectName("hintLabel")
+            self.hardware_status_label.setWordWrap(True)
+            self.hardware_probe_button = QPushButton(self.tr("重新探测"))
+            self.hardware_probe_button.clicked.connect(
+                self._start_hardware_probe
+            )
+            probe_header.addWidget(self.hardware_status_label, 1)
+            probe_header.addWidget(self.hardware_probe_button)
+            probe_layout.addLayout(probe_header)
+            layout.addWidget(probe_box)
+
         layout.addStretch(1)
         return page
 
@@ -554,6 +585,127 @@ class SettingsDialog(QDialog):
         status.style().unpolish(status)
         status.style().polish(status)
         status.setVisible(bool(detail))
+
+        if key == "ffmpeg":
+            self._refresh_hardware_status()
+
+    def _current_ffmpeg(self) -> tuple[Settings, Path | None]:
+        current = self.collect()
+        report = tools.inspect_tool("ffmpeg", current, self.store.path.parent)
+        return current, report.path
+
+    def _hardware_snapshot_for_current(
+        self, settings: Settings, ffmpeg: Path
+    ) -> tools.HardwareCapabilities | None:
+        if (
+            self._hardware_result is not None
+            and self._hardware_result.ffmpeg_path == ffmpeg
+        ):
+            return self._hardware_result
+        snapshot = tools.hardware_capabilities()
+        if snapshot.ffmpeg_path == ffmpeg:
+            return snapshot
+        return tools.load_hardware_capabilities_for(
+            settings, self.store.path.parent
+        )
+
+    def _refresh_hardware_status(self) -> None:
+        if not hasattr(self, "hardware_status_label"):
+            return
+        if self._hardware_probe_running:
+            self.hardware_status_label.setText(
+                self.tr("正在探测硬件编码器…")
+            )
+            self.hardware_probe_button.setEnabled(False)
+            return
+
+        settings, ffmpeg = self._current_ffmpeg()
+        if (
+            self._hardware_probe_path is not None
+            and self._hardware_probe_path != ffmpeg
+        ):
+            self._hardware_error = ""
+        self.hardware_probe_button.setEnabled(ffmpeg is not None)
+        if ffmpeg is None:
+            self.hardware_status_label.setText(
+                self.tr("未找到 FFmpeg，无法探测硬件编码器。")
+            )
+            return
+        if self._hardware_error and self._hardware_probe_path == ffmpeg:
+            self.hardware_status_label.setText(
+                self.tr("探测失败：{}").format(self._hardware_error)
+            )
+            return
+
+        capabilities = self._hardware_snapshot_for_current(settings, ffmpeg)
+        if capabilities is None:
+            self.hardware_status_label.setText(
+                self.tr(
+                    "尚未探测；点击「重新探测」检查当前 FFmpeg 的硬件编码能力。"
+                )
+            )
+            return
+
+        if capabilities.encoders:
+            details = [
+                f"{encoder}: {', '.join(sorted(formats))}"
+                for encoder, formats in sorted(capabilities.encoders.items())
+                if formats
+            ]
+            result_text = "\n".join(details)
+        else:
+            result_text = self.tr("未检测到可用的硬件编码器")
+        source = self.tr("已缓存") if capabilities.from_cache else self.tr("已探测")
+        if capabilities.probed_at:
+            try:
+                timestamp = datetime.fromtimestamp(capabilities.probed_at).strftime(
+                    "%Y-%m-%d %H:%M"
+                )
+            except (OSError, OverflowError, ValueError):
+                timestamp = ""
+            if timestamp:
+                source += f"（{timestamp}）"
+        self.hardware_status_label.setText(f"{source}\n{result_text}")
+
+    def _start_hardware_probe(self) -> None:
+        if self._hardware_probe_running:
+            return
+        settings, ffmpeg = self._current_ffmpeg()
+        if ffmpeg is None:
+            self._refresh_hardware_status()
+            return
+        base = self.store.path.parent
+        self._hardware_probe_running = True
+        self._hardware_probe_path = ffmpeg
+        self._hardware_error = ""
+        self._hardware_result = None
+        self._refresh_hardware_status()
+        bridge = self._hardware_bridge
+
+        def work() -> None:
+            try:
+                capabilities = tools.probe_hardware_capabilities_for(settings, base)
+            except (OSError, RuntimeError) as exc:
+                bridge.failed.emit(str(exc) or type(exc).__name__)
+                return
+            bridge.finished.emit(capabilities)
+
+        threading.Thread(
+            target=work,
+            name="frame2x-settings-hardware-probe",
+            daemon=True,
+        ).start()
+
+    def _on_hardware_probe_finished(self, capabilities) -> None:
+        self._hardware_probe_running = False
+        self._hardware_result = capabilities
+        self._hardware_error = ""
+        self._refresh_hardware_status()
+
+    def _on_hardware_probe_failed(self, message: str) -> None:
+        self._hardware_probe_running = False
+        self._hardware_error = message
+        self._refresh_hardware_status()
 
     def _source_label(self, source: str) -> str:
         return {

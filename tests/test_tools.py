@@ -448,6 +448,70 @@ def test_hardware_probe_without_ffmpeg_is_empty(monkeypatch):
     assert capabilities.encoders == {}
 
 
+def test_hardware_probe_cache_is_reused_until_ffmpeg_changes(tmp_path, monkeypatch):
+    fake_ffmpeg = make_binary(tmp_path / "ffmpeg")
+    monkeypatch.setattr(
+        tools,
+        "binary_path",
+        lambda key: fake_ffmpeg if key == "ffmpeg" else None,
+    )
+    calls: list[str] = []
+
+    def listed(_ffmpeg, kind):
+        calls.append(kind)
+        return {"h264_nvenc"} if kind == "encoders" else set()
+
+    def probe_encoder(_ffmpeg, encoder, pixel_format, _quality_args):
+        return encoder == "h264_nvenc" and pixel_format == "yuv420p"
+
+    monkeypatch.setattr(tools, "_listed_codecs", listed)
+    monkeypatch.setattr(tools, "_probe_encoder", probe_encoder)
+
+    first = tools.probe_hardware_capabilities(force=True)
+    assert first.encoders == {"h264_nvenc": frozenset({"yuv420p"})}
+    assert not first.from_cache
+    assert tools.hardware_probe_cache_path().is_file()
+    assert calls == ["encoders"]
+
+    tools.clear_tool_cache()
+    second = tools.probe_hardware_capabilities()
+    assert second.encoders == first.encoders
+    assert second.ffmpeg_path == fake_ffmpeg.resolve()
+    assert second.from_cache
+    assert calls == ["encoders"]
+
+    fake_ffmpeg.write_text("#!/bin/sh\nexit 0\n# changed\n", encoding="utf-8")
+    tools.clear_tool_cache()
+    third = tools.probe_hardware_capabilities()
+    assert third.encoders == first.encoders
+    assert not third.from_cache
+    assert calls == ["encoders", "encoders"]
+
+
+def test_hardware_probe_for_unsaved_settings_does_not_replace_runtime(
+    tmp_path, monkeypatch
+):
+    fake_ffmpeg = make_binary(tmp_path / "ffmpeg")
+    settings = Settings(tools=ToolSettings(ffmpeg=str(fake_ffmpeg)))
+    monkeypatch.setattr(tools, "_listed_codecs", lambda *_: {"h264_nvenc"})
+    monkeypatch.setattr(
+        tools,
+        "_probe_encoder",
+        lambda _ffmpeg, encoder, pixel_format, _args: (
+            encoder == "h264_nvenc" and pixel_format == "yuv420p"
+        ),
+    )
+
+    result = tools.probe_hardware_capabilities_for(settings, tmp_path)
+
+    assert result.encoders == {"h264_nvenc": frozenset({"yuv420p"})}
+    assert not tools.hardware_probe_complete()
+    cached = tools.load_hardware_capabilities_for(settings, tmp_path)
+    assert cached is not None
+    assert cached.from_cache
+    assert cached.encoders == result.encoders
+
+
 def test_qsv_probe_uses_direct_software_frames(monkeypatch):
     captured: list[list[str]] = []
 

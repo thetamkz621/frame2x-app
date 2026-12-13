@@ -218,8 +218,10 @@ class MainWindow(QMainWindow):
             )
 
     # ----------------------------------------------------------- capabilities
-    def _start_hardware_probe(self, force: bool = False) -> None:
-        if force:
+    def _start_hardware_probe(
+        self, force: bool = False, reload: bool = False
+    ) -> None:
+        if force or reload:
             MainWindow._hardware_probe_started = False
         if tools.hardware_probe_complete():
             self.canvas.refresh_runtime_choices()
@@ -231,7 +233,7 @@ class MainWindow(QMainWindow):
 
         def work() -> None:
             try:
-                capabilities = tools.probe_hardware_capabilities()
+                capabilities = tools.probe_hardware_capabilities(force=force)
             except (OSError, RuntimeError) as exc:
                 bridge.failed.emit(str(exc))
                 return
@@ -1787,7 +1789,7 @@ class MainWindow(QMainWindow):
         self.settings = dialog.settings
         tools.clear_tool_cache()
         self._print_environment()
-        self._start_hardware_probe(force=True)
+        self._start_hardware_probe(reload=True)
 
         selected = workspace_path(self.settings, self.settings_store.path.parent)
         effective = selected if selected is not None else default_workspace()

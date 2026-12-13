@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import time
+
 import pytest
 
 pytest.importorskip("PySide6")
@@ -171,6 +173,41 @@ def test_tool_status_uses_in_memory_tool_root(app, tmp_path):
     assert "模型目录：1 个" in status
     assert "\n" in status
     assert dialog.tool_items["rife"].toolTip(1) == ""
+
+
+def test_hardware_probe_panel_shows_cache_and_can_reprobe(app, tmp_path, monkeypatch):
+    fake_ffmpeg = tmp_path / "ffmpeg"
+    fake_ffmpeg.write_text("", encoding="utf-8")
+    original = Settings(tools=ToolSettings(ffmpeg=str(fake_ffmpeg)))
+    monkeypatch.setattr(tools, "_listed_codecs", lambda *_: {"h264_nvenc"})
+    monkeypatch.setattr(
+        tools,
+        "_probe_encoder",
+        lambda _ffmpeg, encoder, pixel_format, _args: (
+            encoder == "h264_nvenc" and pixel_format == "yuv420p"
+        ),
+    )
+    tools.probe_hardware_capabilities_for(original, tmp_path)
+
+    dialog = SettingsDialog(
+        SettingsStore(tmp_path / "settings.json"), original, tmp_path
+    )
+    dialog._select_tool("ffmpeg")
+
+    assert "已缓存" in dialog.hardware_status_label.text()
+    assert "h264_nvenc: yuv420p" in dialog.hardware_status_label.text()
+    assert dialog.hardware_probe_button.isEnabled()
+
+    dialog.hardware_probe_button.click()
+    deadline = time.monotonic() + 2.0
+    while dialog._hardware_probe_running and time.monotonic() < deadline:
+        app.processEvents()
+        time.sleep(0.01)
+    app.processEvents()
+
+    assert not dialog._hardware_probe_running
+    assert "已探测" in dialog.hardware_status_label.text()
+    assert "h264_nvenc: yuv420p" in dialog.hardware_status_label.text()
 
 
 def test_runtime_defaults_show_as_placeholders(app, tmp_path):
