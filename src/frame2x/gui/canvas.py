@@ -589,7 +589,11 @@ class NodeCanvas(QGraphicsView):
         node.parameters = defaults
         node.variant_parameters[interface_id] = dict(defaults)
 
-    def rebuild(self) -> None:
+    def rebuild(
+        self,
+        *,
+        silent_inactive_nodes: frozenset[str] = frozenset(),
+    ) -> None:
         self.close_active_popup()
         self.cancel_link(record=False)
         self.node_items.clear()
@@ -620,12 +624,16 @@ class NodeCanvas(QGraphicsView):
                 except PseudoError as exc:
                     item.set_status("missing", str(exc))
                 else:
-                    if hidden:
+                    if hidden and node.id not in silent_inactive_nodes:
                         item.set_status(
                             "idle",
                             self.tr("已隐藏 {} 条不兼容连接").format(hidden),
                         )
-            elif hidden and state is None:
+            elif (
+                hidden
+                and state is None
+                and node.id not in silent_inactive_nodes
+            ):
                 item.set_status(
                     "idle",
                     self.tr("已隐藏 {} 条不兼容连接").format(hidden),
@@ -1594,15 +1602,13 @@ class NodeCanvas(QGraphicsView):
                     edge, enabled=False, variant=old_interface_id
                 )
 
-        self.rebuild()
+        silent_nodes = {node_id}
+        for edge in self._graph.edges:
+            if edge.id in incident_ids:
+                silent_nodes.update((edge.source_node, edge.target_node))
+        self.rebuild(silent_inactive_nodes=frozenset(silent_nodes))
         self._push_edit(before, self.tr("切换输入模式"))
         self.on_node_parameters_changed(node_id)
-        hidden = self.inactive_connection_count(node_id)
-        if hidden:
-            self.status_message.emit(
-                self.tr("已隐藏 {} 条不兼容连接").format(hidden),
-                "warning",
-            )
 
     def begin_parameter_edit(self, node_id: str, param_id: str) -> None:
         if not self._edit_allowed():

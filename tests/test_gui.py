@@ -1975,6 +1975,10 @@ def test_encode_variant_switch_preserves_inactive_connection(app):
         item = window.canvas.node_items[encode.id]
         assert item._variant_combo is not None
         assert len(window.canvas.graph.active_edges()) == 1
+        notices: list[tuple[str, str]] = []
+        window.canvas.status_message.connect(
+            lambda text, level: notices.append((text, level))
+        )
 
         window.canvas.set_node_variant(encode.id, "frames")
         app.processEvents()
@@ -1983,7 +1987,8 @@ def test_encode_variant_switch_preserves_inactive_connection(app):
         assert not window.canvas.graph.edges[0].enabled
         assert window.canvas.graph.edges[0].variant == "video"
         assert window.canvas.inactive_connection_count(encode.id) == 1
-        assert "已隐藏 1 条" in window.canvas.node_items[encode.id]._message
+        assert window.canvas.node_items[encode.id]._message == ""
+        assert notices == []
 
         window.canvas.set_node_variant(encode.id, "video")
         app.processEvents()
