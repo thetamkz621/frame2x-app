@@ -728,7 +728,7 @@ class NodeItem(QGraphicsObject):
         )
 
         if self._pseudo:
-            badge = QRectF(self.WIDTH - 50.0, 8.0, 26.0, 14.0)
+            badge = QRectF(self.WIDTH - 56.0, 8.0, 26.0, 14.0)
             painter.setPen(QPen(QColor(255, 255, 255, 150), 1.0))
             painter.setBrush(QColor(255, 255, 255, 35))
             painter.drawRoundedRect(badge, 3.0, 3.0)
@@ -742,9 +742,13 @@ class NodeItem(QGraphicsObject):
             )
 
         status_color = QColor(theme.STATUS_COLORS.get(self._status, "#6b7280"))
-        painter.setPen(Qt.PenStyle.NoPen)
+        status_center = QPointF(self.WIDTH - 17.0, self.HEADER_H / 2.0)
+        painter.setPen(QPen(QColor(255, 255, 255, 92), 1.0))
+        painter.setBrush(QColor(14, 16, 19, 135))
+        painter.drawEllipse(status_center, 7.4, 7.4)
+        painter.setPen(QPen(QColor(255, 255, 255, 205), 1.1))
         painter.setBrush(status_color)
-        painter.drawEllipse(QPointF(self.WIDTH - 17.0, self.HEADER_H / 2.0), 4.5, 4.5)
+        painter.drawEllipse(status_center, 4.7, 4.7)
 
         # section separators
         for section in self._sections[1:]:
