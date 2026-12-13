@@ -15,6 +15,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
+    QGraphicsSceneMouseEvent,
     QLabel,
     QLineEdit,
     QMessageBox,
@@ -98,6 +99,21 @@ def send_wheel(canvas, position: QPoint, delta_y: int = -120) -> None:
     )
     QApplication.sendEvent(canvas.viewport(), event)
     QApplication.processEvents()
+
+
+def right_press_node(item) -> None:
+    from frame2x.gui.node_item import NodeItem
+
+    scene_pos = item.mapToScene(
+        QPointF(NodeItem.WIDTH / 2.0, NodeItem.HEADER_H / 2.0)
+    )
+    event = QGraphicsSceneMouseEvent(QEvent.Type.GraphicsSceneMousePress)
+    event.setButton(Qt.MouseButton.RightButton)
+    event.setButtons(Qt.MouseButton.RightButton)
+    event.setScenePos(scene_pos)
+    event.setPos(item.mapFromScene(scene_pos))
+    event.setButtonDownScenePos(Qt.MouseButton.RightButton, scene_pos)
+    item.mousePressEvent(event)
 
 
 @pytest.fixture(scope="module")
@@ -2096,6 +2112,54 @@ def test_unknown_node_is_rendered_as_missing_placeholder(app):
         assert item._status == "missing"
         assert any("未知的节点类型" in error for error in graph.validate(REGISTRY))
         assert window.canvas.edge_items == []
+    finally:
+        close_window(window)
+
+
+def test_right_click_selects_unselected_node(app):
+    window = MainWindow()
+    try:
+        graph = WorkflowGraph()
+        source = graph.add_node("video_source", node_id="source", position=(40, 40))
+        split = graph.add_node("frame_extract", node_id="split", position=(360, 40))
+        window.canvas.set_graph(graph)
+        source_item = window.canvas.node_items[source.id]
+        split_item = window.canvas.node_items[split.id]
+        source_item.setSelected(True)
+
+        right_press_node(split_item)
+
+        assert {item.node.id for item in window.canvas.scene().selectedItems()} == {
+            split.id
+        }
+    finally:
+        close_window(window)
+
+
+def test_multi_node_context_menu_only_has_selection_actions(app):
+    window = MainWindow()
+    try:
+        graph = WorkflowGraph()
+        source = graph.add_node("video_source", node_id="source", position=(40, 40))
+        split = graph.add_node("frame_extract", node_id="split", position=(360, 40))
+        window.canvas.set_graph(graph)
+        source_item = window.canvas.node_items[source.id]
+        split_item = window.canvas.node_items[split.id]
+        source_item.setSelected(True)
+        split_item.setSelected(True)
+
+        right_press_node(source_item)
+
+        assert {item.node.id for item in window.canvas.scene().selectedItems()} == {
+            source.id,
+            split.id,
+        }
+        menu = source_item._build_node_menu()
+        texts = [action.text() for action in menu.actions()]
+        assert texts == ["复制选中节点", "删除选中节点"]
+        assert "运行到此节点" not in texts
+        assert "重跑此节点（忽略缓存）" not in texts
+        assert "打开输出" not in texts
     finally:
         close_window(window)
 

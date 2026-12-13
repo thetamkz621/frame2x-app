@@ -894,6 +894,22 @@ class NodeItem(QGraphicsObject):
         self.setZValue(self.Z_SELECTED if selected else self.Z_BASE)
 
     def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.RightButton:
+            selection = tuple(self.scene().selectedItems())
+            was_selected = self.isSelected()
+            super().mousePressEvent(event)
+            if was_selected:
+                # Keep the existing multi-selection when opening the context
+                # menu on one of its nodes.
+                for item in selection:
+                    item.setSelected(True)
+            else:
+                # Match common desktop behavior: right-clicking an unselected
+                # node makes it the sole selection before showing its menu.
+                self.scene().clearSelection()
+                self.setSelected(True)
+            event.accept()
+            return
         if self._run_locked:
             super().mousePressEvent(event)
             return
@@ -986,6 +1002,24 @@ class NodeItem(QGraphicsObject):
 
     def _build_node_menu(self) -> QMenu:
         menu = QMenu()
+        selected_nodes = [
+            item
+            for item in self.scene().selectedItems()
+            if isinstance(item, NodeItem)
+        ]
+        multi_selection = len(selected_nodes) > 1 and self in selected_nodes
+        if multi_selection:
+            if self._run_locked:
+                action = menu.addAction(
+                    self.tr("已选择 {} 个节点").format(len(selected_nodes))
+                )
+                action.setEnabled(False)
+            else:
+                action_copy = menu.addAction(self.tr("复制选中节点"))
+                action_copy.triggered.connect(lambda: self.canvas.copy_selection())
+                action_delete = menu.addAction(self.tr("删除选中节点"))
+                action_delete.triggered.connect(self.canvas.delete_selected)
+            return menu
         if self._run_locked:
             if self._pseudo:
                 action_source = menu.addAction(self.tr("查看来源图…"))
