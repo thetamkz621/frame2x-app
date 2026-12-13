@@ -16,6 +16,7 @@ from ..core.executor import (
 )
 from ..core.i18n import tr
 from ..core.registry import (
+    CATEGORY_COLORS,
     FRAME_SEQUENCE,
     REGISTRY,
     NodeDefinition,
@@ -44,7 +45,6 @@ class InterpolationSpec:
     key: str
     label: str
     description: str
-    color: str
     default_model: str
     variable_multiplier: bool
     supports_tile: bool
@@ -210,7 +210,6 @@ class CainExecutor(NcnnInterpolationExecutor):
         key="cain",
         label="CAIN",
         description="使用 cain-ncnn-vulkan 对帧序列进行 2x 插帧。",
-        color="#567a68",
         default_model=tools.default_cain_model(),
         variable_multiplier=False,
         supports_tile=False,
@@ -227,7 +226,6 @@ class DainExecutor(NcnnInterpolationExecutor):
         key="dain",
         label="DAIN",
         description="使用 dain-ncnn-vulkan 对帧序列进行 2x 插帧。",
-        color="#6d628a",
         default_model=tools.default_dain_model(),
         variable_multiplier=False,
         supports_tile=True,
@@ -244,7 +242,6 @@ class IfrnetExecutor(NcnnInterpolationExecutor):
         key="ifrnet",
         label="IFRNet",
         description="使用 ifrnet-ncnn-vulkan 对帧序列进行 2x/4x 插帧。",
-        color="#4f7f8c",
         default_model=tools.default_ifrnet_model(),
         variable_multiplier=True,
         supports_tile=False,
@@ -365,7 +362,7 @@ def _register_interpolator(executor, spec: InterpolationSpec) -> None:
             lifetime="temporary",
             tools=(spec.key, "ffprobe"),
             resources=ResourceSpec(gpu_slots=1),
-            color=spec.color,
+            color=CATEGORY_COLORS["插帧"],
         )
     )
 

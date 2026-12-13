@@ -23,6 +23,7 @@ from ..core.executor import (
 )
 from ..core.i18n import tr
 from ..core.registry import (
+    CATEGORY_COLORS,
     FRAME_SEQUENCE,
     IMAGE_SET,
     REGISTRY,
@@ -430,6 +431,6 @@ REGISTRY.register(
         lifetime="temporary",
         tools=("realcugan", "ffprobe"),
         resources=ResourceSpec(gpu_slots=1),
-        color="#7a4f7f",
+        color=CATEGORY_COLORS["超分"],
     )
 )

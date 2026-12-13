@@ -23,6 +23,7 @@ from ..core.executor import (
 )
 from ..core.i18n import tr
 from ..core.registry import (
+    CATEGORY_COLORS,
     FRAME_SEQUENCE,
     IMAGE_SET,
     REGISTRY,
@@ -53,7 +54,6 @@ class UpscaleSpec:
     key: str
     label: str
     description: str
-    color: str
     scales: tuple[int, ...]
     default_scale: int
     default_model: str
@@ -260,7 +260,6 @@ class RealEsrganExecutor(NcnnUpscaleExecutor):
         key="realesrgan",
         label="Real-ESRGAN",
         description="使用 realesrgan-ncnn-vulkan 对帧序列或图片集进行超分辨率。",
-        color="#76548f",
         scales=(2, 3, 4),
         default_scale=4,
         default_model=tools.default_realesrgan_model(),
@@ -288,7 +287,6 @@ class RealSrExecutor(NcnnUpscaleExecutor):
         key="realsr",
         label="RealSR",
         description="使用 realsr-ncnn-vulkan 对帧序列或图片集进行 4x 超分辨率。",
-        color="#8f5c48",
         scales=(4,),
         default_scale=4,
         default_model=tools.default_realsr_model(),
@@ -300,7 +298,6 @@ class SrmdExecutor(NcnnUpscaleExecutor):
         key="srmd",
         label="SRMD",
         description="使用 srmd-ncnn-vulkan 对帧序列或图片集进行超分辨率和降噪。",
-        color="#54758f",
         scales=(2, 3, 4),
         default_scale=2,
         default_model=tools.default_srmd_model(),
@@ -314,7 +311,6 @@ class Waifu2xExecutor(NcnnUpscaleExecutor):
         key="waifu2x",
         label="waifu2x",
         description="使用 waifu2x-ncnn-vulkan 对帧序列或图片集进行超分辨率和降噪。",
-        color="#8f4f6d",
         scales=(1, 2, 4, 8, 16, 32),
         default_scale=2,
         default_model=tools.default_waifu2x_model(),
@@ -440,7 +436,7 @@ def _register_upscaler(executor, spec: UpscaleSpec) -> None:
             lifetime="temporary",
             tools=(spec.key, "ffprobe"),
             resources=ResourceSpec(gpu_slots=1),
-            color=spec.color,
+            color=CATEGORY_COLORS["超分"],
         )
     )
 

@@ -17,6 +17,7 @@ from ..core.executor import (
 from ..core.i18n import tr
 from ..core.registry import (
     AUDIO,
+    CATEGORY_COLORS,
     FRAME_SEQUENCE,
     REGISTRY,
     VIDEO,
@@ -489,7 +490,7 @@ REGISTRY.register(
         ),
         executor=EncodeExecutor,
         lifetime="persistent",
-        color="#4f7a80",
+        color=CATEGORY_COLORS["输入 / 输出"],
         tools=("ffmpeg", "ffprobe"),
         cacheable_when=lambda params: not params.get("template_mode"),
         template_builder=default_template,

@@ -27,6 +27,45 @@ AUDIO = "audio"
 # yet. Never appears outside a group definition.
 ANY = "any"
 
+# Presentation colors are deliberately category-based. Definitions may still
+# provide an explicit valid #RRGGBB value when a visual distinction is useful.
+CATEGORY_COLORS: dict[str, str] = {
+    "输入 / 输出": "#4d6a8f",
+    "帧序列": "#5b7f57",
+    "插帧": "#8a5f3f",
+    "超分": "#76548f",
+    "节点组": "#6f5f8f",
+    "历史产物": "#68528f",
+    "缺失": "#a33f3f",
+    "插件": "#5d6f8f",
+    # Categories translated by the Qt-free i18n layer can reach NodeDefinition
+    # before the GUI translates them for display.
+    "Input / output": "#4d6a8f",
+    "Frame sequence": "#5b7f57",
+    "Interpolation": "#8a5f3f",
+    "Upscaling": "#76548f",
+    "Node group": "#6f5f8f",
+    "History artifact": "#68528f",
+    "Missing": "#a33f3f",
+    "Plugin": "#5d6f8f",
+}
+DEFAULT_NODE_COLOR = "#3f6f8f"
+_NODE_COLOR_PATTERN = re.compile(r"^#[0-9a-fA-F]{6}$")
+
+
+def category_color(category: str) -> str:
+    """Return the default node color for a category."""
+    return CATEGORY_COLORS.get(category, DEFAULT_NODE_COLOR)
+
+
+def resolve_node_color(category: str, color: object) -> str:
+    """Return a valid explicit color or the category fallback."""
+    if isinstance(color, str):
+        candidate = color.strip()
+        if _NODE_COLOR_PATTERN.fullmatch(candidate):
+            return candidate
+    return category_color(category)
+
 
 @dataclass(frozen=True)
 class PortDef:
@@ -225,7 +264,7 @@ class NodeDefinition:
     sections: tuple[str, ...] = ()
     executor: type | None = None
     lifetime: str = "temporary"  # temporary | persistent | manual
-    color: str = "#3f6f8f"
+    color: str | None = None
     namespace: str = "core"
     version: int = 1
     resources: ResourceSpec = field(default_factory=ResourceSpec)
@@ -247,6 +286,13 @@ class NodeDefinition:
     template_active_params: tuple[str, ...] = ()
     # Source nodes use this to include external file trees in their cache key.
     cache_signature: Callable[[dict[str, Any], Path], Any] | None = None
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "color",
+            resolve_node_color(self.category, self.color),
+        )
 
     def interface(self, interface_id: str | None = None) -> NodeInterface:
         if not self.interfaces:
@@ -489,7 +535,7 @@ class NodeRegistry:
             label=tr("缺失节点: {}", node_type),
             category=tr("缺失"),
             description=tr("节点类型或版本不可用: {} v{}", node_type, definition_version or 1),
-            color="#a33f3f",
+            color=CATEGORY_COLORS["缺失"],
             version=max(1, int(definition_version or 1)),
             missing=True,
         )

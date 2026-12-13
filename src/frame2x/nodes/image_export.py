@@ -11,6 +11,7 @@ from ..core.data import ImageItem, ImageSet, resolve_path
 from ..core.executor import ExecutionContext, ExecutionError, NodeExecutor
 from ..core.i18n import tr
 from ..core.registry import (
+    CATEGORY_COLORS,
     IMAGE_SET,
     REGISTRY,
     NodeDefinition,
@@ -132,7 +133,7 @@ REGISTRY.register(
         ),
         executor=ImageExportExecutor,
         lifetime="persistent",
-        color="#a36b3f",
+        color=CATEGORY_COLORS["输入 / 输出"],
         cacheable_when=lambda _parameters: False,
     )
 )

@@ -18,7 +18,7 @@ from .data_types import DATA_TYPES
 from .graph import GraphError, NodeInstance, WorkflowGraph
 from .history import RunHistory
 from .i18n import tr
-from .registry import REGISTRY, NodeDefinition, NodeRegistry, PortDef
+from .registry import CATEGORY_COLORS, REGISTRY, NodeDefinition, NodeRegistry, PortDef
 
 PSEUDO_NODE_TYPE = "frame2x.pseudo"
 PSEUDO_EXTENSION_KEY = "frame2x.pseudo"
@@ -319,7 +319,7 @@ def pseudo_definition(node: NodeInstance) -> NodeDefinition | None:
             for output in snapshot.outputs
         ),
         lifetime="manual",
-        color="#68528f",
+        color=CATEGORY_COLORS["历史产物"],
         namespace="frame2x",
         version=PSEUDO_VERSION,
     )

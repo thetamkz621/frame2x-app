@@ -7,7 +7,14 @@ from pathlib import Path
 from ..core.data import DataError, resolve_path, scan_frames, scan_image_files
 from ..core.executor import ExecutionContext, NodeExecutor
 from ..core.i18n import tr
-from ..core.registry import FRAME_SEQUENCE, REGISTRY, NodeDefinition, ParamDef, PortDef
+from ..core.registry import (
+    CATEGORY_COLORS,
+    FRAME_SEQUENCE,
+    REGISTRY,
+    NodeDefinition,
+    ParamDef,
+    PortDef,
+)
 from .common import as_float, as_str
 
 
@@ -78,7 +85,7 @@ REGISTRY.register(
         executor=FrameSequenceSourceExecutor,
         lifetime="manual",
         tools=("ffprobe",),
-        color="#3f7f74",
+        color=CATEGORY_COLORS["输入 / 输出"],
         cache_signature=_source_signature,
     )
 )

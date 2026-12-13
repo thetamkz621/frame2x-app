@@ -246,7 +246,7 @@ def _definition(
         sections=tuple(sections),
         executor=executor,
         lifetime=as_str(raw.get("lifetime"), "temporary"),
-        color=as_str(raw.get("color"), "#5d6f8f"),
+        color=as_str(raw.get("color")) or None,
         namespace=plugin_id,
         version=max(1, int(raw.get("version", 1) or 1)),
         tools=tools_value,

@@ -80,7 +80,14 @@ from ..core.pseudo import (
     PseudoSnapshot,
     pseudo_snapshot,
 )
-from ..core.registry import ANY, REGISTRY, NodeDefinition, NodeRegistry, PortDef
+from ..core.registry import (
+    ANY,
+    CATEGORY_COLORS,
+    REGISTRY,
+    NodeDefinition,
+    NodeRegistry,
+    PortDef,
+)
 from . import node_text, theme
 from .breadcrumb import BreadcrumbLabel
 from .commands import GraphSnapshotCommand
@@ -723,7 +730,7 @@ class NodeCanvas(QGraphicsView):
                 category=self.tr("节点组"),
                 description=self.tr("组的外部输入；端点对应组外输入端口"),
                 outputs=input_ports,
-                color="#6b7f9e",
+                color=CATEGORY_COLORS["节点组"],
                 lifetime="temporary",
             )
         return NodeDefinition(
@@ -732,7 +739,7 @@ class NodeCanvas(QGraphicsView):
             category=self.tr("节点组"),
             description=self.tr("组的外部输出；端点对应组外输出端口"),
             inputs=output_ports,
-            color="#7f6b9e",
+            color=CATEGORY_COLORS["节点组"],
             lifetime="temporary",
         )
 

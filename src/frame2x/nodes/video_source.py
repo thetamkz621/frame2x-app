@@ -5,7 +5,14 @@ from __future__ import annotations
 from ..core.data import VideoData
 from ..core.executor import ExecutionContext, ExecutionError, NodeExecutor
 from ..core.i18n import tr
-from ..core.registry import REGISTRY, VIDEO, NodeDefinition, ParamDef, PortDef
+from ..core.registry import (
+    CATEGORY_COLORS,
+    REGISTRY,
+    VIDEO,
+    NodeDefinition,
+    ParamDef,
+    PortDef,
+)
 from .common import as_str
 
 
@@ -42,7 +49,7 @@ REGISTRY.register(
         ),
         executor=VideoSourceExecutor,
         lifetime="manual",
-        color="#4d6a8f",
+        color=CATEGORY_COLORS["输入 / 输出"],
         tools=("ffprobe",),
     )
 )

@@ -16,6 +16,7 @@ from ..core.executor import (
 from ..core.i18n import tr
 from ..core.registry import (
     AUDIO,
+    CATEGORY_COLORS,
     FRAME_SEQUENCE,
     REGISTRY,
     VIDEO,
@@ -387,7 +388,7 @@ REGISTRY.register(
         ),
         executor=VideoSplitExecutor,
         lifetime="temporary",
-        color="#5b7f57",
+        color=CATEGORY_COLORS["帧序列"],
         tools=("ffmpeg", "ffprobe"),
         cacheable_when=lambda params: not params.get("template_mode"),
         template_builder=default_template,

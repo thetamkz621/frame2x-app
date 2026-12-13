@@ -8,6 +8,7 @@ from ..core.data import DataError, ImageSet, resolve_path, scan_image_files
 from ..core.executor import ExecutionContext, NodeExecutor
 from ..core.i18n import tr
 from ..core.registry import (
+    CATEGORY_COLORS,
     IMAGE_SET,
     REGISTRY,
     NodeDefinition,
@@ -139,7 +140,7 @@ REGISTRY.register(
         executor=ImageInputExecutor,
         lifetime="manual",
         tools=("ffprobe",),
-        color="#a36b3f",
+        color=CATEGORY_COLORS["输入 / 输出"],
         cache_signature=_source_signature,
     )
 )

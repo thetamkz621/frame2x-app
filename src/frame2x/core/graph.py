@@ -23,7 +23,7 @@ from .migrations import (
     migrate,
     register_format,
 )
-from .registry import NodeDefinition, PortDef
+from .registry import CATEGORY_COLORS, NodeDefinition, PortDef
 
 FORMAT_NAME = "frame2x.workflow"
 FORMAT_VERSION = 5
@@ -285,7 +285,7 @@ class GroupDefinition:
     id: str
     label: str
     description: str = ""
-    color: str = "#6f5f8f"
+    color: str = CATEGORY_COLORS["节点组"]
     inputs: tuple[GroupEndpoint, ...] = ()
     outputs: tuple[GroupEndpoint, ...] = ()
     nodes: tuple[NodeInstance, ...] = ()

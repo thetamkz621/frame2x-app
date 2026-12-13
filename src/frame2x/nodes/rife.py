@@ -16,6 +16,7 @@ from ..core.executor import (
 )
 from ..core.i18n import tr
 from ..core.registry import (
+    CATEGORY_COLORS,
     FRAME_SEQUENCE,
     REGISTRY,
     NodeDefinition,
@@ -259,7 +260,7 @@ REGISTRY.register(
         ),
         executor=RifeExecutor,
         lifetime="temporary",
-        color="#8a5f3f",
+        color=CATEGORY_COLORS["插帧"],
         tools=("rife", "ffprobe"),
         resources=ResourceSpec(gpu_slots=1),
     )
