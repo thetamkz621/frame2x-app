@@ -240,6 +240,8 @@ QPushButton:hover { background: @button_hover; }
 QPushButton:pressed { background: @button_pressed; }
 QPushButton:disabled { color: @disabled_text; background: @panel; border-color: @border; }
 QPushButton#pathBrowse { padding: 0; font-size: 15px; }
+QPushButton[iconOnly="true"] { padding: 2px; }
+QPushButton[iconOnly="true"]:checked { background: @surface_pressed; border-color: @focus_border; }
 QStatusBar { background: @surface; border-top: 1px solid @border; }
 QStatusBar::item { border: none; }
 QProgressBar { background: @progress_bg; border: 1px solid @border; border-radius: 3px; text-align: center; color: @text; }

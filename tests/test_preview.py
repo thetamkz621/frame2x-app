@@ -10,7 +10,7 @@ import pytest
 
 pytest.importorskip("PySide6")
 
-from PySide6.QtCore import QCoreApplication, QEvent, QObject, Signal
+from PySide6.QtCore import QCoreApplication, QEvent, QObject, Qt, Signal
 from PySide6.QtGui import QColor, QPixmap
 from PySide6.QtWidgets import QApplication, QWidget
 
@@ -305,15 +305,23 @@ def test_preview_panel_steps_and_plays_a_frame_sequence(app, tmp_path):
         assert "40x20" not in panel.detail.text()  # metadata comes from FrameSequence
         assert panel.frame_slider.isVisible()
         assert panel.frame_slider.maximum() == 2
+        assert panel.play_button.text() == ""
+        assert not panel.play_button.icon().isNull()
+        assert panel.play_button.property("playing") is False
 
         panel.frame_slider.setValue(1)
         assert panel.index_label.text() == "2 / 3"
         assert wait_until(app, lambda: center_color(panel) == QColor("#996633"))
 
         panel.play_button.click()
-        assert panel.play_button.text() == "暂停"
+        assert panel.play_button.text() == ""
+        assert panel.play_button.property("playing") is True
+        assert panel.play_button.toolTip() == "暂停"
         assert wait_until(app, lambda: panel._current_index == 2, timeout=1.5)
-        assert wait_until(app, lambda: panel.play_button.text() == "播放")
+        assert wait_until(
+            app, lambda: panel.play_button.property("playing") is False
+        )
+        assert panel.play_button.toolTip() == "播放"
         assert panel.index_label.text() == "3 / 3"
     finally:
         panel.close()
@@ -342,6 +350,12 @@ def test_preview_panel_does_not_load_multimedia_until_play(
         assert created == []
         assert panel.video_backend is None
         assert "视频预览" in panel.video_fallback.text()
+        assert panel.video_fallback.icon.isEnabled()
+        assert panel.video_fallback.icon.toolTip() == "播放"
+        assert (
+            panel.video_fallback.icon.cursor().shape()
+            == Qt.CursorShape.PointingHandCursor
+        )
         assert panel.video_play_button.isEnabled()
         assert not panel.video_slider.isEnabled()
 
@@ -351,6 +365,37 @@ def test_preview_panel_does_not_load_multimedia_until_play(
         assert backend.play_calls == 1
         assert panel.video_backend is backend
         assert panel.video_slider.isEnabled()
+    finally:
+        panel.close()
+
+
+def test_ready_video_icon_click_starts_playback(app, tmp_path, monkeypatch):
+    from frame2x.gui import preview as preview_module
+
+    video = tmp_path / "clip.mp4"
+    video.write_bytes(b"video")
+    backend = FakeVideoBackend()
+    monkeypatch.setattr(
+        preview_module, "create_video_backend", lambda parent=None: backend
+    )
+    panel = PreviewPanel()
+    try:
+        panel.resize(320, 420)
+        panel.show()
+        panel.show_video_path("视频输入", video, video.name, status="即时预览")
+        assert panel.video_fallback.icon.isEnabled()
+        assert panel.video_fallback.icon.toolTip() == "播放"
+        assert (
+            panel.video_fallback.icon.cursor().shape()
+            == Qt.CursorShape.PointingHandCursor
+        )
+
+        panel.video_fallback.icon.click()
+
+        assert backend.loaded == [video.resolve()]
+        assert backend.play_calls == 1
+        assert panel.video_backend is backend
+        assert panel.video_stack.currentWidget() is backend.widget()
     finally:
         panel.close()
 
@@ -455,15 +500,20 @@ def test_preview_panel_video_controls_do_not_autoplay_and_release_on_switch(
         assert not backend.widget().isHidden()
         assert backend.loaded == [video.resolve()]
         assert backend.play_calls == 0
-        assert panel.video_play_button.text() == "播放"
+        assert panel.video_play_button.text() == ""
+        assert panel.video_play_button.property("playing") is False
+        assert panel.video_play_button.toolTip() == "播放"
+        assert not panel.video_play_button.icon().isNull()
         assert panel.video_play_button.isEnabled()
         assert panel.video_time.text() == "00:00 / 00:10"
 
         panel.video_play_button.click()
         assert backend.play_calls == 1
-        assert panel.video_play_button.text() == "暂停"
+        assert panel.video_play_button.property("playing") is True
+        assert panel.video_play_button.toolTip() == "暂停"
         panel.video_play_button.click()
         assert backend.pause_calls == 1
+        assert panel.video_play_button.property("playing") is False
 
         backend.position_changed.emit(3200)
         assert panel.video_slider.value() == 3200
@@ -472,9 +522,15 @@ def test_preview_panel_video_controls_do_not_autoplay_and_release_on_switch(
         panel._finish_video_seek()
         assert backend.positions[-1] == 7000
 
+        volume_geometry = panel.volume_slider.geometry()
         panel.mute_button.click()
+        app.processEvents()
         assert backend.muted[-1] is True
-        assert panel.mute_button.text() == "取消静音"
+        assert panel.mute_button.text() == ""
+        assert panel.mute_button.property("muted") is True
+        assert panel.mute_button.toolTip() == "取消静音"
+        assert not panel.mute_button.icon().isNull()
+        assert panel.volume_slider.geometry() == volume_geometry
         panel.volume_slider.setValue(35)
         assert backend.volumes[-1] == 35
         backend.error_changed.emit("codec unsupported")
@@ -502,6 +558,7 @@ def test_preview_panel_reports_unavailable_video_backend(app, tmp_path):
         panel.show()
         panel.show_video_path("视频输入", video, video.name)
         assert not panel.video_play_button.isEnabled()
+        assert not panel.video_fallback.icon.isEnabled()
         assert panel.video_stack.currentWidget() is panel.video_fallback
         assert panel.video_backend.widget().parent() is None
         assert not panel.video_backend.widget().isVisible()

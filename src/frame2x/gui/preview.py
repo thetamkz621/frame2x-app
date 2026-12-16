@@ -33,6 +33,7 @@ from PySide6.QtGui import (
     QShortcut,
 )
 from PySide6.QtWidgets import (
+    QAbstractButton,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -41,6 +42,7 @@ from PySide6.QtWidgets import (
     QSizePolicy,
     QSlider,
     QStackedWidget,
+    QStyle,
     QVBoxLayout,
     QWidget,
 )
@@ -240,38 +242,94 @@ class ThumbnailModel(QAbstractListModel):
             )
 
 
-class _VideoStateIcon(QWidget):
-    """Small painted play/slash badge that follows the active theme."""
+class _VideoStateIcon(QAbstractButton):
+    """Painted play/slash badge that acts as a button in the ready state."""
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
         self.setFixedSize(54, 54)
+        self.setCheckable(False)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self._unavailable = True
+        self._clickable = False
 
-    def set_unavailable(self, unavailable: bool) -> None:
+    def set_state(
+        self,
+        *,
+        unavailable: bool,
+        clickable: bool,
+        label: str = "",
+    ) -> None:
         self._unavailable = bool(unavailable)
+        self._clickable = bool(clickable)
+        self.setEnabled(self._clickable)
+        self.setFocusPolicy(
+            Qt.FocusPolicy.StrongFocus
+            if self._clickable
+            else Qt.FocusPolicy.NoFocus
+        )
+        self.setCursor(
+            Qt.CursorShape.PointingHandCursor
+            if self._clickable
+            else Qt.CursorShape.ArrowCursor
+        )
+        self.setToolTip(label if self._clickable else "")
+        self.setAccessibleName(label if self._clickable else "")
         self.update()
 
+    def enterEvent(self, event) -> None:
+        super().enterEvent(event)
+        if self._clickable:
+            self.update()
+
+    def leaveEvent(self, event) -> None:
+        super().leaveEvent(event)
+        if self._clickable:
+            self.update()
+
+    def focusInEvent(self, event) -> None:
+        super().focusInEvent(event)
+        if self._clickable:
+            self.update()
+
+    def focusOutEvent(self, event) -> None:
+        super().focusOutEvent(event)
+        if self._clickable:
+            self.update()
+
     def paintEvent(self, event) -> None:
-        super().paintEvent(event)
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.setPen(QPen(QColor(theme.BORDER), 1.2))
-        painter.setBrush(QColor(theme.SURFACE))
+        active = self._clickable and self.isEnabled()
+        hovered = active and self.underMouse()
+        pressed = active and self.isDown()
+        focused = active and self.hasFocus()
+
+        if pressed:
+            surface = theme.SURFACE_PRESSED
+        elif hovered:
+            surface = theme.SURFACE_HOVER
+        else:
+            surface = theme.SURFACE
+        border = theme.FOCUS_BORDER if (hovered or pressed or focused) else theme.BORDER
+        painter.setPen(QPen(QColor(border), 1.2 if not focused else 1.8))
+        painter.setBrush(QColor(surface))
         painter.drawEllipse(QRectF(7.0, 7.0, 40.0, 40.0))
 
         triangle = QPolygonF(
             [QPointF(23.0, 18.0), QPointF(23.0, 36.0), QPointF(37.0, 27.0)]
         )
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(theme.TEXT_MUTED))
+        painter.setBrush(
+            QColor(theme.TEXT if active else theme.TEXT_MUTED)
+        )
         painter.drawPolygon(triangle)
 
         if self._unavailable:
             # A surface-colored halo keeps the slash clear over the play icon.
             painter.setPen(
                 QPen(
-                    QColor(theme.SURFACE),
+                    QColor(surface),
                     4.2,
                     Qt.PenStyle.SolidLine,
                     Qt.PenCapStyle.RoundCap,
@@ -293,6 +351,8 @@ class _VideoStateIcon(QWidget):
 class VideoFallback(QFrame):
     """Centered empty/error state used instead of an unplayable video surface."""
 
+    play_requested = Signal()
+
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
         self.setFrameShape(QFrame.Shape.NoFrame)
@@ -308,6 +368,7 @@ class VideoFallback(QFrame):
         layout.setSpacing(0)
         layout.addStretch(1)
         self.icon = _VideoStateIcon()
+        self.icon.clicked.connect(self.play_requested.emit)
         layout.addWidget(self.icon, 0, Qt.AlignmentFlag.AlignHCenter)
         layout.addSpacing(8)
         self.title_label = QLabel("")
@@ -330,9 +391,11 @@ class VideoFallback(QFrame):
         layout.addStretch(1)
         self.refresh_theme()
 
-    def show_ready(self) -> None:
+    def show_ready(self, play_label: str = "") -> None:
         self._show_state(
             unavailable=False,
+            clickable=True,
+            play_label=play_label,
             title=self.tr("视频预览"),
             description=self.tr("点击播放以加载视频画面。"),
             detail="",
@@ -371,13 +434,19 @@ class VideoFallback(QFrame):
         title: str,
         description: str,
         detail: str,
+        clickable: bool = False,
+        play_label: str = "",
     ) -> None:
         technical = str(detail or "").strip()
         shown = technical if len(technical) <= 140 else f"{technical[:137]}…"
         self._title = title
         self._description = description
         self._detail = technical
-        self.icon.set_unavailable(unavailable)
+        self.icon.set_state(
+            unavailable=unavailable,
+            clickable=clickable,
+            label=play_label,
+        )
         self.title_label.setText(title)
         self.description_label.setText(description)
         self.description_label.setVisible(bool(description))
@@ -436,6 +505,7 @@ class PreviewPanel(QWidget):
         self._video_path: Path | None = None
         self._video_released = False
         self._video_loaded = False
+        self._video_playing = False
         self._video_duration = 0
         self._video_position = 0
         self._video_backend_installed = False
@@ -488,15 +558,29 @@ class PreviewPanel(QWidget):
         navigation_layout = QHBoxLayout(self.navigation)
         navigation_layout.setContentsMargins(0, 0, 0, 0)
         navigation_layout.setSpacing(4)
-        self.previous_button = QPushButton("‹")
-        self.previous_button.setToolTip(self.tr("上一项"))
-        self.previous_button.setFixedWidth(34)
+        self.previous_button = QPushButton()
+        self._configure_icon_button(
+            self.previous_button,
+            QStyle.StandardPixmap.SP_ArrowLeft,
+            self.tr("上一项"),
+            width=32,
+        )
         self.index_label = QLabel("")
         self.index_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.play_button = QPushButton(self.tr("播放"))
-        self.next_button = QPushButton("›")
-        self.next_button.setToolTip(self.tr("下一项"))
-        self.next_button.setFixedWidth(34)
+        self.play_button = QPushButton()
+        self._configure_icon_button(
+            self.play_button,
+            QStyle.StandardPixmap.SP_MediaPlay,
+            self.tr("播放"),
+            width=32,
+        )
+        self.next_button = QPushButton()
+        self._configure_icon_button(
+            self.next_button,
+            QStyle.StandardPixmap.SP_ArrowRight,
+            self.tr("下一项"),
+            width=32,
+        )
         navigation_layout.addWidget(self.previous_button)
         navigation_layout.addWidget(self.index_label, 1)
         navigation_layout.addWidget(self.play_button)
@@ -541,7 +625,12 @@ class PreviewPanel(QWidget):
         video_controls = QHBoxLayout()
         video_controls.setContentsMargins(0, 0, 0, 0)
         video_controls.setSpacing(4)
-        self.video_play_button = QPushButton(self.tr("播放"))
+        self.video_play_button = QPushButton()
+        self._configure_icon_button(
+            self.video_play_button,
+            QStyle.StandardPixmap.SP_MediaPlay,
+            self.tr("播放"),
+        )
         self.video_slider = QSlider(Qt.Orientation.Horizontal)
         self.video_slider.setRange(0, 0)
         self.video_time = QLabel("00:00 / 00:00")
@@ -554,8 +643,13 @@ class PreviewPanel(QWidget):
         volume_controls = QHBoxLayout()
         volume_controls.setContentsMargins(0, 0, 0, 0)
         volume_controls.setSpacing(5)
-        self.mute_button = QPushButton(self.tr("静音"))
+        self.mute_button = QPushButton()
         self.mute_button.setCheckable(True)
+        self._configure_icon_button(
+            self.mute_button,
+            QStyle.StandardPixmap.SP_MediaVolume,
+            self.tr("静音"),
+        )
         self.volume_slider = QSlider(Qt.Orientation.Horizontal)
         self.volume_slider.setRange(0, 100)
         self.volume_slider.setValue(80)
@@ -583,12 +677,111 @@ class PreviewPanel(QWidget):
         self.video_slider.valueChanged.connect(self._on_video_slider_value_changed)
         self.mute_button.toggled.connect(self._toggle_mute)
         self.volume_slider.valueChanged.connect(self._change_volume)
+        self.video_fallback.play_requested.connect(self.toggle_video_playback)
+        self._set_play_state(self.play_button, False)
+        self._set_play_state(self.video_play_button, False)
+        self._set_mute_state(False)
 
         self._thumb_model: ThumbnailModel | None = None
         self._thumbnail_selection = None
         self._create_shortcuts()
         if video_backend is not None:
             self._install_video_backend(video_backend)
+
+    def _tinted_standard_icon(
+        self,
+        standard: QStyle.StandardPixmap,
+        color: str | None = None,
+    ) -> QIcon:
+        """Tint a Qt standard icon so it remains visible in both app themes."""
+        source = self.style().standardIcon(standard)
+        size = QSize(18, 18)
+        normal_source = source.pixmap(size)
+        if normal_source.isNull():
+            return source
+        normal_color = color or theme.TEXT_SOFT
+
+        def tinted(pixmap: QPixmap, tint: str) -> QPixmap:
+            image = pixmap.toImage().convertToFormat(
+                QImage.Format.Format_ARGB32
+            )
+            painter = QPainter(image)
+            painter.setCompositionMode(
+                QPainter.CompositionMode.CompositionMode_SourceIn
+            )
+            painter.fillRect(image.rect(), QColor(tint))
+            painter.end()
+            return QPixmap.fromImage(image)
+
+        icon = QIcon()
+        icon.addPixmap(
+            tinted(normal_source, normal_color),
+            QIcon.Mode.Normal,
+            QIcon.State.Off,
+        )
+        icon.addPixmap(
+            tinted(normal_source, theme.TEXT),
+            QIcon.Mode.Active,
+            QIcon.State.Off,
+        )
+        icon.addPixmap(
+            tinted(normal_source, theme.DISABLED_TEXT),
+            QIcon.Mode.Disabled,
+            QIcon.State.Off,
+        )
+        return icon
+
+    def _configure_icon_button(
+        self,
+        button: QPushButton,
+        icon: QStyle.StandardPixmap,
+        label: str,
+        *,
+        width: int = 30,
+    ) -> None:
+        """Make a compact icon-only button with a stable, non-shifting size."""
+        button.setText("")
+        button.setProperty("iconOnly", True)
+        button.setIcon(self._tinted_standard_icon(icon))
+        button.setIconSize(QSize(18, 18))
+        button.setFixedSize(width, 28)
+        button.setToolTip(label)
+        button.setAccessibleName(label)
+
+    def _set_play_state(self, button: QPushButton, playing: bool) -> None:
+        icon = (
+            QStyle.StandardPixmap.SP_MediaPause
+            if playing
+            else QStyle.StandardPixmap.SP_MediaPlay
+        )
+        label = self.tr("暂停") if playing else self.tr("播放")
+        button.setText("")
+        button.setIcon(self._tinted_standard_icon(icon, theme.TEXT))
+        button.setToolTip(label)
+        button.setAccessibleName(label)
+        button.setProperty("playing", bool(playing))
+
+    def _set_mute_state(self, muted: bool) -> None:
+        muted = bool(muted)
+        self.mute_button.blockSignals(True)
+        self.mute_button.setChecked(muted)
+        self.mute_button.blockSignals(False)
+        icon = (
+            QStyle.StandardPixmap.SP_MediaVolumeMuted
+            if muted
+            else QStyle.StandardPixmap.SP_MediaVolume
+        )
+        label = self.tr("取消静音") if muted else self.tr("静音")
+        self.mute_button.setText("")
+        self.mute_button.setIcon(
+            self._tinted_standard_icon(
+                icon,
+                theme.TEXT_MUTED if muted else theme.TEXT_SOFT,
+            )
+        )
+        self.mute_button.setToolTip(label)
+        self.mute_button.setAccessibleName(label)
+        self.mute_button.setProperty("muted", muted)
 
     def _install_video_backend(self, backend: VideoBackend) -> None:
         """Attach a backend without importing Qt Multimedia at startup."""
@@ -729,7 +922,7 @@ class PreviewPanel(QWidget):
         self.thumbnails.setVisible(multiple)
         self.play_button.setVisible(is_frames)
         self.play_button.setEnabled(is_frames and multiple)
-        self.play_button.setText(self.tr("播放"))
+        self._set_play_state(self.play_button, False)
         self.previous_button.setEnabled(multiple)
         self.next_button.setEnabled(multiple)
         self._shortcut_previous.setEnabled(multiple)
@@ -837,11 +1030,9 @@ class PreviewPanel(QWidget):
         self.video_slider.setValue(0)
         self.video_slider.blockSignals(False)
         self.video_time.setText("00:00 / 00:00")
-        self.video_play_button.setText(self.tr("播放"))
-        self.mute_button.blockSignals(True)
-        self.mute_button.setChecked(False)
-        self.mute_button.setText(self.tr("静音"))
-        self.mute_button.blockSignals(False)
+        self._video_playing = False
+        self._set_play_state(self.video_play_button, False)
+        self._set_mute_state(False)
         backend = self.video_backend
         if backend is None:
             # Avoid loading Qt Multimedia merely to show the video pane. On
@@ -850,7 +1041,7 @@ class PreviewPanel(QWidget):
             self._set_video_controls_enabled(False)
             self.video_play_button.setEnabled(True)
             self.video_stack.setCurrentWidget(self.video_fallback)
-            self.video_fallback.show_ready()
+            self.video_fallback.show_ready(self.tr("播放"))
         else:
             self._set_video_controls_enabled(backend.available)
             if backend.available:
@@ -975,7 +1166,7 @@ class PreviewPanel(QWidget):
             self._select_index(0)
         interval = max(16, round(1000.0 / max(1.0, self._fps)))
         self._play_timer.start(interval)
-        self.play_button.setText(self.tr("暂停"))
+        self._set_play_state(self.play_button, True)
 
     def _advance_frame(self) -> None:
         if self._paths is None or self._current_index + 1 >= self._paths.count:
@@ -985,7 +1176,7 @@ class PreviewPanel(QWidget):
 
     def _stop_frame_playback(self) -> None:
         self._play_timer.stop()
-        self.play_button.setText(self.tr("播放"))
+        self._set_play_state(self.play_button, False)
 
     def _stop_gallery(self) -> None:
         self._stop_frame_playback()
@@ -1152,7 +1343,7 @@ class PreviewPanel(QWidget):
         backend = self.video_backend
         if backend is None or not backend.available:
             return
-        if self.video_play_button.text() == self.tr("暂停"):
+        if self._video_playing:
             backend.pause()
         else:
             backend.play()
@@ -1160,9 +1351,8 @@ class PreviewPanel(QWidget):
     def _on_video_playing(self, playing: bool) -> None:
         if self._kind != "video":
             return
-        self.video_play_button.setText(
-            self.tr("暂停") if playing else self.tr("播放")
-        )
+        self._video_playing = bool(playing)
+        self._set_play_state(self.video_play_button, self._video_playing)
 
     def _on_video_duration(self, duration: int) -> None:
         self._video_duration = max(0, int(duration))
@@ -1194,7 +1384,7 @@ class PreviewPanel(QWidget):
         self._update_video_time(value)
 
     def _toggle_mute(self, muted: bool) -> None:
-        self.mute_button.setText(self.tr("取消静音") if muted else self.tr("静音"))
+        self._set_mute_state(muted)
         backend = self.video_backend
         if backend is not None and backend.available:
             backend.set_muted(muted)
@@ -1217,6 +1407,8 @@ class PreviewPanel(QWidget):
         if self._kind != "video":
             return
         self._video_loaded = False
+        self._video_playing = False
+        self._set_play_state(self.video_play_button, False)
         self._set_video_controls_enabled(False)
         backend = self.video_backend
         if backend is not None and backend.available:
@@ -1230,6 +1422,8 @@ class PreviewPanel(QWidget):
         if backend is not None and (self._video_loaded or self._kind == "video"):
             backend.release()
         self._video_loaded = False
+        self._video_playing = False
+        self._set_play_state(self.video_play_button, False)
         self._video_released = True
         if clear_source:
             self._video_path = None
@@ -1239,7 +1433,6 @@ class PreviewPanel(QWidget):
             self._set_video_controls_enabled(False)
             self.video_fallback.show_paused()
             self.video_stack.setCurrentWidget(self.video_fallback)
-            self.video_play_button.setText(self.tr("播放"))
 
     def release_media(self) -> None:
         """Release playback handles before files may be replaced or deleted."""
