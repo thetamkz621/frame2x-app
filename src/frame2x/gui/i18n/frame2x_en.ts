@@ -3075,114 +3075,114 @@ Common variables: {video} {frames_pattern} {audio} {ffmpeg}</translation>
 <context>
     <name>PreviewPanel</name>
     <message>
-        <location filename="../preview.py" line="457"/>
+        <location filename="../preview.py" line="466"/>
         <source>预览</source>
         <translation>Preview</translation>
     </message>
     <message>
-        <location filename="../preview.py" line="482"/>
+        <location filename="../preview.py" line="491"/>
         <source>上一项</source>
         <translation>Previous</translation>
     </message>
     <message>
-        <location filename="../preview.py" line="486"/>
-        <location filename="../preview.py" line="539"/>
-        <location filename="../preview.py" line="704"/>
-        <location filename="../preview.py" line="812"/>
-        <location filename="../preview.py" line="956"/>
-        <location filename="../preview.py" line="1092"/>
-        <location filename="../preview.py" line="1164"/>
+        <location filename="../preview.py" line="495"/>
+        <location filename="../preview.py" line="543"/>
+        <location filename="../preview.py" line="730"/>
+        <location filename="../preview.py" line="838"/>
+        <location filename="../preview.py" line="986"/>
+        <location filename="../preview.py" line="1149"/>
+        <location filename="../preview.py" line="1227"/>
         <source>播放</source>
         <translation>Play</translation>
     </message>
     <message>
-        <location filename="../preview.py" line="488"/>
+        <location filename="../preview.py" line="497"/>
         <source>下一项</source>
         <translation>Next</translation>
     </message>
     <message>
-        <location filename="../preview.py" line="552"/>
-        <location filename="../preview.py" line="815"/>
-        <location filename="../preview.py" line="1124"/>
+        <location filename="../preview.py" line="556"/>
+        <location filename="../preview.py" line="841"/>
+        <location filename="../preview.py" line="1182"/>
         <source>静音</source>
         <translation>Mute</translation>
     </message>
     <message>
-        <location filename="../preview.py" line="557"/>
+        <location filename="../preview.py" line="561"/>
         <source>音量</source>
         <translation>Volume</translation>
     </message>
     <message>
-        <location filename="../preview.py" line="607"/>
+        <location filename="../preview.py" line="633"/>
         <source>选择要预览的节点</source>
         <translation>Select a node to preview</translation>
     </message>
     <message>
-        <location filename="../preview.py" line="663"/>
+        <location filename="../preview.py" line="689"/>
         <source>没有可预览的图片</source>
         <translation>No images to preview</translation>
     </message>
     <message>
-        <location filename="../preview.py" line="787"/>
+        <location filename="../preview.py" line="813"/>
         <source>视频文件不存在或无法读取</source>
         <translation>Video file does not exist or cannot be read</translation>
     </message>
     <message>
-        <location filename="../preview.py" line="861"/>
+        <location filename="../preview.py" line="891"/>
         <source>帧</source>
         <translation>frames</translation>
     </message>
     <message>
-        <location filename="../preview.py" line="861"/>
+        <location filename="../preview.py" line="891"/>
         <source>张</source>
         <translation>images</translation>
     </message>
     <message>
-        <location filename="../preview.py" line="862"/>
+        <location filename="../preview.py" line="892"/>
         <source>已生成 {} {}</source>
         <translation>Generated {} {}</translation>
     </message>
     <message>
-        <location filename="../preview.py" line="867"/>
+        <location filename="../preview.py" line="897"/>
         <source>等待首个结果…</source>
         <translation>Waiting for the first result…</translation>
     </message>
     <message>
-        <location filename="../preview.py" line="871"/>
-        <location filename="../preview.py" line="880"/>
-        <location filename="../preview.py" line="887"/>
+        <location filename="../preview.py" line="901"/>
+        <location filename="../preview.py" line="910"/>
+        <location filename="../preview.py" line="917"/>
         <source>处理中</source>
         <translation>Processing</translation>
     </message>
     <message>
-        <location filename="../preview.py" line="897"/>
+        <location filename="../preview.py" line="927"/>
         <source>{} / {}</source>
         <translation>{} / {}</translation>
     </message>
     <message>
-        <location filename="../preview.py" line="946"/>
-        <location filename="../preview.py" line="1083"/>
-        <location filename="../preview.py" line="1092"/>
+        <location filename="../preview.py" line="976"/>
+        <location filename="../preview.py" line="1140"/>
+        <location filename="../preview.py" line="1149"/>
         <source>暂停</source>
         <translation>Pause</translation>
     </message>
     <message>
-        <location filename="../preview.py" line="971"/>
+        <location filename="../preview.py" line="1001"/>
         <source>图片路径无效</source>
         <translation>Invalid image path</translation>
     </message>
     <message>
-        <location filename="../preview.py" line="974"/>
+        <location filename="../preview.py" line="1004"/>
         <source>正在载入…</source>
         <translation>Loading…</translation>
     </message>
     <message>
-        <location filename="../preview.py" line="1013"/>
+        <location filename="../preview.py" line="1043"/>
         <source>图片文件无法读取</source>
         <translation>Cannot read the image file</translation>
     </message>
     <message>
-        <location filename="../preview.py" line="1124"/>
+        <location filename="../preview.py" line="1182"/>
         <source>取消静音</source>
         <translation>Unmute</translation>
     </message>
@@ -3768,31 +3768,41 @@ This will not delete artifacts, cache, run directories, or execution history. Co
     <name>VideoFallback</name>
     <message>
         <location filename="../preview.py" line="335"/>
+        <source>视频预览</source>
+        <translation>Video preview</translation>
+    </message>
+    <message>
+        <location filename="../preview.py" line="336"/>
+        <source>点击播放以加载视频画面。</source>
+        <translation>Click Play to load the video.</translation>
+    </message>
+    <message>
+        <location filename="../preview.py" line="343"/>
         <source>无法播放视频</source>
         <translation>Video unavailable</translation>
     </message>
     <message>
-        <location filename="../preview.py" line="337"/>
+        <location filename="../preview.py" line="345"/>
         <source>缺少可用的视频播放组件</source>
         <translation>No compatible video playback component is available.</translation>
     </message>
     <message>
-        <location filename="../preview.py" line="345"/>
+        <location filename="../preview.py" line="353"/>
         <source>无法播放此视频</source>
         <translation>Cannot play this video</translation>
     </message>
     <message>
-        <location filename="../preview.py" line="346"/>
+        <location filename="../preview.py" line="354"/>
         <source>请检查文件格式或系统解码组件。</source>
         <translation>Check the file format and system media components.</translation>
     </message>
     <message>
-        <location filename="../preview.py" line="353"/>
+        <location filename="../preview.py" line="361"/>
         <source>预览已暂停</source>
         <translation>Preview paused</translation>
     </message>
     <message>
-        <location filename="../preview.py" line="354"/>
+        <location filename="../preview.py" line="362"/>
         <source>运行结束后会自动刷新当前结果。</source>
         <translation>The latest result will appear here when the run finishes.</translation>
     </message>

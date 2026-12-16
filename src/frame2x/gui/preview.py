@@ -46,6 +46,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..core.data import FrameSequence, ImageSet
+from ..core.logging import LOGGER
 from . import theme
 from .preview_video import VideoBackend, create_video_backend
 
@@ -329,6 +330,14 @@ class VideoFallback(QFrame):
         layout.addStretch(1)
         self.refresh_theme()
 
+    def show_ready(self) -> None:
+        self._show_state(
+            unavailable=False,
+            title=self.tr("视频预览"),
+            description=self.tr("点击播放以加载视频画面。"),
+            detail="",
+        )
+
     def show_unavailable(self, technical: str = "") -> None:
         self._show_state(
             unavailable=True,
@@ -429,6 +438,7 @@ class PreviewPanel(QWidget):
         self._video_loaded = False
         self._video_duration = 0
         self._video_position = 0
+        self._video_backend_installed = False
 
         self._decode_signals = _DecodeSignals(self)
         self._decode_signals.finished.connect(self._on_decoded)
@@ -525,16 +535,7 @@ class PreviewPanel(QWidget):
         self.video_stack.setMinimumHeight(150)
         self.video_fallback = VideoFallback()
         self.video_stack.addWidget(self.video_fallback)
-        backend = video_backend if video_backend is not None else create_video_backend(self)
-        self.video_backend = backend
-        if backend.available:
-            self.video_stack.addWidget(backend.widget())
-            self.video_stack.setCurrentWidget(backend.widget())
-            backend.widget().hide()
-        else:
-            # Backend implementations may still expose a placeholder widget;
-            # it is not part of the stack and must never float over the panel.
-            backend.widget().hide()
+        self.video_backend: VideoBackend | None = None
         video_layout.addWidget(self.video_stack, 1)
 
         video_controls = QHBoxLayout()
@@ -583,14 +584,37 @@ class PreviewPanel(QWidget):
         self.mute_button.toggled.connect(self._toggle_mute)
         self.volume_slider.valueChanged.connect(self._change_volume)
 
+        self._thumb_model: ThumbnailModel | None = None
+        self._thumbnail_selection = None
+        self._create_shortcuts()
+        if video_backend is not None:
+            self._install_video_backend(video_backend)
+
+    def _install_video_backend(self, backend: VideoBackend) -> None:
+        """Attach a backend without importing Qt Multimedia at startup."""
+        if self._video_backend_installed:
+            return
         backend.position_changed.connect(self._on_video_position)
         backend.duration_changed.connect(self._on_video_duration)
         backend.playing_changed.connect(self._on_video_playing)
         backend.error_changed.connect(self._on_video_error)
+        self.video_backend = backend
+        if backend.available:
+            # QStackedWidget keeps non-current pages hidden. Avoid an immediate
+            # setCurrentWidget()+hide() pair here: remapping QVideoWidget's
+            # native X11 window twice in one event turn can deadlock KWin.
+            self.video_stack.addWidget(backend.widget())
+        else:
+            # Backend implementations may still expose a placeholder widget;
+            # it is not part of the stack and must never float over the panel.
+            backend.widget().hide()
+        self._video_backend_installed = True
 
-        self._thumb_model: ThumbnailModel | None = None
-        self._thumbnail_selection = None
-        self._create_shortcuts()
+    def _ensure_video_backend(self) -> VideoBackend:
+        if self.video_backend is None:
+            self._install_video_backend(create_video_backend(self))
+        assert self.video_backend is not None
+        return self.video_backend
 
     def _create_shortcuts(self) -> None:
         self._shortcut_previous = QShortcut(QKeySequence(Qt.Key.Key_Left), self)
@@ -805,7 +829,7 @@ class PreviewPanel(QWidget):
         self.detail.setText(detail)
         self._video_path = Path(path)
         self._video_released = False
-        self._video_loaded = True
+        self._video_loaded = False
         self._video_duration = 0
         self._video_position = 0
         self.video_slider.blockSignals(True)
@@ -818,18 +842,22 @@ class PreviewPanel(QWidget):
         self.mute_button.setChecked(False)
         self.mute_button.setText(self.tr("静音"))
         self.mute_button.blockSignals(False)
-        self._set_video_controls_enabled(self.video_backend.available)
-        if self.video_backend.available:
-            self.video_backend.set_muted(False)
-            self.video_backend.set_volume(self.volume_slider.value())
-            self.video_stack.setCurrentWidget(self.video_backend.widget())
-            self.video_backend.widget().show()
-            self.video_backend.load(self._video_path)
-        else:
+        backend = self.video_backend
+        if backend is None:
+            # Avoid loading Qt Multimedia merely to show the video pane. On
+            # remote/headless systems the media plugin can block or crash
+            # during initialization; activate it only on an explicit play.
+            self._set_video_controls_enabled(False)
+            self.video_play_button.setEnabled(True)
             self.video_stack.setCurrentWidget(self.video_fallback)
-            self.video_fallback.show_unavailable(
-                self.video_backend.unavailable_reason
-            )
+            self.video_fallback.show_ready()
+        else:
+            self._set_video_controls_enabled(backend.available)
+            if backend.available:
+                self._load_video_into_backend(play=False)
+            else:
+                self.video_stack.setCurrentWidget(self.video_fallback)
+                self.video_fallback.show_unavailable(backend.unavailable_reason)
 
     def show_video_data(
         self,
@@ -1076,18 +1104,58 @@ class PreviewPanel(QWidget):
         self.mute_button.setEnabled(enabled)
         self.volume_slider.setEnabled(enabled)
 
+    def _load_video_into_backend(self, *, play: bool) -> bool:
+        if self._video_path is None or not self._video_path.is_file():
+            self._video_loaded = False
+            self._set_video_controls_enabled(False)
+            self.video_fallback.show_error("")
+            self.video_stack.setCurrentWidget(self.video_fallback)
+            return False
+        backend = self._ensure_video_backend()
+        if not backend.available:
+            self._video_loaded = False
+            self._set_video_controls_enabled(False)
+            self.video_fallback.show_unavailable(backend.unavailable_reason)
+            self.video_stack.setCurrentWidget(self.video_fallback)
+            return False
+        backend.set_muted(False)
+        backend.set_volume(self.volume_slider.value())
+        # setCurrentWidget() shows the page; do not separately hide/show the
+        # native video window (see _install_video_backend).
+        LOGGER.info("preview video: switching to video surface")
+        self.video_stack.setCurrentWidget(backend.widget())
+        LOGGER.info("preview video: video surface visible")
+        self._video_loaded = True
+        self._video_released = False
+        self._set_video_controls_enabled(True)
+        try:
+            backend.load(self._video_path)
+        except (OSError, RuntimeError) as exc:
+            self._on_video_error(str(exc) or type(exc).__name__)
+            return False
+        if not self._video_loaded:
+            return False
+        if play:
+            try:
+                backend.play()
+            except (OSError, RuntimeError) as exc:
+                self._on_video_error(str(exc) or type(exc).__name__)
+                return False
+        return True
+
     def toggle_video_playback(self) -> None:
-        if (
-            self._kind != "video"
-            or not self._video_loaded
-            or self._video_released
-            or not self.video_backend.available
-        ):
+        if self._kind != "video" or self._video_released:
+            return
+        if not self._video_loaded:
+            self._load_video_into_backend(play=True)
+            return
+        backend = self.video_backend
+        if backend is None or not backend.available:
             return
         if self.video_play_button.text() == self.tr("暂停"):
-            self.video_backend.pause()
+            backend.pause()
         else:
-            self.video_backend.play()
+            backend.play()
 
     def _on_video_playing(self, playing: bool) -> None:
         if self._kind != "video":
@@ -1120,41 +1188,47 @@ class PreviewPanel(QWidget):
     def _finish_video_seek(self) -> None:
         self._seeking = False
         value = self.video_slider.value()
-        if not self._video_released and self.video_backend.available:
-            self.video_backend.set_position(value)
+        backend = self.video_backend
+        if not self._video_released and backend is not None and backend.available:
+            backend.set_position(value)
         self._update_video_time(value)
 
     def _toggle_mute(self, muted: bool) -> None:
         self.mute_button.setText(self.tr("取消静音") if muted else self.tr("静音"))
-        if self.video_backend.available:
-            self.video_backend.set_muted(muted)
+        backend = self.video_backend
+        if backend is not None and backend.available:
+            backend.set_muted(muted)
 
     def _change_volume(self, value: int) -> None:
-        if self.video_backend.available:
-            self.video_backend.set_volume(value)
+        backend = self.video_backend
+        if backend is not None and backend.available:
+            backend.set_volume(value)
 
     def _on_video_slider_value_changed(self, value: int) -> None:
         """Seek for track clicks and keyboard changes, not programmatic updates."""
         if self._kind != "video" or self._seeking:
             return
         self._update_video_time(value)
-        if not self._video_released and self.video_backend.available:
-            self.video_backend.set_position(value)
+        backend = self.video_backend
+        if not self._video_released and backend is not None and backend.available:
+            backend.set_position(value)
 
     def _on_video_error(self, message: str) -> None:
         if self._kind != "video":
             return
         self._video_loaded = False
         self._set_video_controls_enabled(False)
-        if self.video_backend.available:
+        backend = self.video_backend
+        if backend is not None and backend.available:
             self.video_fallback.show_error(message)
         else:
             self.video_fallback.show_unavailable(message)
         self.video_stack.setCurrentWidget(self.video_fallback)
 
     def _release_video(self, *, clear_source: bool) -> None:
-        if self._video_loaded or self._kind == "video":
-            self.video_backend.release()
+        backend = self.video_backend
+        if backend is not None and (self._video_loaded or self._kind == "video"):
+            backend.release()
         self._video_loaded = False
         self._video_released = True
         if clear_source:

@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -7,7 +10,7 @@ import pytest
 
 pytest.importorskip("PySide6")
 
-from PySide6.QtCore import QCoreApplication, QEvent
+from PySide6.QtCore import QCoreApplication, QEvent, QObject, Signal
 from PySide6.QtGui import QColor, QPixmap
 from PySide6.QtWidgets import QApplication, QWidget
 
@@ -33,7 +36,11 @@ from frame2x.gui.canvas import NodeCanvas
 from frame2x.gui.main_window import MainWindow
 from frame2x.gui.preview import PreviewPanel
 from frame2x.gui.preview_controller import PreviewController
-from frame2x.gui.preview_video import UnavailableVideoBackend, VideoBackend
+from frame2x.gui.preview_video import (
+    NativeVideoBackend,
+    UnavailableVideoBackend,
+    VideoBackend,
+)
 
 
 @pytest.fixture(scope="module")
@@ -83,6 +90,58 @@ def close_window(window: MainWindow) -> None:
     window.deleteLater()
     QCoreApplication.sendPostedEvents(None, int(QEvent.Type.DeferredDelete))
     QCoreApplication.processEvents()
+
+
+class FakeMediaPlayer(QObject):
+    positionChanged = Signal("qlonglong")
+    durationChanged = Signal("qlonglong")
+    playbackStateChanged = Signal(object)
+    mediaStatusChanged = Signal(object)
+    errorOccurred = Signal(object, str)
+
+    class PlaybackState:
+        PlayingState = 1
+
+    class MediaStatus:
+        EndOfMedia = 2
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.calls: list[tuple] = []
+
+    def setVideoOutput(self, widget) -> None:
+        self.calls.append(("video", widget))
+
+    def setAudioOutput(self, audio) -> None:
+        self.calls.append(("audio", audio))
+
+    def setSource(self, source) -> None:
+        self.calls.append(("source", source))
+
+    def setPosition(self, position: int) -> None:
+        self.calls.append(("position", position))
+
+    def play(self) -> None:
+        self.calls.append(("play",))
+
+    def pause(self) -> None:
+        self.calls.append(("pause",))
+
+    def stop(self) -> None:
+        self.calls.append(("stop",))
+
+
+class FakeAudioOutput(QObject):
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.muted = False
+        self.volume = 1.0
+
+    def setMuted(self, muted: bool) -> None:
+        self.muted = bool(muted)
+
+    def setVolume(self, volume: float) -> None:
+        self.volume = float(volume)
 
 
 class FakeVideoBackend(VideoBackend):
@@ -139,6 +198,28 @@ class FakeVideoBackend(VideoBackend):
 
     def set_volume(self, percent: int) -> None:
         self.volumes.append(int(percent))
+
+
+def test_native_video_backend_relays_qlonglong_player_signals(app):
+    backend = NativeVideoBackend(
+        (FakeAudioOutput, FakeMediaPlayer, QWidget)
+    )
+    positions: list[int] = []
+    durations: list[int] = []
+    playing: list[bool] = []
+    backend.position_changed.connect(positions.append)
+    backend.duration_changed.connect(durations.append)
+    backend.playing_changed.connect(playing.append)
+
+    backend._player.positionChanged.emit(86_400_123)
+    backend._player.durationChanged.emit(86_500_000)
+    backend._player.playbackStateChanged.emit(
+        FakeMediaPlayer.PlaybackState.PlayingState
+    )
+
+    assert positions == [86_400_123]
+    assert durations == [86_500_000]
+    assert playing == [True]
 
 
 def test_preview_panel_navigates_images_and_loads_thumbnails_lazily(app, tmp_path):
@@ -238,6 +319,125 @@ def test_preview_panel_steps_and_plays_a_frame_sequence(app, tmp_path):
         panel.close()
 
 
+def test_preview_panel_does_not_load_multimedia_until_play(
+    app, tmp_path, monkeypatch
+):
+    from frame2x.gui import preview as preview_module
+
+    video = tmp_path / "clip.mp4"
+    video.write_bytes(b"video")
+    created: list[object] = []
+    backend = FakeVideoBackend()
+
+    def factory(parent=None):
+        created.append(parent)
+        return backend
+
+    monkeypatch.setattr(preview_module, "create_video_backend", factory)
+    panel = PreviewPanel()
+    try:
+        panel.resize(320, 420)
+        panel.show()
+        panel.show_video_path("视频输入", video, video.name, status="即时预览")
+        assert created == []
+        assert panel.video_backend is None
+        assert "视频预览" in panel.video_fallback.text()
+        assert panel.video_play_button.isEnabled()
+        assert not panel.video_slider.isEnabled()
+
+        panel.video_play_button.click()
+        assert len(created) == 1
+        assert backend.loaded == [video.resolve()]
+        assert backend.play_calls == 1
+        assert panel.video_backend is backend
+        assert panel.video_slider.isEnabled()
+    finally:
+        panel.close()
+
+
+def test_preview_module_does_not_import_qt_multimedia_at_startup():
+    root = Path(__file__).resolve().parents[1]
+    env = dict(os.environ)
+    pythonpath = str(root / "src")
+    if env.get("PYTHONPATH"):
+        pythonpath = f"{pythonpath}{os.pathsep}{env['PYTHONPATH']}"
+    env["PYTHONPATH"] = pythonpath
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            (
+                "import sys; import frame2x.gui.preview; "
+                "raise SystemExit(1 if 'PySide6.QtMultimedia' in sys.modules else 0)"
+            ),
+        ],
+        cwd=root,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=15,
+    )
+    assert result.returncode == 0, result.stderr
+
+
+def test_pulse_audio_availability_probes_configured_unix_socket(monkeypatch):
+    from frame2x.gui import preview_video
+
+    monkeypatch.setenv("PULSE_SERVER", "unix:/tmp/frame2x-test-pulse")
+    monkeypatch.setattr(
+        preview_video,
+        "_pulse_socket_connectable",
+        lambda path: path == "/tmp/frame2x-test-pulse",
+    )
+    assert preview_video._pulse_audio_available()
+
+    monkeypatch.setattr(
+        preview_video, "_pulse_socket_connectable", lambda _path: False
+    )
+    assert not preview_video._pulse_audio_available()
+
+
+@pytest.mark.skipif(
+    not sys.platform.startswith("linux"),
+    reason="PulseAudio selection is Linux-specific",
+)
+def test_linux_video_environment_prefers_pulseaudio_over_pipewire(monkeypatch):
+    from frame2x.gui import preview_video
+
+    monkeypatch.delenv("QT_AUDIO_BACKEND", raising=False)
+    monkeypatch.setattr(preview_video, "_pipewire_socket_present", lambda: True)
+    monkeypatch.setattr(preview_video, "_pulse_audio_available", lambda: True)
+
+    preview_video._configure_qt_multimedia_environment()
+
+    assert os.environ["QT_AUDIO_BACKEND"] == "pulseaudio"
+
+
+@pytest.mark.skipif(
+    not sys.platform.startswith("linux"),
+    reason="PulseAudio selection is Linux-specific",
+)
+def test_linux_video_environment_respects_override_and_single_backends(monkeypatch):
+    from frame2x.gui import preview_video
+
+    monkeypatch.setenv("QT_AUDIO_BACKEND", "pipewire")
+    monkeypatch.setattr(preview_video, "_pipewire_socket_present", lambda: True)
+    monkeypatch.setattr(preview_video, "_pulse_audio_available", lambda: True)
+    preview_video._configure_qt_multimedia_environment()
+    assert os.environ["QT_AUDIO_BACKEND"] == "pipewire"
+
+    monkeypatch.delenv("QT_AUDIO_BACKEND")
+    monkeypatch.setattr(preview_video, "_pulse_audio_available", lambda: False)
+    preview_video._configure_qt_multimedia_environment()
+    assert "QT_AUDIO_BACKEND" not in os.environ
+
+    monkeypatch.setattr(preview_video, "_pipewire_socket_present", lambda: False)
+    monkeypatch.setattr(preview_video, "_pulse_audio_available", lambda: True)
+    preview_video._configure_qt_multimedia_environment()
+    assert "QT_AUDIO_BACKEND" not in os.environ
+
+
 def test_preview_panel_video_controls_do_not_autoplay_and_release_on_switch(
     app, tmp_path
 ):
@@ -248,7 +448,11 @@ def test_preview_panel_video_controls_do_not_autoplay_and_release_on_switch(
     try:
         panel.resize(320, 420)
         panel.show()
+        assert panel.video_stack.currentWidget() is panel.video_fallback
+        assert backend.widget().isHidden()
         panel.show_video_path("视频输入", video, video.name, status="即时预览")
+        assert panel.video_stack.currentWidget() is backend.widget()
+        assert not backend.widget().isHidden()
         assert backend.loaded == [video.resolve()]
         assert backend.play_calls == 0
         assert panel.video_play_button.text() == "播放"
@@ -275,6 +479,7 @@ def test_preview_panel_video_controls_do_not_autoplay_and_release_on_switch(
         assert backend.volumes[-1] == 35
         backend.error_changed.emit("codec unsupported")
         assert panel.video_stack.currentWidget() is panel.video_fallback
+        assert backend.widget().isHidden()
         assert not panel.video_play_button.isEnabled()
         assert "无法播放此视频" in panel.video_fallback.text()
         assert "codec unsupported" in panel.video_fallback.text()
