@@ -419,3 +419,62 @@ def test_rife_scales_converted_vfr_rate_by_actual_output_ratio(tmp_path, monkeyp
     )
 
     assert result["frames"].fps == pytest.approx(nominal_cfr_fps * 2)
+
+
+def test_rife_publishes_a_reset_preview_stream_for_each_pass(tmp_path, monkeypatch):
+    streams = []
+    counts = iter([4, 8])
+
+    class Result:
+        returncode = 0
+        tail = ""
+
+    def fake_scan(directory, fps):
+        return FrameSequence(
+            directory=directory,
+            fps=fps,
+            width=64,
+            height=64,
+            frame_count=next(counts),
+        )
+
+    monkeypatch.setattr(rife.tools, "require_binary", lambda *args: tmp_path / "rife")
+    monkeypatch.setattr(rife, "require_directory", lambda *args: tmp_path)
+    monkeypatch.setattr(rife, "scan_frames", fake_scan)
+    monkeypatch.setattr(rife, "gpu_memories", lambda _value: [8192])
+    monkeypatch.setattr(rife, "run_process", lambda *_args, **_kwargs: Result())
+
+    frames = FrameSequence(
+        directory=tmp_path / "frames",
+        fps=24.0,
+        width=64,
+        height=64,
+        frame_count=2,
+    )
+    ctx = ExecutionContext(
+        node_id="rife",
+        label="RIFE",
+        work_dir=tmp_path / "work",
+        workspace=tmp_path,
+        cancel_event=threading.Event(),
+        log=lambda _message: None,
+        progress=lambda _value: None,
+        preview=streams.append,
+    )
+
+    rife.RifeExecutor().run(
+        None,
+        {"model": str(tmp_path / "model"), "multiplier": 4, "gpu": "auto"},
+        {"frames": frames},
+        ctx,
+    )
+
+    assert len(streams) == 2
+    assert streams[0].operation_id == streams[1].operation_id
+    assert [stream.revision for stream in streams] == [1, 2]
+    assert [stream.expected_count for stream in streams] == [4, 8]
+    assert [stream.fps for stream in streams] == [48.0, 96.0]
+    assert streams[0].stage and streams[1].stage
+    assert streams[0].stage != streams[1].stage
+    assert streams[0].directory != streams[1].directory
+    assert streams[0].kind == streams[1].kind == "frames"

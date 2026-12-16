@@ -15,6 +15,7 @@ import shutil
 import signal
 import subprocess
 import threading
+import uuid
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
@@ -23,6 +24,28 @@ from .i18n import tr
 
 LogCallback = Callable[[str], None]
 ProgressCallback = Callable[[float | None], None]
+
+
+@dataclass(frozen=True)
+class PreviewStream:
+    """Ephemeral location of frames an executor is producing.
+
+    A stream is a hint for the GUI only. It is never an output value, is never
+    serialized, and cannot be consumed by downstream nodes. ``revision``
+    changes whenever an executor starts a new stage such as the next RIFE pass.
+    """
+
+    node_id: str
+    operation_id: str
+    kind: str
+    directory: Path
+    expected_count: int | None = None
+    stage: str = ""
+    fps: float = 0.0
+    revision: int = 0
+
+
+PreviewCallback = Callable[[PreviewStream], None]
 
 
 class ExecutionError(RuntimeError):
@@ -93,6 +116,7 @@ class ExecutionContext:
         progress: ProgressCallback,
         progress_detail: Callable[[str], None] | None = None,
         cancel_timeout: float | None = None,
+        preview: PreviewCallback | None = None,
     ) -> None:
         self.node_id = node_id
         self.label = label
@@ -102,6 +126,9 @@ class ExecutionContext:
         self._log = log
         self._progress = progress
         self._progress_detail = progress_detail
+        self._preview = preview
+        self._preview_operation = uuid.uuid4().hex
+        self._preview_revision = 0
         self.cancel_timeout = (
             cancel_timeout_seconds() if cancel_timeout is None else max(0.01, float(cancel_timeout))
         )
@@ -118,6 +145,44 @@ class ExecutionContext:
             self._progress(max(0.0, min(1.0, float(value))))
         if detail is not None and self._progress_detail is not None:
             self._progress_detail(str(detail))
+
+    def preview_stream(
+        self,
+        kind: str,
+        directory: str | Path,
+        *,
+        expected_count: int | None = None,
+        stage: str = "",
+        fps: float = 0.0,
+    ) -> None:
+        """Publish an ephemeral frame directory for in-progress GUI previews.
+
+        Preview publication is best-effort and deliberately isolated from the
+        execution result: a broken or unavailable preview consumer must never
+        fail a node run.
+        """
+        if kind not in {"images", "frames"}:
+            return
+        path = Path(directory).expanduser().resolve()
+        self._preview_revision += 1
+        stream = PreviewStream(
+            node_id=self.node_id,
+            operation_id=self._preview_operation,
+            kind=kind,
+            directory=path,
+            expected_count=(
+                max(0, int(expected_count)) if expected_count is not None else None
+            ),
+            stage=str(stage or ""),
+            fps=max(0.0, float(fps or 0.0)),
+            revision=self._preview_revision,
+        )
+        if self._preview is None:
+            return
+        try:
+            self._preview(stream)
+        except Exception:  # noqa: BLE001, S110 - preview is advisory only
+            pass
 
     # ------------------------------------------------------------ cancellation
     @property

@@ -172,6 +172,12 @@ class NcnnInterpolationExecutor(NodeExecutor):
         )
         describe = lambda done, total: f"[{done}/{total}]"
         progress = NcnnProgress(ctx, expected_frames, describe=describe)
+        ctx.preview_stream(
+            "frames",
+            output_dir,
+            expected_count=expected_frames,
+            fps=frames.fps * multiplier,
+        )
         ctx.progress(0.0, describe(0, expected_frames))
         result = run_process(
             command,

@@ -267,6 +267,12 @@ class RealCuganExecutor(NodeExecutor):
         )
         describe = lambda done, total: f"[{done}/{total}]"
         progress = NcnnProgress(ctx, item_count, describe=describe)
+        ctx.preview_stream(
+            "frames" if frames is not None else "images",
+            output_dir,
+            expected_count=item_count,
+            fps=frames.fps if frames is not None else 0.0,
+        )
         ctx.progress(0.0, describe(0, item_count))
         result = run_process(
             cmd,

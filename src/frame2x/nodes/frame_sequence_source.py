@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from ..core.data import DataError, resolve_path, scan_frames, scan_image_files
+from ..core.data import DataError, scan_frames, scan_image_files
 from ..core.executor import ExecutionContext, NodeExecutor
 from ..core.i18n import tr
 from ..core.registry import (
@@ -15,12 +15,11 @@ from ..core.registry import (
     ParamDef,
     PortDef,
 )
-from .common import as_float, as_str
+from ..core.source_inputs import frame_sequence_source_settings
 
 
 def _source_signature(parameters: dict, workspace: Path) -> dict:
-    raw = as_str(parameters.get("directory"))
-    directory = resolve_path(raw, workspace) if raw else None
+    directory, _fps = frame_sequence_source_settings(parameters, workspace)
     files = scan_image_files(directory) if directory is not None else []
     signatures = []
     for path in files:
@@ -44,13 +43,11 @@ def _source_signature(parameters: dict, workspace: Path) -> dict:
 
 class FrameSequenceSourceExecutor(NodeExecutor):
     def run(self, node, parameters: dict, inputs: dict, ctx: ExecutionContext) -> dict:
-        raw = as_str(parameters.get("directory"))
-        if not raw:
+        directory, fps = frame_sequence_source_settings(parameters, ctx.workspace)
+        if directory is None:
             raise DataError(tr("请选择帧序列目录"))
-        directory = resolve_path(raw, ctx.workspace)
         if not directory.is_dir():
             raise DataError(tr("帧序列目录不存在: {}", directory))
-        fps = as_float(parameters.get("fps"), 24.0)
         frames = scan_frames(directory, fps)
         ctx.progress(1.0)
         ctx.log(tr("已载入帧序列: {}", frames.summary()))

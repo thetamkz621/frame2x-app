@@ -6,6 +6,7 @@ pytest.importorskip("PySide6")
 
 import json
 import threading
+import time
 from dataclasses import replace
 from pathlib import Path
 
@@ -86,6 +87,17 @@ def close_window(window) -> None:
     window.deleteLater()
     QCoreApplication.sendPostedEvents(None, int(QEvent.Type.DeferredDelete))
     QCoreApplication.processEvents()
+
+
+def wait_until(app, predicate, timeout: float = 2.0) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        app.processEvents()
+        if predicate():
+            return True
+        time.sleep(0.01)
+    app.processEvents()
+    return bool(predicate())
 
 
 def send_wheel(canvas, position: QPoint, delta_y: int = -120) -> None:
@@ -794,7 +806,7 @@ def test_preview_panel_shows_the_first_frame(app, tmp_path):
         panel.show()
         app.processEvents()
         panel.show_frames("RIFE", frames)
-        app.processEvents()
+        assert wait_until(app, lambda: not panel.image.pixmap().isNull())
         pixmap = panel.image.pixmap()
         assert pixmap is not None and not pixmap.isNull()
         assert "1 帧" in panel.detail.text()
@@ -824,7 +836,7 @@ def test_preview_panel_shows_image_sets(app, tmp_path):
         panel.show()
         app.processEvents()
         panel.show_images("图片输入", images)
-        app.processEvents()
+        assert wait_until(app, lambda: not panel.image.pixmap().isNull())
         assert panel.image.pixmap() is not None
         assert not panel.image.pixmap().isNull()
         assert "2 张图片" in panel.detail.text()

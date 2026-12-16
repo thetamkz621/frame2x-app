@@ -1,0 +1,600 @@
+from __future__ import annotations
+
+import time
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip("PySide6")
+
+from PySide6.QtCore import QCoreApplication, QEvent
+from PySide6.QtGui import QColor, QPixmap
+from PySide6.QtWidgets import QApplication, QWidget
+
+from frame2x import nodes  # noqa: F401
+from frame2x.core.data import (
+    FrameSequence,
+    ImageItem,
+    ImageSet,
+    VideoData,
+    scan_frames,
+)
+from frame2x.core.executor import PreviewStream
+from frame2x.core.graph import (
+    Edge,
+    GroupDefinition,
+    GroupEndpoint,
+    NodeInstance,
+    WorkflowGraph,
+)
+from frame2x.core.groups import resolve_group_output
+from frame2x.core.registry import REGISTRY
+from frame2x.gui.canvas import NodeCanvas
+from frame2x.gui.main_window import MainWindow
+from frame2x.gui.preview import PreviewPanel
+from frame2x.gui.preview_controller import PreviewController
+from frame2x.gui.preview_video import UnavailableVideoBackend, VideoBackend
+
+
+@pytest.fixture(scope="module")
+def app():
+    instance = QApplication.instance()
+    return instance if instance is not None else QApplication([])
+
+
+def wait_until(app, predicate, timeout: float = 2.5) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        app.processEvents()
+        if predicate():
+            return True
+        time.sleep(0.01)
+    app.processEvents()
+    return bool(predicate())
+
+
+def make_png(path: Path, color: str, size: tuple[int, int] = (32, 24)) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    pixmap = QPixmap(*size)
+    pixmap.fill(QColor(color))
+    assert pixmap.save(str(path))
+    return path
+
+
+def make_frames(directory: Path, count: int, fps: float = 20.0) -> FrameSequence:
+    colors = ["#336699", "#996633", "#669933", "#993366", "#336633"]
+    for index in range(1, count + 1):
+        make_png(
+            directory / f"frame_{index:08d}.png",
+            colors[(index - 1) % len(colors)],
+            (32 + index, 20),
+        )
+    return scan_frames(directory, fps)
+
+
+def center_color(panel: PreviewPanel) -> QColor:
+    image = panel.image.pixmap().toImage()
+    return image.pixelColor(image.width() // 2, image.height() // 2)
+
+
+def close_window(window: MainWindow) -> None:
+    window._dirty = False
+    window.close()
+    window.deleteLater()
+    QCoreApplication.sendPostedEvents(None, int(QEvent.Type.DeferredDelete))
+    QCoreApplication.processEvents()
+
+
+class FakeVideoBackend(VideoBackend):
+    available = True
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._widget = QWidget()
+        self.loaded: list[Path] = []
+        self.play_calls = 0
+        self.pause_calls = 0
+        self.stop_calls = 0
+        self.release_calls = 0
+        self.positions: list[int] = []
+        self.muted: list[bool] = []
+        self.volumes: list[int] = []
+        self.playing = False
+
+    def widget(self) -> QWidget:
+        return self._widget
+
+    def load(self, path: Path) -> None:
+        self.loaded.append(Path(path))
+        self.duration_changed.emit(10_000)
+        self.position_changed.emit(0)
+        self.playing = False
+        self.playing_changed.emit(False)
+
+    def play(self) -> None:
+        self.play_calls += 1
+        self.playing = True
+        self.playing_changed.emit(True)
+
+    def pause(self) -> None:
+        self.pause_calls += 1
+        self.playing = False
+        self.playing_changed.emit(False)
+
+    def stop(self) -> None:
+        self.stop_calls += 1
+        self.playing = False
+        self.playing_changed.emit(False)
+
+    def release(self) -> None:
+        self.release_calls += 1
+        self.playing = False
+        self.playing_changed.emit(False)
+
+    def set_position(self, milliseconds: int) -> None:
+        self.positions.append(int(milliseconds))
+
+    def set_muted(self, muted: bool) -> None:
+        self.muted.append(bool(muted))
+
+    def set_volume(self, percent: int) -> None:
+        self.volumes.append(int(percent))
+
+
+def test_preview_panel_navigates_images_and_loads_thumbnails_lazily(app, tmp_path):
+    paths = [
+        make_png(tmp_path / name, color)
+        for name, color in (
+            ("first.png", "#336699"),
+            ("second.png", "#996633"),
+            ("third.png", "#669933"),
+        )
+    ]
+    images = ImageSet(
+        tuple(ImageItem(path, 32, 24, path.name) for path in paths),
+        root=tmp_path,
+    )
+    panel = PreviewPanel()
+    try:
+        panel.resize(320, 420)
+        panel.show()
+        panel.show_images("图片输入", images, status="即时预览", status_kind="live")
+        assert panel.status.text() == "即时预览"
+        assert panel.index_label.text() == "1 / 3"
+        assert wait_until(app, lambda: not panel.image.pixmap().isNull())
+        assert center_color(panel) == QColor("#336699")
+        assert panel.thumbnails.isVisible()
+        assert wait_until(
+            app,
+            lambda: (panel._generation, 0) in panel._thumb_cache,
+        )
+
+        panel.next_button.click()
+        assert panel.index_label.text() == "2 / 3"
+        assert wait_until(app, lambda: center_color(panel) == QColor("#996633"))
+        panel.step(-1)
+        assert wait_until(app, lambda: center_color(panel) == QColor("#336699"))
+
+        panel.thumbnails.setCurrentIndex(panel._thumb_model.index(2, 0))
+        assert wait_until(app, lambda: center_color(panel) == QColor("#669933"))
+        assert "3 张图片" in panel.detail.text()
+    finally:
+        panel.close()
+
+
+def test_preview_panel_keeps_large_image_sets_virtual_and_recovers_from_bad_file(
+    app, tmp_path
+):
+    paths = []
+    for index in range(30):
+        paths.append(make_png(tmp_path / f"{index:03d}.png", "#336699", (16, 12)))
+    bad = tmp_path / "031.png"
+    bad.write_bytes(b"not a png")
+    paths.append(bad)
+    panel = PreviewPanel()
+    try:
+        panel.resize(320, 420)
+        panel.show()
+        panel.show_image_paths("图片输入", paths, "31 张图片", status="即时预览")
+        assert wait_until(app, lambda: not panel.image.pixmap().isNull())
+        assert panel._thumb_model.rowCount() == 31
+        assert len(panel._thumb_cache) < len(paths)
+        assert wait_until(
+            app, lambda: (panel._generation, 0) in panel._thumb_cache
+        )
+
+        panel.step(30)
+        assert wait_until(app, lambda: panel.image.text() == "图片文件无法读取")
+        assert panel.detail.text() == "31 张图片"
+        panel.step(-1)
+        assert wait_until(app, lambda: not panel.image.pixmap().isNull())
+    finally:
+        panel.close()
+
+
+def test_preview_panel_steps_and_plays_a_frame_sequence(app, tmp_path):
+    frames = make_frames(tmp_path / "sequence", 3, fps=20.0)
+    panel = PreviewPanel()
+    try:
+        panel.resize(320, 420)
+        panel.show()
+        panel.show_frames("RIFE", frames, status="本次结果")
+        assert wait_until(app, lambda: not panel.image.pixmap().isNull())
+        assert "3 帧" in panel.detail.text()
+        assert "40x20" not in panel.detail.text()  # metadata comes from FrameSequence
+        assert panel.frame_slider.isVisible()
+        assert panel.frame_slider.maximum() == 2
+
+        panel.frame_slider.setValue(1)
+        assert panel.index_label.text() == "2 / 3"
+        assert wait_until(app, lambda: center_color(panel) == QColor("#996633"))
+
+        panel.play_button.click()
+        assert panel.play_button.text() == "暂停"
+        assert wait_until(app, lambda: panel._current_index == 2, timeout=1.5)
+        assert wait_until(app, lambda: panel.play_button.text() == "播放")
+        assert panel.index_label.text() == "3 / 3"
+    finally:
+        panel.close()
+
+
+def test_preview_panel_video_controls_do_not_autoplay_and_release_on_switch(
+    app, tmp_path
+):
+    video = tmp_path / "clip.mp4"
+    video.write_bytes(b"video")
+    backend = FakeVideoBackend()
+    panel = PreviewPanel(video_backend=backend)
+    try:
+        panel.resize(320, 420)
+        panel.show()
+        panel.show_video_path("视频输入", video, video.name, status="即时预览")
+        assert backend.loaded == [video.resolve()]
+        assert backend.play_calls == 0
+        assert panel.video_play_button.text() == "播放"
+        assert panel.video_play_button.isEnabled()
+        assert panel.video_time.text() == "00:00 / 00:10"
+
+        panel.video_play_button.click()
+        assert backend.play_calls == 1
+        assert panel.video_play_button.text() == "暂停"
+        panel.video_play_button.click()
+        assert backend.pause_calls == 1
+
+        backend.position_changed.emit(3200)
+        assert panel.video_slider.value() == 3200
+        assert panel.video_time.text() == "00:03 / 00:10"
+        panel.video_slider.setValue(7000)
+        panel._finish_video_seek()
+        assert backend.positions[-1] == 7000
+
+        panel.mute_button.click()
+        assert backend.muted[-1] is True
+        assert panel.mute_button.text() == "取消静音"
+        panel.volume_slider.setValue(35)
+        assert backend.volumes[-1] == 35
+        backend.error_changed.emit("codec unsupported")
+        assert panel.video_stack.currentWidget() is panel.video_fallback
+        assert not panel.video_play_button.isEnabled()
+        assert "无法播放此视频" in panel.video_fallback.text()
+        assert "codec unsupported" in panel.video_fallback.text()
+        assert not panel.video_fallback.detail_label.isHidden()
+        assert panel.detail.text() == video.name
+
+        panel.show_message("done")
+        assert backend.release_calls >= 1
+    finally:
+        panel.close()
+
+
+def test_preview_panel_reports_unavailable_video_backend(app, tmp_path):
+    video = tmp_path / "clip.mp4"
+    video.write_bytes(b"video")
+    panel = PreviewPanel(
+        video_backend=UnavailableVideoBackend("Qt Multimedia unavailable")
+    )
+    try:
+        panel.show()
+        panel.show_video_path("视频输入", video, video.name)
+        assert not panel.video_play_button.isEnabled()
+        assert panel.video_stack.currentWidget() is panel.video_fallback
+        assert panel.video_backend.widget().parent() is None
+        assert not panel.video_backend.widget().isVisible()
+        assert "无法播放视频" in panel.video_fallback.text()
+        assert "缺少可用的视频播放组件" in panel.video_fallback.text()
+        assert panel.video_fallback.detail_label.text() == "Qt Multimedia unavailable"
+        assert not panel.video_fallback.title_label.isHidden()
+        assert panel.detail.text() == video.name
+    finally:
+        panel.close()
+
+
+def test_controller_shows_immediate_image_and_frame_sources_without_running(
+    app, tmp_path
+):
+    first = make_png(tmp_path / "first.png", "#336699")
+    second = make_png(tmp_path / "second.png", "#996633")
+    graph = WorkflowGraph()
+    node = graph.add_node("image_input", node_id="image")
+    node.parameters = {"path": str(first)}
+    canvas = NodeCanvas(graph, REGISTRY, workspace=tmp_path)
+    panel = PreviewPanel()
+    controller = PreviewController(canvas, panel)
+    try:
+        panel.resize(320, 420)
+        panel.show()
+        canvas.node_items["image"].setSelected(True)
+        controller.refresh()
+        assert wait_until(app, lambda: panel._kind == "images")
+        assert "1 张图片" in panel.detail.text()
+        assert panel.status.text() == "即时预览"
+        assert wait_until(app, lambda: center_color(panel) == QColor("#336699"))
+        assert not canvas.node_outputs
+
+        node.parameters = {"path": str(second)}
+        controller.refresh(delay_source=True)
+        assert wait_until(app, lambda: center_color(panel) == QColor("#996633"))
+        assert "second.png" in panel.detail.text()
+
+        folder_graph = WorkflowGraph()
+        folder = folder_graph.add_node("image_input", node_id="folder")
+        folder.variant = "folder"
+        folder.parameters = {"directory": str(tmp_path / "missing-folder")}
+        canvas.set_graph(folder_graph)
+        canvas.node_items["folder"].setSelected(True)
+        controller.refresh()
+        assert wait_until(app, lambda: panel.image.text() == "图片目录不存在")
+        assert panel.status.property("kind") == "error"
+
+        empty_folder = tmp_path / "empty"
+        empty_folder.mkdir()
+        folder.parameters = {"directory": str(empty_folder)}
+        controller.refresh()
+        assert wait_until(app, lambda: panel.image.text() == "目录中没有图片")
+
+        frame_graph = WorkflowGraph()
+        source = frame_graph.add_node("frame_sequence_source", node_id="frames")
+        source.parameters = {"directory": str(tmp_path / "missing"), "fps": "12"}
+        canvas.set_graph(frame_graph)
+        canvas.node_items["frames"].setSelected(True)
+        controller.refresh()
+        assert wait_until(app, lambda: panel.status.text() == "即时预览")
+        assert wait_until(app, lambda: "帧序列目录不存在" in panel.image.text())
+        assert panel.status.property("kind") == "error"
+
+        sequence_dir = tmp_path / "sequence"
+        make_frames(sequence_dir, 2, fps=12.0)
+        source.parameters = {"directory": str(sequence_dir), "fps": "12"}
+        controller.refresh()
+        assert wait_until(app, lambda: panel._kind == "frames")
+        assert "2 帧 · 12 fps" in panel.detail.text()
+        assert panel.index_label.text() == "1 / 2"
+    finally:
+        controller.shutdown()
+        panel.close()
+
+
+def test_controller_uses_fake_video_backend_for_video_source_and_output(app, tmp_path):
+    first = tmp_path / "first.mp4"
+    first.write_bytes(b"first")
+    second = tmp_path / "second.mp4"
+    second.write_bytes(b"second")
+    graph = WorkflowGraph()
+    node = graph.add_node("video_source", node_id="video")
+    node.parameters = {"path": str(first)}
+    canvas = NodeCanvas(graph, REGISTRY, workspace=tmp_path)
+    backend = FakeVideoBackend()
+    panel = PreviewPanel(video_backend=backend)
+    controller = PreviewController(canvas, panel)
+    try:
+        panel.resize(320, 420)
+        panel.show()
+        canvas.node_items["video"].setSelected(True)
+        controller.refresh()
+        assert wait_until(app, lambda: backend.loaded == [first.resolve()])
+        assert panel.status.text() == "即时预览"
+        assert panel.detail.text() == "first.mp4"
+        assert backend.play_calls == 0
+
+        node.parameters = {"path": str(second)}
+        controller.refresh()
+        assert wait_until(app, lambda: backend.loaded[-1] == second.resolve())
+        assert panel.detail.text() == "second.mp4"
+        assert backend.play_calls == 0
+
+        # A completed video output uses the same controls and status badges.
+        output_graph = WorkflowGraph()
+        output_graph.add_node("encode_video", node_id="encode")
+        canvas.set_graph(output_graph)
+        output_video = VideoData(
+            path=first.resolve(), width=32, height=24, fps=24.0, frame_count=24
+        )
+        outputs = {"encode": {"video": output_video}}
+        canvas.set_outputs(outputs)
+        canvas.node_items["encode"].setSelected(True)
+        controller.on_run_finished(outputs)
+        assert wait_until(app, lambda: panel._kind == "video")
+        assert panel.status.text() == "本次结果"
+        assert backend.loaded[-1] == first.resolve()
+        assert panel.detail.text().startswith("first.mp4")
+    finally:
+        controller.shutdown()
+        panel.close()
+
+
+def test_controller_marks_previous_output_stale_and_maps_group_outputs(app, tmp_path):
+    graph = WorkflowGraph()
+    graph.add_node("rife", node_id="rife")
+    canvas = NodeCanvas(graph, REGISTRY, workspace=tmp_path)
+    panel = PreviewPanel()
+    controller = PreviewController(canvas, panel)
+    try:
+        panel.resize(320, 420)
+        panel.show()
+        canvas.node_items["rife"].setSelected(True)
+        controller.refresh()
+        assert panel.image.text() == "运行该节点以显示预览"
+
+        frames = make_frames(tmp_path / "frames", 2)
+        outputs = {"rife": {"frames": frames}}
+        canvas.set_outputs(outputs)
+        canvas.set_node_state("rife", "succeeded", "done")
+        controller.on_run_finished(outputs)
+        assert wait_until(app, lambda: panel._kind == "frames")
+        assert panel.status.text() == "本次结果"
+
+        canvas.set_node_state("rife", "stale", "参数已修改")
+        controller.refresh()
+        assert panel.status.text() == "上次结果"
+        assert panel.status.property("kind") == "stale"
+
+        group_graph = WorkflowGraph()
+        group_graph.groups["g1"] = GroupDefinition(
+            id="g1",
+            label="拆分组",
+            inputs=(GroupEndpoint("video", "视频"),),
+            outputs=(GroupEndpoint("frames", "帧序列"),),
+            nodes=(NodeInstance("split", "frame_extract"),),
+            edges=(
+                Edge("__group_input__", "video", "split", "video"),
+                Edge("split", "frames", "__group_output__", "frames"),
+            ),
+        )
+        group_graph.add_node("g1", node_id="group")
+        canvas.set_graph(group_graph)
+        group = group_graph.groups["g1"]
+        target = resolve_group_output(group_graph, "group", group, "frames")
+        assert target is not None
+        group_frames = make_frames(tmp_path / "group-frames", 1)
+        canvas.set_outputs({target[0]: {target[1]: group_frames}})
+        canvas.node_items["group"].setSelected(True)
+        controller.on_run_finished({target[0]: {target[1]: group_frames}})
+        assert wait_until(app, lambda: panel._kind == "frames")
+        assert panel.status.text() == "本次结果"
+    finally:
+        controller.shutdown()
+        panel.close()
+
+
+def test_controller_shows_processing_stream_then_final_output_and_clears_on_failure(
+    app, tmp_path
+):
+    graph = WorkflowGraph()
+    graph.add_node("rife", node_id="rife")
+    canvas = NodeCanvas(graph, REGISTRY, workspace=tmp_path)
+    panel = PreviewPanel()
+    controller = PreviewController(canvas, panel)
+    output_dir = tmp_path / "work" / "pass1"
+    output_dir.mkdir(parents=True)
+    try:
+        panel.resize(320, 420)
+        panel.show()
+        canvas.node_items["rife"].setSelected(True)
+        controller.on_run_started()
+        stream = PreviewStream(
+            node_id="rife",
+            operation_id="attempt-1",
+            kind="frames",
+            directory=output_dir,
+            expected_count=3,
+            stage="第 1/2 遍",
+            fps=24.0,
+            revision=1,
+        )
+        controller.on_preview_stream(stream)
+        assert panel.status.text() == "处理中"
+        assert panel.image.text() == "等待首个结果…"
+
+        make_png(output_dir / "00000001.png", "#336699")
+        assert wait_until(app, lambda: panel._kind == "frames", timeout=2.5)
+        assert wait_until(app, lambda: not panel.image.pixmap().isNull())
+        assert "已生成 1 / 3 帧" in panel.detail.text()
+        assert "第 1/2 遍" in panel.detail.text()
+        assert panel.status.text() == "处理中"
+
+        final_frames = scan_frames(output_dir, 24.0)
+        final_outputs = {"rife": {"frames": final_frames}}
+        controller.on_node_output("rife", final_outputs["rife"])
+        controller.on_node_state("rife", "succeeded")
+        assert wait_until(app, lambda: panel.status.text() == "本次结果")
+        assert panel._kind == "frames"
+        assert panel._detail_base == final_frames.summary()
+
+        controller.on_run_started()
+        second = tmp_path / "work" / "pass2"
+        second.mkdir()
+        stream2 = PreviewStream(
+            node_id="rife",
+            operation_id="attempt-2",
+            kind="frames",
+            directory=second,
+            expected_count=2,
+            stage="第 2/2 遍",
+            fps=24.0,
+            revision=1,
+        )
+        controller.on_preview_stream(stream2)
+        make_png(second / "00000001.png", "#996633")
+        assert wait_until(app, lambda: panel.status.text() == "处理中")
+        assert wait_until(app, lambda: panel._kind == "frames")
+        controller.on_node_state("rife", "failed")
+        assert wait_until(app, lambda: panel.image.text() == "运行该节点以显示预览")
+        assert panel.status.text() == ""
+    finally:
+        controller.shutdown()
+        panel.close()
+
+
+def test_controller_prompts_for_a_single_node_when_multiple_are_selected(app, tmp_path):
+    graph = WorkflowGraph()
+    graph.add_node("image_input", node_id="one")
+    graph.add_node("image_input", node_id="two")
+    canvas = NodeCanvas(graph, REGISTRY, workspace=tmp_path)
+    panel = PreviewPanel()
+    controller = PreviewController(canvas, panel)
+    try:
+        canvas.node_items["one"].setSelected(True)
+        canvas.node_items["two"].setSelected(True)
+        controller.refresh()
+        assert panel.image.text() == "请选择一个节点以预览"
+        canvas.scene().clearSelection()
+        controller.refresh()
+        assert panel.image.text() == "选择要预览的节点"
+    finally:
+        controller.shutdown()
+        panel.close()
+
+
+def test_main_window_connects_selection_and_immediate_preview(app, tmp_path):
+    image = make_png(tmp_path / "image.png", "#336699")
+    window = MainWindow()
+    try:
+        window.show()
+        graph = WorkflowGraph()
+        node = graph.add_node("image_input", node_id="image")
+        node.parameters = {"path": str(image)}
+        window.canvas.set_graph(graph)
+        window.canvas.node_items["image"].setSelected(True)
+        assert wait_until(
+            app,
+            lambda: window.preview_panel.status.text() == "即时预览"
+            and "image.png" in window.preview_panel.detail.text(),
+        )
+        assert window.canvas.node_outputs == {}
+    finally:
+        close_window(window)
+
+
+def test_stream_scan_reports_only_stable_files_and_coalesces(tmp_path):
+    # The scanner itself is deterministic and does not require Qt.
+    from frame2x.gui.preview_controller import _StableFileScanner
+
+    first = make_png(tmp_path / "0001.png", "#336699")
+    scanner = _StableFileScanner(hold_seconds=0.1)
+    assert scanner.scan(tmp_path, now=0.0) == ()
+    assert scanner.scan(tmp_path, now=0.05) == ()
+    assert scanner.scan(tmp_path, now=0.2) == (first.resolve(),)
+
+    second = make_png(tmp_path / "0002.png", "#996633")
+    assert scanner.scan(tmp_path, now=0.25) == (first.resolve(),)
+    assert scanner.scan(tmp_path, now=0.4) == (first.resolve(), second.resolve())

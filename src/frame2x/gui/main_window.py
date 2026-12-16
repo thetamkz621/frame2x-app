@@ -28,7 +28,6 @@ from PySide6.QtWidgets import (
 from .. import __version__, tools
 from ..core.artifacts import cleanup_old_runs, directory_size, run_cleanup_candidates
 from ..core.cache import OutputCache
-from ..core.data_types import DATA_TYPES
 from ..core.demo import demo_graph
 from ..core.failures import migrate_legacy_failures
 from ..core.graph import (
@@ -41,7 +40,6 @@ from ..core.graph import (
 from ..core.groups import (
     expand_workflow,
     load_group_preset,
-    resolve_group_output,
     save_group_preset,
 )
 from ..core.history import DELETED, HistoryStore
@@ -61,9 +59,9 @@ from . import node_text, theme
 from .canvas import NodeCanvas
 from .connections_dialog import ConnectionsDialog
 from .history import HistoryDialog
-from .node_item import NodeItem
 from .notices import NoticeStack, Toast
 from .preview import PreviewPanel
+from .preview_controller import PreviewController
 from .pseudo import PseudoPinManagerDialog, PseudoProvenanceDialog
 from .settings_dialog import SettingsDialog
 
@@ -76,6 +74,8 @@ class RunBridge(QObject):
     node_state = Signal(str, str, str)
     node_progress = Signal(str, object)
     node_progress_text = Signal(str, str)
+    node_output = Signal(str, object)
+    preview_stream = Signal(object)
     log = Signal(str, str, str)
     finished = Signal(object)
 
@@ -157,6 +157,8 @@ class MainWindow(QMainWindow):
         self._bridge.node_state.connect(self._on_node_state)
         self._bridge.node_progress.connect(self._on_node_progress)
         self._bridge.node_progress_text.connect(self._on_node_progress_text)
+        self._bridge.node_output.connect(self._on_node_output)
+        self._bridge.preview_stream.connect(self._on_preview_stream)
         self._bridge.log.connect(self._on_log)
         self._bridge.finished.connect(self._on_run_finished)
         self._hardware_bridge = HardwareProbeBridge()
@@ -498,7 +500,6 @@ class MainWindow(QMainWindow):
         theme.save_mode(mode)
         self.canvas.refresh_theme()
         self.preview_panel.refresh_theme()
-        self._update_preview()
         self._sync_theme_actions()
         label = self.tr("深色") if mode == "dark" else self.tr("浅色")
         self._append_log("界面", self.tr("已切换到{}模式").format(label))
@@ -664,9 +665,20 @@ class MainWindow(QMainWindow):
         )
         self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.preview_dock)
         self.resizeDocks([self.preview_dock], [300], Qt.Orientation.Horizontal)
+        self.preview_controller = PreviewController(
+            self.canvas, self.preview_panel, self
+        )
+        self.preview_dock.visibilityChanged.connect(self._on_preview_visibility)
         toggle = self.preview_dock.toggleViewAction()
         toggle.setText(self.tr("预览"))
         self.view_menu.addAction(toggle)
+
+    def _on_preview_visibility(self, visible: bool) -> None:
+        if not hasattr(self, "preview_panel"):
+            return
+        self.preview_panel.set_active(visible)
+        if visible and hasattr(self, "preview_controller"):
+            self.preview_controller.refresh()
 
     def _apply_group_states(self, report) -> None:
         grouped: dict[str, list] = {}
@@ -699,56 +711,11 @@ class MainWindow(QMainWindow):
                 message = self.tr("{} 个内部节点完成").format(len(records))
             self.canvas.set_node_state(root, state, message)
 
-    def _update_preview(self) -> None:
-        if not hasattr(self, "preview_panel"):
+    def _update_preview(self, *, delay_source: bool = False) -> None:
+        controller = getattr(self, "preview_controller", None)
+        if controller is None:
             return
-        selected = [
-            item for item in self.canvas.scene().selectedItems() if isinstance(item, NodeItem)
-        ]
-        if not selected:
-            self.preview_panel.show_prompt()
-            return
-        item = selected[0]
-        output_id = self.canvas.expanded_node_id(item.node.id)
-        outputs = self.canvas.available_outputs(output_id)
-        preview_value = None
-        preview_kind = ""
-        for value in outputs.values():
-            spec = DATA_TYPES.for_value(value)
-            if spec is not None and spec.preview_kind in {"frames", "images"}:
-                preview_value = value
-                preview_kind = spec.preview_kind
-                break
-        if preview_value is None:
-            group = self.canvas.root_graph.groups.get(item.node.type)
-            if group is not None:
-                for port in group.outputs:
-                    target = resolve_group_output(
-                        self.canvas.root_graph, output_id, group, port.id
-                    )
-                    value = (
-                        self.canvas.node_outputs.get(target[0], {}).get(target[1])
-                        if target
-                        else None
-                    )
-                    spec = DATA_TYPES.for_value(value)
-                    if spec is not None and spec.preview_kind in {
-                        "frames",
-                        "images",
-                    }:
-                        preview_value = value
-                        preview_kind = spec.preview_kind
-                        break
-        if preview_value is None:
-            message = self.tr("该节点暂不支持预览") if outputs else self.tr(
-                "运行该节点以显示预览"
-            )
-            self.preview_panel.show_message(message)
-            return
-        if preview_kind == "images":
-            self.preview_panel.show_images(item.definition.label, preview_value)
-        else:
-            self.preview_panel.show_frames(item.definition.label, preview_value)
+        controller.refresh(delay_source=delay_source)
 
     def _on_context_changed(self, breadcrumb: str) -> None:
         self._update_hint()
@@ -1151,6 +1118,11 @@ class MainWindow(QMainWindow):
         self._dismissed_failures.clear()
         self._running = True
         self._set_run_edit_lock(True)
+        self.preview_controller.on_run_started()
+        if not self.preview_controller.selected_is_live_source():
+            # Outputs may be cache-managed or cleaned when the run completes.
+            # Source inputs belong to the user and may stay playing.
+            self.preview_panel.release_media()
         self._update_failure_actions()
         self._node_total = len(plan)
         self._node_done = 0
@@ -1182,6 +1154,10 @@ class MainWindow(QMainWindow):
             node_progress=lambda node_id, value: self._bridge.node_progress.emit(node_id, value),
             node_progress_text=lambda node_id, text: self._bridge.node_progress_text.emit(
                 node_id, text
+            ),
+            preview=lambda stream: self._bridge.preview_stream.emit(stream),
+            output=lambda node_id, outputs: self._bridge.node_output.emit(
+                node_id, outputs
             ),
             log=lambda node_id, label, message: self._bridge.log.emit(node_id, label, message),
         )
@@ -1229,6 +1205,8 @@ class MainWindow(QMainWindow):
         self.canvas.set_node_state(node_id, state, message)
         previous = self._node_states.get(node_id)
         self._node_states[node_id] = state
+        if state in {"succeeded", "cached", "replayed", "failed", "cancelled", "blocked", "skipped"}:
+            self.preview_controller.on_node_state(node_id, state)
         if state in {"succeeded", "cached", "replayed", "failed", "cancelled", "blocked", "skipped"} and previous not in {
             "succeeded",
             "cached",
@@ -1252,10 +1230,17 @@ class MainWindow(QMainWindow):
     def _on_node_progress_text(self, node_id: str, text: str) -> None:
         self.canvas.set_node_progress_text(node_id, text)
 
+    def _on_node_output(self, node_id: str, outputs: dict) -> None:
+        self.preview_controller.on_node_output(node_id, outputs)
+
+    def _on_preview_stream(self, stream) -> None:
+        self.preview_controller.on_preview_stream(stream)
+
     def show_history(self) -> None:
         if self._running:
             self._show_hint(self.tr("运行期间不能打开执行历史"), "warning")
             return
+        self.preview_panel.release_media()
         dialog = HistoryDialog(
             self.workspace,
             self,
@@ -1271,6 +1256,7 @@ class MainWindow(QMainWindow):
                 self._show_hint(self.tr("运行期间不能实例化历史节点"), "warning")
             else:
                 self.canvas.add_pseudo_node(dialog.pseudo_snapshot)
+        self._update_preview()
 
     def show_pseudo_source(self, node_id: str) -> None:
         node = self.canvas.graph.nodes.get(node_id)
@@ -1389,7 +1375,9 @@ class MainWindow(QMainWindow):
                 self.canvas.set_node_state(node_id, record.state.value, record.message)
             self._apply_group_states(report)
             self.canvas.record_execution_snapshots(report.records)
-            self._update_preview()
+        self.preview_controller.on_run_finished(
+            report.outputs if report is not None else {}
+        )
         if state == "succeeded":
             cached = (
                 sum(1 for record in report.records.values() if record.state.value == "cached")
@@ -1669,6 +1657,7 @@ class MainWindow(QMainWindow):
     def _on_graph_changed(self) -> None:
         self._update_connection_action()
         self._update_edit_actions()
+        self._update_preview(delay_source=True)
         if not self._dirty:
             self._dirty = True
             self._update_title()
@@ -1940,6 +1929,7 @@ class MainWindow(QMainWindow):
         )
         if reply != QMessageBox.StandardButton.Yes:
             return
+        self.preview_panel.release_media()
         result = cleanup_old_runs(
             self.workspace,
             history=HistoryStore(self.workspace),
@@ -1982,6 +1972,7 @@ class MainWindow(QMainWindow):
         )
         if reply != QMessageBox.StandardButton.Yes:
             return
+        self.preview_panel.release_media()
         protected_keys = self.pin_store.protected_cache_keys()
         removed_paths: list[Path] = []
         failures = 0
@@ -2091,6 +2082,7 @@ class MainWindow(QMainWindow):
             event.ignore()
             return
         self._release_session_pins()
+        self.preview_controller.shutdown()
         self.canvas.close_active_popup()
         set_crash_callback(None)
         self.session.finish()

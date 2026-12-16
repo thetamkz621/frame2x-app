@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from ..core.data import DataError, ImageSet, resolve_path, scan_image_files
+from ..core.data import DataError, ImageSet
 from ..core.executor import ExecutionContext, NodeExecutor
 from ..core.i18n import tr
 from ..core.registry import (
@@ -16,31 +16,15 @@ from ..core.registry import (
     ParamDef,
     PortDef,
 )
-from .common import as_bool, as_str
+from ..core.source_inputs import image_input_paths
 
 IMAGE_FILTER = "图片文件 (*.png *.jpg *.jpeg *.webp);;所有文件 (*)"
 
 
-def _selected_paths(parameters: dict, workspace: Path) -> list[Path] | None:
-    if "path" in parameters:
-        raw = as_str(parameters.get("path"))
-        return [resolve_path(raw, workspace)] if raw else []
-    if "paths" in parameters:
-        values = parameters.get("paths")
-        if not isinstance(values, (list, tuple)):
-            return []
-        return [
-            resolve_path(str(value), workspace)
-            for value in values
-            if str(value).strip()
-        ]
-    if "directory" in parameters:
-        raw = as_str(parameters.get("directory"))
-        if not raw:
-            return []
-        recursive = as_bool(parameters.get("recursive"))
-        return scan_image_files(resolve_path(raw, workspace), recursive=recursive)
-    return None
+def _selected_paths(
+    parameters: dict, workspace: Path, mode: str | None = None
+) -> list[Path] | None:
+    return image_input_paths(parameters, workspace, mode)
 
 
 def _source_signature(parameters: dict, workspace: Path) -> dict:
@@ -65,7 +49,7 @@ def _source_signature(parameters: dict, workspace: Path) -> dict:
 class ImageInputExecutor(NodeExecutor):
     def run(self, node, parameters: dict, inputs: dict, ctx: ExecutionContext) -> dict:
         mode = node.variant or "single"
-        paths = _selected_paths(parameters, ctx.workspace)
+        paths = _selected_paths(parameters, ctx.workspace, mode)
         if paths is None:
             raise DataError(tr("未知的图片输入模式: {}", mode))
         if not paths:

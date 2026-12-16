@@ -1,42 +1,185 @@
-"""Preview dock for the first frame or image in a selected node output."""
+"""Media preview dock and its lightweight, off-thread image loader."""
 
 from __future__ import annotations
 
+from collections import OrderedDict
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QPixmap
-from PySide6.QtWidgets import QLabel, QSizePolicy, QVBoxLayout, QWidget
+from PySide6.QtCore import (
+    QAbstractListModel,
+    QModelIndex,
+    QObject,
+    QPointF,
+    QRectF,
+    QRunnable,
+    QSize,
+    Qt,
+    QThreadPool,
+    QTimer,
+    Signal,
+)
+from PySide6.QtGui import (
+    QColor,
+    QIcon,
+    QImage,
+    QImageReader,
+    QKeySequence,
+    QPainter,
+    QPen,
+    QPixmap,
+    QPolygonF,
+    QShortcut,
+)
+from PySide6.QtWidgets import (
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QListView,
+    QPushButton,
+    QSizePolicy,
+    QSlider,
+    QStackedWidget,
+    QVBoxLayout,
+    QWidget,
+)
 
 from ..core.data import FrameSequence, ImageSet
 from . import theme
+from .preview_video import VideoBackend, create_video_backend
+
+_DECODE_POOL = QThreadPool()
+_DECODE_POOL.setMaxThreadCount(2)
+_THUMBNAIL_CACHE_SIZE = 64
+_THUMBNAIL_SIZE = QSize(96, 72)
+_VIEWER_SIZE = QSize(1600, 1200)
+
+
+class PathSequence:
+    """A bounded-size way to look up ordered image paths by index."""
+
+    def __init__(self, count: int, path_at: Callable[[int], Path | None]) -> None:
+        self.count = max(0, int(count))
+        self._path_at = path_at
+
+    @classmethod
+    def from_paths(cls, paths: Sequence[Path]) -> PathSequence:
+        values = tuple(Path(path) for path in paths)
+        return cls(
+            len(values),
+            lambda index: values[index] if 0 <= index < len(values) else None,
+        )
+
+    def path_at(self, index: int) -> Path | None:
+        if not 0 <= index < self.count:
+            return None
+        return self._path_at(index)
+
+
+def frame_path_sequence(frames: FrameSequence) -> PathSequence:
+    """Resolve numbered frames without scanning directories twice when possible."""
+    if frames.pattern and frames.contiguous:
+
+        def resolve(index: int) -> Path | None:
+            try:
+                number = frames.first_number + index
+                return frames.directory / (frames.pattern % number)
+            except (TypeError, ValueError):
+                return None
+
+        return PathSequence(frames.frame_count, resolve)
+    return PathSequence.from_paths(frames.frame_paths())
 
 
 def first_frame_path(frames: FrameSequence) -> Path | None:
-    if frames.pattern:
-        try:
-            return frames.directory / (frames.pattern % frames.first_number)
-        except (TypeError, ValueError):
-            return None
-    paths = frames.frame_paths()
-    return paths[0] if paths else None
+    return frame_path_sequence(frames).path_at(0)
+
+
+@dataclass(frozen=True)
+class DecodedImage:
+    image: QImage | None
+    width: int = 0
+    height: int = 0
+    error: str = ""
+
+
+class _DecodeSignals(QObject):
+    finished = Signal(int, object)
+
+
+class _DecodeTask(QRunnable):
+    def __init__(
+        self,
+        request_id: int,
+        path: Path,
+        maximum: QSize,
+        signals: _DecodeSignals,
+    ) -> None:
+        super().__init__()
+        self._request_id = request_id
+        self._path = path
+        self._maximum = maximum
+        self._signals = signals
+
+    def run(self) -> None:
+        result = decode_image(self._path, self._maximum)
+        self._signals.finished.emit(self._request_id, result)
+
+
+def decode_image(path: Path, maximum: QSize) -> DecodedImage:
+    """Decode a preview-sized QImage; safe to call on a worker thread."""
+    reader = QImageReader(str(path))
+    reader.setAutoTransform(True)
+    size = reader.size()
+    original_width = size.width() if size.isValid() else 0
+    original_height = size.height() if size.isValid() else 0
+    if size.isValid() and (
+        size.width() > maximum.width() or size.height() > maximum.height()
+    ):
+        reader.setScaledSize(
+            size.scaled(maximum, Qt.AspectRatioMode.KeepAspectRatio)
+        )
+    image = reader.read()
+    if image.isNull():
+        message = reader.errorString() or "unreadable image"
+        return DecodedImage(
+            image=None,
+            width=original_width,
+            height=original_height,
+            error=message,
+        )
+    if original_width <= 0 or original_height <= 0:
+        original_width, original_height = image.width(), image.height()
+    return DecodedImage(image=image, width=original_width, height=original_height)
 
 
 class PreviewImage(QLabel):
-    """Scales the source pixmap to the available width without upscaling much."""
+    """Scales the source image to the available space with aspect preserved."""
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.setMinimumSize(1, 1)
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
-        self._source: QPixmap | None = None
+        self._source: QImage | None = None
 
-    def set_source(self, pixmap: QPixmap | None) -> None:
-        self._source = pixmap
-        if pixmap is not None:
+    def set_source(self, source: QPixmap | QImage | None) -> None:
+        if isinstance(source, QPixmap):
+            self._source = source.toImage() if not source.isNull() else None
+        elif isinstance(source, QImage):
+            self._source = source if not source.isNull() else None
+        else:
+            self._source = None
+        if self._source is not None:
             self.setText("")
         self._rescale()
+
+    def clear_content(self) -> None:
+        """Clear both image and text before showing a new message."""
+        self._source = None
+        self.setPixmap(QPixmap())
+        self.setText("")
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
@@ -44,13 +187,11 @@ class PreviewImage(QLabel):
 
     def _rescale(self) -> None:
         if self._source is None:
-            # Setting an empty pixmap would wipe a text prompt; show_message()
-            # clears the image through setText() instead.
             return
         if self.width() <= 2 or self.height() <= 2:
             return
         self.setPixmap(
-            self._source.scaled(
+            QPixmap.fromImage(self._source).scaled(
                 self.size(),
                 Qt.AspectRatioMode.KeepAspectRatio,
                 Qt.TransformationMode.SmoothTransformation,
@@ -58,73 +199,1049 @@ class PreviewImage(QLabel):
         )
 
 
-class PreviewPanel(QWidget):
-    """Side panel used by the main window."""
+class ThumbnailModel(QAbstractListModel):
+    """Virtual thumbnail strip; only visible icons are requested from the panel."""
+
+    def __init__(
+        self,
+        panel: PreviewPanel,
+        paths: PathSequence,
+        generation: int,
+        parent=None,
+    ) -> None:
+        super().__init__(parent)
+        self._panel = panel
+        self._paths = paths
+        self._generation = generation
+
+    def rowCount(self, parent: QModelIndex | None = None) -> int:
+        if parent is not None and parent.isValid():
+            return 0
+        return self._paths.count
+
+    def data(self, index: QModelIndex, role: int = Qt.ItemDataRole.DisplayRole):
+        if not index.isValid() or not 0 <= index.row() < self._paths.count:
+            return None
+        if role == Qt.ItemDataRole.DecorationRole:
+            return self._panel._thumbnail_icon(self._generation, index.row())
+        if role == Qt.ItemDataRole.ToolTipRole:
+            path = self._paths.path_at(index.row())
+            return str(path) if path is not None else ""
+        if role == Qt.ItemDataRole.UserRole:
+            return index.row()
+        return None
+
+    def thumbnail_ready(self, index: int) -> None:
+        if 0 <= index < self._paths.count:
+            model_index = self.index(index, 0)
+            self.dataChanged.emit(
+                model_index, model_index, [Qt.ItemDataRole.DecorationRole]
+            )
+
+
+class _VideoStateIcon(QWidget):
+    """Small painted play/slash badge that follows the active theme."""
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
+        self.setFixedSize(54, 54)
+        self._unavailable = True
+
+    def set_unavailable(self, unavailable: bool) -> None:
+        self._unavailable = bool(unavailable)
+        self.update()
+
+    def paintEvent(self, event) -> None:
+        super().paintEvent(event)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(QPen(QColor(theme.BORDER), 1.2))
+        painter.setBrush(QColor(theme.SURFACE))
+        painter.drawEllipse(QRectF(7.0, 7.0, 40.0, 40.0))
+
+        triangle = QPolygonF(
+            [QPointF(23.0, 18.0), QPointF(23.0, 36.0), QPointF(37.0, 27.0)]
+        )
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(theme.TEXT_MUTED))
+        painter.drawPolygon(triangle)
+
+        if self._unavailable:
+            # A surface-colored halo keeps the slash clear over the play icon.
+            painter.setPen(
+                QPen(
+                    QColor(theme.SURFACE),
+                    4.2,
+                    Qt.PenStyle.SolidLine,
+                    Qt.PenCapStyle.RoundCap,
+                )
+            )
+            painter.drawLine(QPointF(17.0, 17.0), QPointF(37.0, 37.0))
+            painter.setPen(
+                QPen(
+                    QColor(theme.WARNING),
+                    1.8,
+                    Qt.PenStyle.SolidLine,
+                    Qt.PenCapStyle.RoundCap,
+                )
+            )
+            painter.drawLine(QPointF(17.0, 17.0), QPointF(37.0, 37.0))
+        painter.end()
+
+
+class VideoFallback(QFrame):
+    """Centered empty/error state used instead of an unplayable video surface."""
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        self.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding
+        )
+        self._title = ""
+        self._description = ""
+        self._detail = ""
+
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(10, 10, 10, 10)
-        layout.setSpacing(8)
+        layout.setContentsMargins(22, 20, 22, 20)
+        layout.setSpacing(0)
+        layout.addStretch(1)
+        self.icon = _VideoStateIcon()
+        layout.addWidget(self.icon, 0, Qt.AlignmentFlag.AlignHCenter)
+        layout.addSpacing(8)
+        self.title_label = QLabel("")
+        self.title_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.title_label.setWordWrap(True)
+        layout.addWidget(self.title_label)
+        layout.addSpacing(5)
+        self.description_label = QLabel("")
+        self.description_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.description_label.setWordWrap(True)
+        layout.addWidget(self.description_label)
+        layout.addSpacing(9)
+        self.detail_label = QLabel("")
+        self.detail_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.detail_label.setWordWrap(True)
+        self.detail_label.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse
+        )
+        layout.addWidget(self.detail_label)
+        layout.addStretch(1)
+        self.refresh_theme()
 
-        self.title = QLabel(self.tr("预览"))
-        layout.addWidget(self.title)
+    def show_unavailable(self, technical: str = "") -> None:
+        self._show_state(
+            unavailable=True,
+            title=self.tr("无法播放视频"),
+            description=self.tr(
+                "缺少可用的视频播放组件"
+            ),
+            detail=technical,
+        )
 
-        self.image = PreviewImage()
-        layout.addWidget(self.image, 1)
+    def show_error(self, technical: str = "") -> None:
+        self._show_state(
+            unavailable=True,
+            title=self.tr("无法播放此视频"),
+            description=self.tr("请检查文件格式或系统解码组件。"),
+            detail=technical,
+        )
 
-        self.detail = QLabel("")
-        self.detail.setWordWrap(True)
-        self.detail.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
-        layout.addWidget(self.detail)
+    def show_paused(self) -> None:
+        self._show_state(
+            unavailable=False,
+            title=self.tr("预览已暂停"),
+            description=self.tr("运行结束后会自动刷新当前结果。"),
+            detail="",
+        )
 
-        self.setMinimumWidth(220)
+    def _show_state(
+        self,
+        *,
+        unavailable: bool,
+        title: str,
+        description: str,
+        detail: str,
+    ) -> None:
+        technical = str(detail or "").strip()
+        shown = technical if len(technical) <= 140 else f"{technical[:137]}…"
+        self._title = title
+        self._description = description
+        self._detail = technical
+        self.icon.set_unavailable(unavailable)
+        self.title_label.setText(title)
+        self.description_label.setText(description)
+        self.description_label.setVisible(bool(description))
+        self.detail_label.setText(shown)
+        self.detail_label.setVisible(bool(shown))
+        self.detail_label.setToolTip(technical)
+        self.setToolTip(technical)
+
+    def text(self) -> str:
+        """Return all visible copy; useful for accessibility and tests."""
+        return "\n".join(
+            part for part in (self._title, self._description, self._detail) if part
+        )
+
+    def setText(self, message: str) -> None:
+        self._show_state(
+            unavailable=True, title=str(message), description="", detail=""
+        )
+
+    def refresh_theme(self) -> None:
+        self.setStyleSheet(
+            f"VideoFallback {{ background:{theme.LOG_BG}; "
+            f"border:1px solid {theme.BORDER}; border-radius:6px; }}"
+        )
+        self.title_label.setStyleSheet(
+            f"color:{theme.TEXT_SOFT}; font-size:13px; font-weight:600; "
+            "background:transparent; border:none;"
+        )
+        self.description_label.setStyleSheet(
+            f"color:{theme.TEXT_MUTED}; font-size:11px; "
+            "background:transparent; border:none;"
+        )
+        self.detail_label.setStyleSheet(
+            f"color:{theme.TEXT_MUTED}; font-size:10px; "
+            "background:transparent; border:none;"
+        )
+        self.icon.update()
+
+
+class PreviewPanel(QWidget):
+    """Right-side dock content supporting images, sequences and video."""
+
+    def __init__(self, parent=None, *, video_backend: VideoBackend | None = None) -> None:
+        super().__init__(parent)
+        self.setMinimumWidth(250)
+        self._kind = ""
+        self._paths: PathSequence | None = None
+        self._label = ""
+        self._fps = 0.0
+        self._current_index = -1
+        self._generation = 0
+        self._detail_base = ""
+        self._append_dimensions = False
+        self._active = True
+        self._seeking = False
+        self._video_path: Path | None = None
+        self._video_released = False
+        self._video_loaded = False
+        self._video_duration = 0
+        self._video_position = 0
+
+        self._decode_signals = _DecodeSignals(self)
+        self._decode_signals.finished.connect(self._on_decoded)
+        self._next_decode_id = 1
+        self._viewer_request = 0
+        self._viewer_generation = -1
+        self._thumb_cache: OrderedDict[tuple[int, int], QIcon] = OrderedDict()
+        self._thumb_pending: dict[tuple[int, int], int] = {}
+        self._request_target: dict[int, tuple[str, int, int]] = {}
+
+        self._play_timer = QTimer(self)
+        self._play_timer.timeout.connect(self._advance_frame)
+
+        self._build_ui(video_backend)
         self.refresh_theme()
         self.show_prompt()
 
-    # ------------------------------------------------------------------ content
+    # ------------------------------------------------------------------ layout
+    def _build_ui(self, video_backend: VideoBackend | None) -> None:
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(10, 10, 10, 10)
+        layout.setSpacing(7)
+
+        header = QHBoxLayout()
+        header.setContentsMargins(0, 0, 0, 0)
+        self.title = QLabel(self.tr("预览"))
+        header.addWidget(self.title)
+        header.addStretch(1)
+        self.status = QLabel("")
+        self.status.setObjectName("previewStatus")
+        self.status.hide()
+        header.addWidget(self.status)
+        layout.addLayout(header)
+
+        self.stack = QStackedWidget()
+        layout.addWidget(self.stack, 1)
+
+        # Image / image-set / frame-sequence page.
+        self.image_page = QWidget()
+        image_layout = QVBoxLayout(self.image_page)
+        image_layout.setContentsMargins(0, 0, 0, 0)
+        image_layout.setSpacing(6)
+        self.image = PreviewImage()
+        image_layout.addWidget(self.image, 1)
+
+        self.navigation = QWidget()
+        navigation_layout = QHBoxLayout(self.navigation)
+        navigation_layout.setContentsMargins(0, 0, 0, 0)
+        navigation_layout.setSpacing(4)
+        self.previous_button = QPushButton("‹")
+        self.previous_button.setToolTip(self.tr("上一项"))
+        self.previous_button.setFixedWidth(34)
+        self.index_label = QLabel("")
+        self.index_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.play_button = QPushButton(self.tr("播放"))
+        self.next_button = QPushButton("›")
+        self.next_button.setToolTip(self.tr("下一项"))
+        self.next_button.setFixedWidth(34)
+        navigation_layout.addWidget(self.previous_button)
+        navigation_layout.addWidget(self.index_label, 1)
+        navigation_layout.addWidget(self.play_button)
+        navigation_layout.addWidget(self.next_button)
+        image_layout.addWidget(self.navigation)
+
+        self.frame_slider = QSlider(Qt.Orientation.Horizontal)
+        image_layout.addWidget(self.frame_slider)
+
+        self.thumbnails = QListView()
+        self.thumbnails.setFlow(QListView.Flow.LeftToRight)
+        self.thumbnails.setWrapping(False)
+        self.thumbnails.setResizeMode(QListView.ResizeMode.Adjust)
+        self.thumbnails.setMovement(QListView.Movement.Static)
+        self.thumbnails.setUniformItemSizes(True)
+        self.thumbnails.setIconSize(_THUMBNAIL_SIZE)
+        self.thumbnails.setFixedHeight(_THUMBNAIL_SIZE.height() + 24)
+        self.thumbnails.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAsNeeded
+        )
+        self.thumbnails.setVerticalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
+        self.thumbnails.setSelectionMode(
+            QListView.SelectionMode.SingleSelection
+        )
+        image_layout.addWidget(self.thumbnails)
+        self.stack.addWidget(self.image_page)
+
+        # Video page.
+        self.video_page = QWidget()
+        video_layout = QVBoxLayout(self.video_page)
+        video_layout.setContentsMargins(0, 0, 0, 0)
+        video_layout.setSpacing(6)
+        self.video_stack = QStackedWidget()
+        self.video_stack.setMinimumHeight(150)
+        self.video_fallback = VideoFallback()
+        self.video_stack.addWidget(self.video_fallback)
+        backend = video_backend if video_backend is not None else create_video_backend(self)
+        self.video_backend = backend
+        if backend.available:
+            self.video_stack.addWidget(backend.widget())
+            self.video_stack.setCurrentWidget(backend.widget())
+            backend.widget().hide()
+        else:
+            # Backend implementations may still expose a placeholder widget;
+            # it is not part of the stack and must never float over the panel.
+            backend.widget().hide()
+        video_layout.addWidget(self.video_stack, 1)
+
+        video_controls = QHBoxLayout()
+        video_controls.setContentsMargins(0, 0, 0, 0)
+        video_controls.setSpacing(4)
+        self.video_play_button = QPushButton(self.tr("播放"))
+        self.video_slider = QSlider(Qt.Orientation.Horizontal)
+        self.video_slider.setRange(0, 0)
+        self.video_time = QLabel("00:00 / 00:00")
+        self.video_time.setMinimumWidth(82)
+        video_controls.addWidget(self.video_play_button)
+        video_controls.addWidget(self.video_slider, 1)
+        video_controls.addWidget(self.video_time)
+        video_layout.addLayout(video_controls)
+
+        volume_controls = QHBoxLayout()
+        volume_controls.setContentsMargins(0, 0, 0, 0)
+        volume_controls.setSpacing(5)
+        self.mute_button = QPushButton(self.tr("静音"))
+        self.mute_button.setCheckable(True)
+        self.volume_slider = QSlider(Qt.Orientation.Horizontal)
+        self.volume_slider.setRange(0, 100)
+        self.volume_slider.setValue(80)
+        self.volume_slider.setToolTip(self.tr("音量"))
+        volume_controls.addWidget(self.mute_button)
+        volume_controls.addWidget(self.volume_slider, 1)
+        video_layout.addLayout(volume_controls)
+        self.stack.addWidget(self.video_page)
+
+        self.detail = QLabel("")
+        self.detail.setWordWrap(True)
+        self.detail.setAlignment(
+            Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft
+        )
+        layout.addWidget(self.detail)
+
+        self.previous_button.clicked.connect(lambda: self.step(-1))
+        self.next_button.clicked.connect(lambda: self.step(1))
+        self.play_button.clicked.connect(self.toggle_frame_playback)
+        self.frame_slider.valueChanged.connect(self._on_slider_changed)
+        self.video_play_button.clicked.connect(self.toggle_video_playback)
+        self.video_slider.sliderPressed.connect(self._begin_video_seek)
+        self.video_slider.sliderReleased.connect(self._finish_video_seek)
+        self.video_slider.sliderMoved.connect(self._show_video_seek_position)
+        self.video_slider.valueChanged.connect(self._on_video_slider_value_changed)
+        self.mute_button.toggled.connect(self._toggle_mute)
+        self.volume_slider.valueChanged.connect(self._change_volume)
+
+        backend.position_changed.connect(self._on_video_position)
+        backend.duration_changed.connect(self._on_video_duration)
+        backend.playing_changed.connect(self._on_video_playing)
+        backend.error_changed.connect(self._on_video_error)
+
+        self._thumb_model: ThumbnailModel | None = None
+        self._thumbnail_selection = None
+        self._create_shortcuts()
+
+    def _create_shortcuts(self) -> None:
+        self._shortcut_previous = QShortcut(QKeySequence(Qt.Key.Key_Left), self)
+        self._shortcut_previous.setContext(
+            Qt.ShortcutContext.WidgetWithChildrenShortcut
+        )
+        self._shortcut_previous.activated.connect(lambda: self.step(-1))
+        self._shortcut_next = QShortcut(QKeySequence(Qt.Key.Key_Right), self)
+        self._shortcut_next.setContext(
+            Qt.ShortcutContext.WidgetWithChildrenShortcut
+        )
+        self._shortcut_next.activated.connect(lambda: self.step(1))
+        self._shortcut_previous.setEnabled(False)
+        self._shortcut_next.setEnabled(False)
+
+    # --------------------------------------------------------------- messages
     def show_prompt(self) -> None:
         self.show_message(self.tr("选择要预览的节点"))
 
     def show_message(self, message: str) -> None:
-        self.image.set_source(None)
-        self.image.setText(message)
-        self.detail.setText("")
+        self.show_waiting(message)
 
-    def show_frames(self, label: str, frames: FrameSequence) -> None:
-        path = first_frame_path(frames)
-        pixmap = QPixmap(str(path)) if path is not None else QPixmap()
-        if pixmap.isNull():
-            self.show_message(self.tr("首帧文件无法读取"))
+    def show_waiting(
+        self,
+        message: str,
+        *,
+        status: str = "",
+        status_kind: str = "neutral",
+        detail: str = "",
+    ) -> None:
+        """Show a neutral/waiting prompt while retaining an optional badge."""
+        self._stop_gallery()
+        self._release_video(clear_source=True)
+        self._kind = "message"
+        self._paths = None
+        self._set_status(status, status_kind)
+        self.stack.setCurrentWidget(self.image_page)
+        self.image.clear_content()
+        self.image.setText(message)
+        self._hide_gallery_controls()
+        self.detail.setText(detail)
+
+    def _show_collection(
+        self,
+        kind: str,
+        paths: PathSequence,
+        detail: str,
+        *,
+        status: str = "",
+        status_kind: str = "neutral",
+        fps: float = 0.0,
+        start_index: int = 0,
+        append_dimensions: bool = False,
+    ) -> None:
+        self._stop_gallery()
+        self._release_video(clear_source=True)
+        self._kind = kind
+        self._paths = paths
+        self._fps = float(fps) if fps and fps > 0 else 24.0
+        self._detail_base = detail
+        self._append_dimensions = append_dimensions
+        self.detail.setText(detail)
+        self._generation += 1
+        self._thumb_cache.clear()
+        self._thumb_pending.clear()
+        self._request_target.clear()
+        self._set_status(status, status_kind)
+        self.stack.setCurrentWidget(self.image_page)
+
+        count = paths.count
+        if count <= 0:
+            self._hide_gallery_controls()
+            self.image.clear_content()
+            self.image.setText(self.tr("没有可预览的图片"))
+            self.detail.setText(detail)
             return
-        self.image.set_source(pixmap)
-        self.detail.setText(
-            self.tr("{} 帧 · {}x{} · {:g} fps").format(
-                frames.frame_count, frames.width, frames.height, frames.fps
+        self._current_index = -1
+        self._replace_thumbnail_model(paths)
+        self._configure_gallery_controls(count)
+        self.frame_slider.blockSignals(True)
+        self.frame_slider.setRange(0, max(0, count - 1))
+        self.frame_slider.setValue(min(max(0, start_index), count - 1))
+        self.frame_slider.blockSignals(False)
+        self._select_index(min(max(0, start_index), count - 1))
+
+    def _replace_thumbnail_model(self, paths: PathSequence) -> None:
+        old = self._thumb_model
+        if self._thumbnail_selection is not None:
+            try:
+                self._thumbnail_selection.currentChanged.disconnect(
+                    self._on_thumbnail_changed
+                )
+            except (RuntimeError, TypeError):
+                pass
+        self._thumb_model = ThumbnailModel(
+            self, paths, self._generation, self
+        )
+        self.thumbnails.setModel(self._thumb_model)
+        self._thumbnail_selection = self.thumbnails.selectionModel()
+        if self._thumbnail_selection is not None:
+            self._thumbnail_selection.currentChanged.connect(
+                self._on_thumbnail_changed
             )
+        if old is not None:
+            old.deleteLater()
+
+    def _configure_gallery_controls(self, count: int) -> None:
+        is_frames = self._kind == "frames"
+        multiple = count > 1
+        self.navigation.setVisible(multiple)
+        self.frame_slider.setVisible(is_frames and multiple)
+        self.thumbnails.setVisible(multiple)
+        self.play_button.setVisible(is_frames)
+        self.play_button.setEnabled(is_frames and multiple)
+        self.play_button.setText(self.tr("播放"))
+        self.previous_button.setEnabled(multiple)
+        self.next_button.setEnabled(multiple)
+        self._shortcut_previous.setEnabled(multiple)
+        self._shortcut_next.setEnabled(multiple)
+
+    def _hide_gallery_controls(self) -> None:
+        self.navigation.hide()
+        self.frame_slider.hide()
+        self.thumbnails.hide()
+        self._shortcut_previous.setEnabled(False)
+        self._shortcut_next.setEnabled(False)
+
+    # --------------------------------------------------------------- adapters
+    def show_frames(
+        self,
+        label: str,
+        frames: FrameSequence,
+        *,
+        status: str = "",
+        status_kind: str = "neutral",
+    ) -> None:
+        self._label = label
+        self._show_collection(
+            "frames",
+            frame_path_sequence(frames),
+            frames.summary(),
+            status=status,
+            status_kind=status_kind,
+            fps=frames.fps,
         )
 
-    def show_images(self, label: str, images: ImageSet) -> None:
-        first = images.first()
-        pixmap = QPixmap(str(first.path)) if first is not None else QPixmap()
-        if pixmap.isNull():
-            self.show_message(self.tr("首张图片文件无法读取"))
-            return
-        self.image.set_source(pixmap)
-        self.detail.setText(images.summary())
+    def show_images(
+        self,
+        label: str,
+        images: ImageSet,
+        *,
+        status: str = "",
+        status_kind: str = "neutral",
+    ) -> None:
+        self._label = label
+        self._show_collection(
+            "images",
+            PathSequence.from_paths(images.paths()),
+            images.summary(),
+            status=status,
+            status_kind=status_kind,
+        )
 
-    def clear(self) -> None:
-        self.show_message("")
+    def show_image_paths(
+        self,
+        label: str,
+        paths: Sequence[Path],
+        detail: str,
+        *,
+        status: str = "即时预览",
+        status_kind: str = "live",
+        fps: float = 0.0,
+        start_index: int = 0,
+        append_dimensions: bool = True,
+    ) -> None:
+        self._label = label
+        self._show_collection(
+            "frames" if fps > 0 else "images",
+            PathSequence.from_paths(paths),
+            detail,
+            status=status,
+            status_kind=status_kind,
+            fps=fps,
+            start_index=start_index,
+            append_dimensions=append_dimensions,
+        )
+
+    def show_video_path(
+        self,
+        label: str,
+        path: Path,
+        detail: str,
+        *,
+        status: str = "当前结果",
+        status_kind: str = "neutral",
+    ) -> None:
+        if not Path(path).is_file():
+            self.show_message(self.tr("视频文件不存在或无法读取"))
+            self.detail.setText(detail)
+            return
+        self._release_video(clear_source=True)
+        self._stop_gallery()
+        self._kind = "video"
+        self._paths = None
+        self._label = label
+        self._detail_base = detail
+        self._append_dimensions = False
+        self._set_status(status, status_kind)
+        self.frame_slider.hide()
+        self._hide_gallery_controls()
+        self.stack.setCurrentWidget(self.video_page)
+        self.detail.setText(detail)
+        self._video_path = Path(path)
+        self._video_released = False
+        self._video_loaded = True
+        self._video_duration = 0
+        self._video_position = 0
+        self.video_slider.blockSignals(True)
+        self.video_slider.setRange(0, 0)
+        self.video_slider.setValue(0)
+        self.video_slider.blockSignals(False)
+        self.video_time.setText("00:00 / 00:00")
+        self.video_play_button.setText(self.tr("播放"))
+        self.mute_button.blockSignals(True)
+        self.mute_button.setChecked(False)
+        self.mute_button.setText(self.tr("静音"))
+        self.mute_button.blockSignals(False)
+        self._set_video_controls_enabled(self.video_backend.available)
+        if self.video_backend.available:
+            self.video_backend.set_muted(False)
+            self.video_backend.set_volume(self.volume_slider.value())
+            self.video_stack.setCurrentWidget(self.video_backend.widget())
+            self.video_backend.widget().show()
+            self.video_backend.load(self._video_path)
+        else:
+            self.video_stack.setCurrentWidget(self.video_fallback)
+            self.video_fallback.show_unavailable(
+                self.video_backend.unavailable_reason
+            )
+
+    def show_video_data(
+        self,
+        label: str,
+        video,
+        *,
+        status: str = "",
+        status_kind: str = "neutral",
+    ) -> None:
+        self.show_video_path(
+            label,
+            video.path,
+            video.summary(),
+            status=status,
+            status_kind=status_kind,
+        )
+
+    def show_processing(
+        self,
+        label: str,
+        kind: str,
+        paths: Sequence[Path],
+        *,
+        expected: int | None = None,
+        stage: str = "",
+        fps: float = 0.0,
+        append_dimensions: bool = False,
+    ) -> None:
+        discovered = len(paths)
+        count = (
+            f"{discovered} / {expected}" if expected is not None else str(discovered)
+        )
+        unit = self.tr("帧") if kind == "frames" else self.tr("张")
+        parts = [self.tr("已生成 {} {}").format(count, unit)]
+        if stage:
+            parts.append(stage)
+        detail = " · ".join(parts)
+        if not paths:
+            self.show_message(self.tr("等待首个结果…"))
+            self._kind = "processing"
+            self._detail_base = detail
+            self._append_dimensions = False
+            self._set_status(self.tr("处理中"), "processing")
+            self.detail.setText(detail)
+            self._paths = None
+            return
+        self._label = label
+        self._show_collection(
+            kind,
+            PathSequence.from_paths(paths),
+            detail,
+            status=self.tr("处理中"),
+            status_kind="processing",
+            fps=fps,
+            start_index=len(paths) - 1,
+            append_dimensions=append_dimensions,
+        )
+        self._detail_base = detail
+        self._set_status(self.tr("处理中"), "processing")
+
+    # --------------------------------------------------------------- gallery
+    def _select_index(self, index: int) -> None:
+        if self._paths is None:
+            return
+        if not 0 <= index < self._paths.count:
+            return
+        self._current_index = index
+        self.index_label.setText(
+            self.tr("{} / {}").format(index + 1, self._paths.count)
+        )
+        self.frame_slider.blockSignals(True)
+        self.frame_slider.setValue(index)
+        self.frame_slider.blockSignals(False)
+        if self._thumb_model is not None and self.thumbnails.model() is self._thumb_model:
+            model_index = self._thumb_model.index(index, 0)
+            self.thumbnails.setCurrentIndex(model_index)
+            # Select via the selection model to avoid changing the hidden current
+            # item before keyboard navigation and to keep scrolling predictable.
+            selection = self.thumbnails.selectionModel()
+            if selection is not None:
+                from PySide6.QtCore import QItemSelectionModel
+
+                selection.setCurrentIndex(
+                    model_index,
+                    QItemSelectionModel.SelectionFlag.ClearAndSelect
+                    | QItemSelectionModel.SelectionFlag.Rows,
+                )
+            self.thumbnails.scrollTo(
+                model_index, QListView.ScrollHint.EnsureVisible
+            )
+        self._load_current_image()
+
+    def step(self, delta: int) -> None:
+        if self._paths is None or self._paths.count <= 0:
+            return
+        target = self._current_index + delta
+        if 0 <= target < self._paths.count:
+            self._select_index(target)
+
+    def _on_slider_changed(self, value: int) -> None:
+        if self._kind == "frames" and value != self._current_index:
+            self._select_index(value)
+
+    def _on_thumbnail_changed(self, current: QModelIndex, _previous: QModelIndex) -> None:
+        if current.isValid() and current.row() != self._current_index:
+            self._select_index(current.row())
+
+    def toggle_frame_playback(self) -> None:
+        if self._kind != "frames" or self._paths is None or self._paths.count <= 1:
+            return
+        if self._play_timer.isActive():
+            self._stop_frame_playback()
+            return
+        if self._current_index >= self._paths.count - 1:
+            self._select_index(0)
+        interval = max(16, round(1000.0 / max(1.0, self._fps)))
+        self._play_timer.start(interval)
+        self.play_button.setText(self.tr("暂停"))
+
+    def _advance_frame(self) -> None:
+        if self._paths is None or self._current_index + 1 >= self._paths.count:
+            self._stop_frame_playback()
+            return
+        self._select_index(self._current_index + 1)
+
+    def _stop_frame_playback(self) -> None:
+        self._play_timer.stop()
+        self.play_button.setText(self.tr("播放"))
+
+    def _stop_gallery(self) -> None:
+        self._stop_frame_playback()
+        self._generation += 1
+        self._paths = None
+        self._current_index = -1
+        self._viewer_request += 1
+
+    def _load_current_image(self) -> None:
+        if self._paths is None:
+            return
+        path = self._paths.path_at(self._current_index)
+        if path is None:
+            self.image.clear_content()
+            self.image.setText(self.tr("图片路径无效"))
+            return
+        self.image.clear_content()
+        self.image.setText(self.tr("正在载入…"))
+        self.detail.setText(self._detail_base)
+        self._viewer_request += 1
+        request_id = self._viewer_request
+        self._viewer_generation = self._generation
+        decode_id = self._request_decode(path, _VIEWER_SIZE, "viewer", request_id)
+        self._request_target[decode_id] = (
+            "viewer",
+            self._generation,
+            request_id,
+        )
+        self._ensure_thumbnail(self._current_index)
+
+    def _request_decode(
+        self, path: Path, maximum: QSize, kind: str, index: int
+    ) -> int:
+        decode_id = self._next_decode_id
+        self._next_decode_id += 1
+        task = _DecodeTask(decode_id, path, maximum, self._decode_signals)
+        _DECODE_POOL.start(task)
+        if kind != "viewer":
+            self._request_target[decode_id] = (kind, 0, index)
+        return decode_id
+
+    def _on_decoded(self, decode_id: int, result: DecodedImage) -> None:
+        target = self._request_target.pop(decode_id, None)
+        if target is None:
+            return
+        kind, generation, value = target
+        if kind == "viewer":
+            self._viewer_generation = generation
+            if (
+                generation != self._generation
+                or value != self._viewer_request
+                or self._kind not in {"images", "frames"}
+            ):
+                return
+            if result.image is None or result.image.isNull():
+                self.image.clear_content()
+                self.image.setText(self.tr("图片文件无法读取"))
+                return
+            self.image.set_source(result.image)
+            detail = self._detail_base
+            if self._append_dimensions and result.width and result.height:
+                dimensions = f"{result.width}x{result.height}"
+                detail = f"{detail} · {dimensions}" if detail else dimensions
+            self.detail.setText(detail)
+            return
+        if (
+            kind != "thumbnail"
+            or generation != self._generation
+            or result.image is None
+            or result.image.isNull()
+        ):
+            return
+        key = (generation, value)
+        self._thumb_pending.pop(key, None)
+        self._thumb_cache[key] = QIcon(QPixmap.fromImage(result.image))
+        while len(self._thumb_cache) > _THUMBNAIL_CACHE_SIZE:
+            self._thumb_cache.popitem(last=False)
+        if self._thumb_model is not None:
+            self._thumb_model.thumbnail_ready(value)
+
+    def _thumbnail_icon(self, generation: int, index: int) -> QIcon:
+        key = (generation, index)
+        icon = self._thumb_cache.get(key)
+        if icon is not None:
+            self._thumb_cache.move_to_end(key)
+            return icon
+        self._ensure_thumbnail(index)
+        return QIcon()
+
+    def _ensure_thumbnail(self, index: int) -> None:
+        if (
+            self._paths is None
+            or not 0 <= index < self._paths.count
+            or self._kind not in {"images", "frames"}
+        ):
+            return
+        key = (self._generation, index)
+        if key in self._thumb_cache or key in self._thumb_pending:
+            return
+        path = self._paths.path_at(index)
+        if path is None:
+            return
+        self._thumb_pending[key] = self._request_decode(
+            path, _THUMBNAIL_SIZE, "thumbnail", index
+        )
+        self._request_target[self._thumb_pending[key]] = (
+            "thumbnail",
+            self._generation,
+            index,
+        )
+
+    # ----------------------------------------------------------------- video
+    def _set_video_controls_enabled(self, enabled: bool) -> None:
+        self.video_play_button.setEnabled(enabled)
+        self.video_slider.setEnabled(enabled)
+        self.mute_button.setEnabled(enabled)
+        self.volume_slider.setEnabled(enabled)
+
+    def toggle_video_playback(self) -> None:
+        if (
+            self._kind != "video"
+            or not self._video_loaded
+            or self._video_released
+            or not self.video_backend.available
+        ):
+            return
+        if self.video_play_button.text() == self.tr("暂停"):
+            self.video_backend.pause()
+        else:
+            self.video_backend.play()
+
+    def _on_video_playing(self, playing: bool) -> None:
+        if self._kind != "video":
+            return
+        self.video_play_button.setText(
+            self.tr("暂停") if playing else self.tr("播放")
+        )
+
+    def _on_video_duration(self, duration: int) -> None:
+        self._video_duration = max(0, int(duration))
+        self.video_slider.blockSignals(True)
+        self.video_slider.setRange(0, self._video_duration)
+        self.video_slider.blockSignals(False)
+        self._update_video_time(self._video_position)
+
+    def _on_video_position(self, position: int) -> None:
+        self._video_position = max(0, int(position))
+        if not self._seeking:
+            self.video_slider.blockSignals(True)
+            self.video_slider.setValue(self._video_position)
+            self.video_slider.blockSignals(False)
+            self._update_video_time(self._video_position)
+
+    def _begin_video_seek(self) -> None:
+        self._seeking = True
+
+    def _show_video_seek_position(self, value: int) -> None:
+        self._update_video_time(value)
+
+    def _finish_video_seek(self) -> None:
+        self._seeking = False
+        value = self.video_slider.value()
+        if not self._video_released and self.video_backend.available:
+            self.video_backend.set_position(value)
+        self._update_video_time(value)
+
+    def _toggle_mute(self, muted: bool) -> None:
+        self.mute_button.setText(self.tr("取消静音") if muted else self.tr("静音"))
+        if self.video_backend.available:
+            self.video_backend.set_muted(muted)
+
+    def _change_volume(self, value: int) -> None:
+        if self.video_backend.available:
+            self.video_backend.set_volume(value)
+
+    def _on_video_slider_value_changed(self, value: int) -> None:
+        """Seek for track clicks and keyboard changes, not programmatic updates."""
+        if self._kind != "video" or self._seeking:
+            return
+        self._update_video_time(value)
+        if not self._video_released and self.video_backend.available:
+            self.video_backend.set_position(value)
+
+    def _on_video_error(self, message: str) -> None:
+        if self._kind != "video":
+            return
+        self._video_loaded = False
+        self._set_video_controls_enabled(False)
+        if self.video_backend.available:
+            self.video_fallback.show_error(message)
+        else:
+            self.video_fallback.show_unavailable(message)
+        self.video_stack.setCurrentWidget(self.video_fallback)
+
+    def _release_video(self, *, clear_source: bool) -> None:
+        if self._video_loaded or self._kind == "video":
+            self.video_backend.release()
+        self._video_loaded = False
+        self._video_released = True
+        if clear_source:
+            self._video_path = None
+            self._video_released = False
+            self._kind = "" if self._kind == "video" else self._kind
+        elif self._kind == "video":
+            self._set_video_controls_enabled(False)
+            self.video_fallback.show_paused()
+            self.video_stack.setCurrentWidget(self.video_fallback)
+            self.video_play_button.setText(self.tr("播放"))
+
+    def release_media(self) -> None:
+        """Release playback handles before files may be replaced or deleted."""
+        self._release_video(clear_source=False)
+
+    def set_active(self, active: bool) -> None:
+        self._active = bool(active)
+        if not self._active:
+            self._stop_frame_playback()
+            self._release_video(clear_source=False)
+
+    def _update_video_time(self, milliseconds: int) -> None:
+        self.video_time.setText(
+            f"{_format_time(milliseconds)} / {_format_time(self._video_duration)}"
+        )
+
+    # ----------------------------------------------------------------- events
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
 
     def refresh_theme(self) -> None:
         self.setStyleSheet(f"background:{theme.PANEL};")
         self.title.setStyleSheet(
-            f"color:{theme.TEXT_SOFT}; font-size:12px; font-weight:600; background:transparent;"
+            f"color:{theme.TEXT_SOFT}; font-size:12px; font-weight:600; "
+            "background:transparent;"
         )
         self.image.setStyleSheet(
             f"background:{theme.LOG_BG}; border:1px solid {theme.BORDER}; "
             f"color:{theme.TEXT_MUTED}; border-radius:4px;"
         )
+        self.thumbnails.setStyleSheet(
+            f"background:{theme.PANEL}; border:1px solid {theme.BORDER}; "
+            "border-radius:4px;"
+        )
+        self.video_fallback.refresh_theme()
         self.detail.setStyleSheet(
             f"color:{theme.TEXT_MUTED}; font-size:11px; background:transparent;"
         )
+        for label in (self.index_label, self.video_time):
+            label.setStyleSheet(
+                f"color:{theme.TEXT_SOFT}; font-size:11px; background:transparent;"
+            )
+        self._style_status()
+
+    def _set_status(self, text: str, kind: str) -> None:
+        self.status.setText(text)
+        self.status.setProperty("kind", kind)
+        self.status.setVisible(bool(text))
+        self._style_status()
+
+    def _style_status(self) -> None:
+        kind = str(self.status.property("kind") or "neutral")
+        colors = {
+            "live": theme.FOCUS_BORDER,
+            "processing": theme.WARNING,
+            "final": theme.SUCCESS,
+            "stale": theme.WARNING,
+            "error": theme.ERROR,
+            "neutral": theme.TEXT_MUTED,
+        }
+        color = colors.get(kind, theme.TEXT_MUTED)
+        self.status.setStyleSheet(
+            f"color:{color}; border:1px solid {color}; border-radius:8px; "
+            "padding:1px 6px; font-size:10px; background:transparent;"
+        )
+
+    def closeEvent(self, event) -> None:
+        self._stop_gallery()
+        self._release_video(clear_source=True)
+        super().closeEvent(event)
+
+
+def _format_time(milliseconds: int) -> str:
+    total = max(0, int(milliseconds)) // 1000
+    hours, remainder = divmod(total, 3600)
+    minutes, seconds = divmod(remainder, 60)
+    if hours:
+        return f"{hours:02d}:{minutes:02d}:{seconds:02d}"
+    return f"{minutes:02d}:{seconds:02d}"

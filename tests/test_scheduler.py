@@ -244,3 +244,117 @@ def test_scheduler_ignores_disabled_edges(tmp_path):
 
     assert report.state == "succeeded"
     assert calls == ["b"]
+
+
+def test_scheduler_publishes_preview_streams_and_immediate_outputs(tmp_path):
+    from frame2x.core.executor import PreviewStream
+
+    streams: list[PreviewStream] = []
+    outputs: list[tuple[str, dict]] = []
+    events: list[str] = []
+    lock = threading.Lock()
+
+    class PreviewWriter(NodeExecutor):
+        def run(self, node, parameters, inputs, ctx):
+            directory = ctx.fresh_dir("out")
+            ctx.preview_stream(
+                "images",
+                directory,
+                expected_count=2,
+                stage="working",
+                fps=12.0,
+            )
+            return {"out": f"{node.id}-done"}
+
+    registry = NodeRegistry()
+    registry.register(
+        NodeDefinition(
+            type="preview-writer",
+            label="Preview writer",
+            outputs=(PortDef("out", "Out", VIDEO),),
+            executor=PreviewWriter,
+        )
+    )
+    graph = WorkflowGraph()
+    graph.add_node("preview-writer", node_id="writer")
+
+    def on_preview(stream):
+        with lock:
+            streams.append(stream)
+            events.append("preview")
+
+    def on_output(node_id, values):
+        with lock:
+            outputs.append((node_id, values))
+            events.append("output")
+
+    hooks = SchedulerHooks(
+        preview=on_preview,
+        output=on_output,
+        node_state=lambda node_id, state, _message: events.append(
+            f"state:{node_id}:{state}"
+        ),
+    )
+    report = Scheduler(
+        registry=registry, workspace=tmp_path, hooks=hooks
+    ).run(graph)
+
+    assert report.state == "succeeded"
+    assert report.outputs == {"writer": {"out": "writer-done"}}
+    assert len(streams) == 1
+    stream = streams[0]
+    assert stream.node_id == "writer"
+    assert stream.kind == "images"
+    assert stream.expected_count == 2
+    assert stream.stage == "working"
+    assert stream.fps == 12.0
+    assert stream.operation_id
+    assert outputs == [("writer", {"out": "writer-done"})]
+    assert events.index("preview") < events.index("output")
+    assert events.index("output") < events.index("state:writer:succeeded")
+    assert isinstance(report.outputs, dict)
+    assert "preview" not in report.outputs["writer"]
+
+    # A cache hit publishes the finished output immediately, but never a
+    # stale in-progress stream from a previous execution.
+    streams.clear()
+    outputs.clear()
+    events.clear()
+    second = Scheduler(registry=registry, workspace=tmp_path, hooks=hooks).run(graph)
+    assert second.state == "succeeded"
+    assert second.records["writer"].state == NodeState.CACHED
+    assert streams == []
+    assert outputs == [("writer", {"out": "writer-done"})]
+    assert events.index("output") < events.index("state:writer:cached")
+
+
+def test_preview_callback_failure_cannot_fail_a_node(tmp_path):
+    class PreviewWriter(NodeExecutor):
+        def run(self, node, parameters, inputs, ctx):
+            ctx.preview_stream("frames", ctx.work_dir)
+            return {"out": "ok"}
+
+    registry = NodeRegistry()
+    registry.register(
+        NodeDefinition(
+            type="preview-failure",
+            label="Preview failure",
+            outputs=(PortDef("out", "Out", VIDEO),),
+            executor=PreviewWriter,
+        )
+    )
+    graph = WorkflowGraph()
+    graph.add_node("preview-failure", node_id="writer")
+
+    def broken_preview(_stream):
+        raise RuntimeError("preview consumer crashed")
+
+    report = Scheduler(
+        registry=registry,
+        workspace=tmp_path,
+        hooks=SchedulerHooks(preview=broken_preview),
+    ).run(graph)
+
+    assert report.state == "succeeded"
+    assert report.records["writer"].state == NodeState.SUCCEEDED
+    assert report.outputs["writer"] == {"out": "ok"}

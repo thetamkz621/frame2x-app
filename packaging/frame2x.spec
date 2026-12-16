@@ -23,8 +23,6 @@ EXCLUDES = [
     "PySide6.QtCharts",
     "PySide6.QtDataVisualization",
     "PySide6.QtLocation",
-    "PySide6.QtMultimedia",
-    "PySide6.QtMultimediaWidgets",
     "PySide6.QtNfc",
     "PySide6.QtOpenGL",
     "PySide6.QtOpenGLWidgets",

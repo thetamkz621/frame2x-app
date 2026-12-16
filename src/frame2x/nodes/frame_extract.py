@@ -212,6 +212,9 @@ class VideoSplitExecutor(NodeExecutor):
         cmd += [str(output_dir / pattern)]
 
         expected = _expected_frames(video, start, duration, fps)
+        ctx.preview_stream(
+            "frames", output_dir, expected_count=expected, fps=fps
+        )
         ctx.log(
             tr(
                 "解码 {} → {} 序列（{:.3g} fps，约 {} 帧）",
@@ -287,6 +290,9 @@ class VideoSplitExecutor(NodeExecutor):
             ctx.log(tr("提示: 命令模板没有引用 {audio}，本次音频输出为空"))
 
         expected = _expected_frames(video, start, duration, fps)
+        ctx.preview_stream(
+            "frames", output_dir, expected_count=expected, fps=fps
+        )
         ctx.log(tr("模板模式：结构化参数不再生效，按模板执行"))
         ctx.progress(0.0)
         for command in commands:

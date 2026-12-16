@@ -113,6 +113,13 @@ class RifeExecutor(NodeExecutor):
                 describe=describe,
             )
             completed_output += pass_total
+            ctx.preview_stream(
+                "frames",
+                output_dir,
+                expected_count=pass_total,
+                stage=tr("第 {}/{} 遍", index, passes) if passes > 1 else "",
+                fps=current.fps * 2,
+            )
             ctx.progress(min(0.99, progress.base), describe(0, pass_total))
             cmd = [
                 str(rife),

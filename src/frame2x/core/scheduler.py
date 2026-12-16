@@ -38,6 +38,7 @@ from .executor import (
     ExecutionContext,
     ExecutionError,
     NodeCancelled,
+    PreviewStream,
     cancel_timeout_seconds,
 )
 from .failures import migrate_legacy_failures
@@ -58,6 +59,8 @@ from .run_log import RunLogWriter
 NodeStateCallback = Callable[[str, str, str], None]
 NodeProgressCallback = Callable[[str, float | None], None]
 NodeProgressTextCallback = Callable[[str, str], None]
+NodePreviewCallback = Callable[[PreviewStream], None]
+NodeOutputCallback = Callable[[str, dict], None]
 LogCallback = Callable[[str, str, str], None]
 
 
@@ -120,6 +123,8 @@ class SchedulerHooks:
     node_state: NodeStateCallback | None = None
     node_progress: NodeProgressCallback | None = None
     node_progress_text: NodeProgressTextCallback | None = None
+    preview: NodePreviewCallback | None = None
+    output: NodeOutputCallback | None = None
     log: LogCallback | None = None
 
     def state(self, node_id: str, state: NodeState, message: str = "") -> None:
@@ -133,6 +138,14 @@ class SchedulerHooks:
     def progress_text(self, node_id: str, text: str) -> None:
         if self.node_progress_text:
             self.node_progress_text(node_id, text)
+
+    def preview_stream(self, stream: PreviewStream) -> None:
+        if self.preview:
+            self.preview(stream)
+
+    def node_output(self, node_id: str, outputs: dict) -> None:
+        if self.output:
+            self.output(node_id, dict(outputs))
 
     def emit_log(self, node_id: str, label: str, message: str) -> None:
         if self.log:
@@ -630,6 +643,7 @@ class Scheduler:
                         record.outputs = replayed
                         outputs[node_id] = replayed
                         _register_outputs(artifacts, definition, replayed)
+                        self.hooks.node_output(node_id, replayed)
                         record.state = NodeState.REPLAYED
                         record.message = (
                             summarize_outputs(replayed)
@@ -686,6 +700,7 @@ class Scheduler:
                         record.outputs = cached
                         _register_outputs(artifacts, definition, cached)
                         outputs[node_id] = cached
+                        self.hooks.node_output(node_id, cached)
                         record.state = NodeState.CACHED
                         record.message = summarize_outputs(cached) or tr("缓存命中")
                         self.hooks.progress(node_id, 1.0)
@@ -833,6 +848,7 @@ class Scheduler:
                                     pass
                             _register_outputs(artifacts, definition, record.outputs)
                             outputs[node_id] = record.outputs
+                            self.hooks.node_output(node_id, record.outputs)
                             record.state = NodeState.SUCCEEDED
                             record.message = summarize_outputs(record.outputs) or tr("完成")
                             self.hooks.progress(node_id, 1.0)
@@ -1044,6 +1060,7 @@ class Scheduler:
             progress=lambda value: self.hooks.progress(node.id, value),
             progress_detail=lambda text: self.hooks.progress_text(node.id, text),
             cancel_timeout=self.cancel_timeout,
+            preview=lambda stream: self.hooks.preview_stream(stream),
         )
 
         def execute() -> dict:

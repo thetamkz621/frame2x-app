@@ -13,15 +13,15 @@ from ..core.registry import (
     ParamDef,
     PortDef,
 )
-from .common import as_str
+from ..core.source_inputs import video_source_path
 
 
 class VideoSourceExecutor(NodeExecutor):
     def run(self, node, parameters: dict, inputs: dict, ctx: ExecutionContext) -> dict:
-        raw = as_str(parameters.get("path"))
-        if not raw:
+        path = video_source_path(parameters, ctx.workspace)
+        if path is None:
             raise ExecutionError(tr("请先在「视频输入」节点中选择一个视频文件"))
-        video = VideoData.from_path(ctx.resolve(raw))
+        video = VideoData.from_path(path)
         ctx.log(tr("输入视频: {}", video.path))
         ctx.log(
             f"  {video.summary()}" + (tr(" · 含音频") if video.has_audio else "")
