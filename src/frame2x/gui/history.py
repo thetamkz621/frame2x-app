@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import shutil
-from datetime import datetime
 from pathlib import Path
 
 from PySide6.QtCore import QCoreApplication, Qt, QUrl, Signal
@@ -52,6 +51,9 @@ from ..core.pseudo import (
 )
 from ..core.registry import REGISTRY
 from ..core.run_log import format_run_log
+from . import node_text
+from .formatting import format_bytes, format_timestamp
+from .layout import fit_dialog_to_screen
 
 
 def state_label(state: str) -> str:
@@ -80,14 +82,6 @@ def status_label(status: str) -> str:
     }.get(status, status)
 
 
-def _format_bytes(size: int) -> str:
-    value = float(max(0, size))
-    units = ("B", "KiB", "MiB", "GiB", "TiB")
-    for unit in units:
-        if value < 1024 or unit == units[-1]:
-            return f"{value:.1f} {unit}" if unit != "B" else f"{int(value)} B"
-        value /= 1024
-    return f"{int(size)} B"
 
 
 class MultiSelectFilterButton(QToolButton):
@@ -102,12 +96,15 @@ class MultiSelectFilterButton(QToolButton):
         self._selected: set[str] = set()
         self.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         self.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
-        self.setMinimumWidth(150)
+        self._full_text = title
+        self.setMinimumWidth(
+            min(220, max(96, self.fontMetrics().horizontalAdvance(title) + 40))
+        )
 
         self._menu = QMenu(self)
         self._scroll = QScrollArea(self._menu)
         self._scroll.setWidgetResizable(True)
-        self._scroll.setMinimumWidth(220)
+        self._scroll.setMinimumWidth(180)
         self._scroll.setMaximumHeight(360)
         self._scroll.setFrameShape(QFrame.Shape.NoFrame)
         self._content = QWidget()
@@ -138,6 +135,7 @@ class MultiSelectFilterButton(QToolButton):
                 widget.deleteLater()
         for value, label in self._options:
             checkbox = QCheckBox(label)
+            checkbox.setToolTip(label)
             checkbox.setChecked(value in self._selected)
             checkbox.toggled.connect(
                 lambda checked, option=value: self._set_option(option, checked)
@@ -146,6 +144,17 @@ class MultiSelectFilterButton(QToolButton):
         self._content_layout.addStretch(1)
         height = min(360, max(44, 32 * len(self._options) + 16))
         self._scroll.setFixedHeight(height)
+        option_width = max(
+            (
+                self.fontMetrics().horizontalAdvance(label) + 40
+                for _value, label in self._options
+            ),
+            default=0,
+        )
+        self._scroll.setMinimumWidth(min(360, max(180, option_width)))
+        self.setMinimumWidth(
+            min(260, max(self.minimumWidth(), option_width + 18))
+        )
         self._update_text()
 
     def selected_values(self) -> tuple[str, ...]:
@@ -178,25 +187,34 @@ class MultiSelectFilterButton(QToolButton):
             label for value, label in self._options if value in self._selected
         ]
         if not labels:
-            self.setText(
-                QCoreApplication.translate("HistoryDialog", "{}：全部").format(
-                    self._title
-                )
+            text = QCoreApplication.translate("HistoryDialog", "{}：全部").format(
+                self._title
             )
         elif len(labels) <= 2:
-            self.setText(
-                QCoreApplication.translate("HistoryDialog", "{}：{}").format(
-                    self._title, ", ".join(labels)
-                )
+            text = QCoreApplication.translate("HistoryDialog", "{}：{}").format(
+                self._title, ", ".join(labels)
             )
         else:
-            self.setText(
-                QCoreApplication.translate("HistoryDialog", "{}：{} +{}").format(
-                    self._title,
-                    ", ".join(labels[:2]),
-                    len(labels) - 2,
-                )
+            text = QCoreApplication.translate("HistoryDialog", "{}：{} +{}").format(
+                self._title,
+                ", ".join(labels[:2]),
+                len(labels) - 2,
             )
+        self._full_text = text
+        self._refresh_text()
+
+    def _refresh_text(self) -> None:
+        width = max(40, self.width() - 26) if self.width() > 0 else 1000
+        self.setText(
+            self.fontMetrics().elidedText(
+                self._full_text, Qt.TextElideMode.ElideRight, width
+            )
+        )
+        self.setToolTip(self._full_text)
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._refresh_text()
 
 
 class RunLogDialog(QDialog):
@@ -208,7 +226,6 @@ class RunLogDialog(QDialog):
         self.run_id = run_id
         self.entries = store.load_log(run_id)
         self.setWindowTitle(self.tr("运行日志 · {}").format(run_id))
-        self.resize(760, 520)
         layout = QVBoxLayout(self)
         filters = QHBoxLayout()
         self.search = QLineEdit()
@@ -228,6 +245,7 @@ class RunLogDialog(QDialog):
         buttons.addStretch(1)
         buttons.addWidget(close)
         layout.addLayout(buttons)
+        fit_dialog_to_screen(self, (760, 520), minimum=(480, 320))
         self._render()
 
     def _render(self) -> None:
@@ -273,7 +291,6 @@ class HistoryDialog(QDialog):
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle(self.tr("执行历史"))
-        self.resize(1040, 620)
         self.store = HistoryStore(workspace)
         self.pin_store = PseudoPinStore(
             workspace,
@@ -292,6 +309,7 @@ class HistoryDialog(QDialog):
         layout = QVBoxLayout(self)
         self.summary = QLabel("")
         self.summary.setObjectName("hintLabel")
+        self.summary.setWordWrap(True)
         layout.addWidget(self.summary)
 
         filters = QHBoxLayout()
@@ -328,7 +346,12 @@ class HistoryDialog(QDialog):
 
         content = QHBoxLayout()
         self.run_list = QListWidget()
-        self.run_list.setMinimumWidth(280)
+        run_sample = (
+            f"2026-12-17 21:00:00 · {state_label('succeeded')} · run-00000000"
+        )
+        self.run_list.setMinimumWidth(
+            min(340, max(220, self.run_list.fontMetrics().horizontalAdvance(run_sample) + 28))
+        )
         self.run_list.currentRowChanged.connect(self._show_run_row)
         content.addWidget(self.run_list, 1)
 
@@ -343,7 +366,7 @@ class HistoryDialog(QDialog):
         content.addWidget(self.tree, 3)
         layout.addLayout(content, 1)
 
-        buttons = QHBoxLayout()
+        artifact_actions = QHBoxLayout()
         self.open_button = QPushButton(self.tr("打开产物"))
         self.open_button.clicked.connect(self._open_artifact)
         self.reveal_button = QPushButton(self.tr("打开所在目录"))
@@ -352,12 +375,27 @@ class HistoryDialog(QDialog):
         self.export_button.clicked.connect(self._export_artifact)
         self.delete_button = QPushButton(self.tr("删除产物"))
         self.delete_button.clicked.connect(self._delete_artifact)
+        artifact_actions.addWidget(self.open_button)
+        artifact_actions.addWidget(self.reveal_button)
+        artifact_actions.addWidget(self.export_button)
+        artifact_actions.addWidget(self.delete_button)
+        artifact_actions.addStretch(1)
+        layout.addLayout(artifact_actions)
+
+        run_actions = QHBoxLayout()
         self.restore_button = QPushButton(self.tr("恢复到画布…"))
         self.restore_button.clicked.connect(self._restore_run)
         self.log_button = QPushButton(self.tr("查看日志…"))
         self.log_button.clicked.connect(self._view_log)
         self.pseudo_button = QPushButton(self.tr("实例化为历史节点"))
         self.pseudo_button.clicked.connect(self._instantiate_pseudo)
+        run_actions.addWidget(self.restore_button)
+        run_actions.addWidget(self.log_button)
+        run_actions.addWidget(self.pseudo_button)
+        run_actions.addStretch(1)
+        layout.addLayout(run_actions)
+
+        management_actions = QHBoxLayout()
         refresh = QPushButton(self.tr("刷新"))
         refresh.clicked.connect(self.reload)
         self.delete_history_button = QPushButton(self.tr("删除记录"))
@@ -366,21 +404,15 @@ class HistoryDialog(QDialog):
         self.clear_history_button.clicked.connect(self._clear_history)
         close = QPushButton(self.tr("关闭"))
         close.clicked.connect(self.accept)
-        buttons.addWidget(self.open_button)
-        buttons.addWidget(self.reveal_button)
-        buttons.addWidget(self.export_button)
-        buttons.addWidget(self.delete_button)
-        buttons.addWidget(self.restore_button)
-        buttons.addWidget(self.log_button)
-        buttons.addWidget(self.pseudo_button)
-        buttons.addStretch(1)
-        buttons.addWidget(refresh)
-        buttons.addWidget(self.delete_history_button)
-        buttons.addWidget(self.clear_history_button)
-        buttons.addWidget(close)
-        layout.addLayout(buttons)
+        management_actions.addWidget(refresh)
+        management_actions.addWidget(self.delete_history_button)
+        management_actions.addWidget(self.clear_history_button)
+        management_actions.addStretch(1)
+        management_actions.addWidget(close)
+        layout.addLayout(management_actions)
 
         self.reload()
+        fit_dialog_to_screen(self, (1040, 620), minimum=(760, 460))
 
     # ------------------------------------------------------------------ data
     def reload(self) -> None:
@@ -419,7 +451,7 @@ class HistoryDialog(QDialog):
     def _node_type_label(record: ExecutionRecord) -> str:
         definition = REGISTRY.get(record.node_type, record.definition_version)
         if definition is not None:
-            return definition.label
+            return node_text.translate(definition.label)
         return record.label or record.node_type or "?"
 
     def _workflow_selected(self, item_workflow_id: str) -> bool:
@@ -505,9 +537,7 @@ class HistoryDialog(QDialog):
         self.run_list.blockSignals(True)
         self.run_list.clear()
         for run in self._filtered_runs:
-            stamp = datetime.fromtimestamp(run.started_at).strftime(
-                "%Y-%m-%d %H:%M:%S"
-            )
+            stamp = format_timestamp(run.started_at)
             item = QListWidgetItem(
                 f"{stamp} · {state_label(run.state)} · {run.run_id}"
             )
@@ -546,7 +576,7 @@ class HistoryDialog(QDialog):
             self.tr("显示 {} / {} 条执行记录 · 可用产物 {} · {}").format(
                 len(self._filtered_runs),
                 len(self._runs),
-                _format_bytes(available_bytes),
+                format_bytes(available_bytes),
                 self.store.root,
             )
         )

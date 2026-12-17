@@ -977,12 +977,14 @@ class PreviewPanel(QWidget):
         paths: Sequence[Path],
         detail: str,
         *,
-        status: str = "即时预览",
+        status: str | None = None,
         status_kind: str = "live",
         fps: float = 0.0,
         start_index: int = 0,
         append_dimensions: bool = True,
     ) -> None:
+        if status is None:
+            status = self.tr("即时预览")
         self._label = label
         self._show_collection(
             "frames" if fps > 0 else "images",
@@ -1001,9 +1003,11 @@ class PreviewPanel(QWidget):
         path: Path,
         detail: str,
         *,
-        status: str = "当前结果",
+        status: str | None = None,
         status_kind: str = "neutral",
     ) -> None:
+        if status is None:
+            status = self.tr("当前结果")
         if not Path(path).is_file():
             self.show_message(self.tr("视频文件不存在或无法读取"))
             self.detail.setText(detail)
@@ -1479,6 +1483,7 @@ class PreviewPanel(QWidget):
 
     def _set_status(self, text: str, kind: str) -> None:
         self.status.setText(text)
+        self.status.setToolTip(text)
         self.status.setProperty("kind", kind)
         self.status.setVisible(bool(text))
         self._style_status()

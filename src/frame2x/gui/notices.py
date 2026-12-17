@@ -16,9 +16,10 @@ LEVELS = ("info", "success", "warning", "error")
 DEFAULT_TIMEOUTS = {"info": 3500, "success": 3500, "warning": 7000, "error": 0}
 MAX_VISIBLE = 3
 MARGIN = 12
-MIN_CARD_WIDTH = 240
-MAX_CARD_WIDTH = 360
+MIN_CARD_WIDTH = 280
+MAX_CARD_WIDTH = 420
 CARD_WIDTH_RATIO = 0.3
+MIN_MESSAGE_WIDTH = 140
 
 
 class Toast(QFrame):
@@ -68,6 +69,7 @@ class Toast(QFrame):
             action.setText(self.tr("查看日志"))
             action.setToolTip(self.tr("在运行日志中查看完整错误"))
             action.clicked.connect(self.log_requested.emit)
+            action.setMinimumWidth(action.sizeHint().width())
             row.addWidget(action, 0, Qt.AlignmentFlag.AlignTop)
             self.log_button = action
         if show_log_directory:
@@ -75,6 +77,7 @@ class Toast(QFrame):
             action.setObjectName("toastAction")
             action.setText(self.tr("打开日志目录"))
             action.clicked.connect(self.log_directory_requested.emit)
+            action.setMinimumWidth(action.sizeHint().width())
             row.addWidget(action, 0, Qt.AlignmentFlag.AlignTop)
             self.log_directory_button = action
 
@@ -83,6 +86,7 @@ class Toast(QFrame):
         close.setText("×")
         close.setToolTip(self.tr("关闭提示"))
         close.clicked.connect(self.dismiss)
+        close.setMinimumWidth(close.sizeHint().width())
         row.addWidget(close, 0, Qt.AlignmentFlag.AlignTop)
         self.close_button = close
 
@@ -100,6 +104,24 @@ class Toast(QFrame):
 
     def is_sticky(self) -> bool:
         return not self._timer.isActive()
+
+    def minimum_content_width(self) -> int:
+        """Width needed to keep action buttons from squeezing the message."""
+        buttons = [
+            button
+            for button in (
+                self.log_button,
+                self.log_directory_button,
+                self.close_button,
+            )
+            if button is not None
+        ]
+        button_width = sum(
+            max(button.minimumWidth(), button.sizeHint().width())
+            for button in buttons
+        )
+        gaps = 8 * (len(buttons) + 1)
+        return 16 + button_width + gaps + MIN_MESSAGE_WIDTH
 
     def dismiss(self) -> None:
         self._timer.stop()
@@ -183,11 +205,16 @@ class NoticeStack(QWidget):
 
     def _card_width(self) -> int:
         parent = self.parentWidget()
-        if parent is None:
+        if parent is None or parent.width() <= 0:
             return MIN_CARD_WIDTH
         available = max(160, parent.width() - 2 * MARGIN)
         target = int(available * CARD_WIDTH_RATIO)
-        return min(available, max(MIN_CARD_WIDTH, min(MAX_CARD_WIDTH, target)))
+        width = max(MIN_CARD_WIDTH, min(MAX_CARD_WIDTH, target))
+        required = max(
+            (toast.minimum_content_width() for toast in self._toasts),
+            default=MIN_CARD_WIDTH,
+        )
+        return min(available, max(width, required))
 
     def _reposition(self) -> None:
         parent = self.parentWidget()

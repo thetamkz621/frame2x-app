@@ -15,9 +15,11 @@ from importlib.util import find_spec
 from pathlib import Path
 
 from PySide6.QtCore import QLocale, QTranslator
+from PySide6.QtGui import QFontMetrics
 from PySide6.QtWidgets import QApplication
 
 from ..core.i18n import set_language
+from ..i18n_pseudo import PSEUDO_LANGUAGE, pseudo_text
 from ..paths import i18n_cache_dir, is_frozen
 
 LOGGER = logging.getLogger("frame2x")
@@ -39,7 +41,7 @@ def language_label(code: str) -> str:
 
 def resolve_language(setting: str) -> str:
     """Resolve 'system' to a concrete language code."""
-    if setting in ("zh_CN", "en"):
+    if setting in ("zh_CN", "en", PSEUDO_LANGUAGE):
         return setting
     locale = QLocale.system().name()
     if locale.startswith("zh"):
@@ -51,7 +53,7 @@ def resolve_language(setting: str) -> str:
 
 def source_path(code: str) -> Path | None:
     """Translation source (.ts) shipped with the package."""
-    if code == "zh_CN":
+    if code in ("zh_CN", PSEUDO_LANGUAGE):
         return None
     path = _I18N_DIR / f"frame2x_{code}.ts"
     return path if path.is_file() else None
@@ -117,7 +119,7 @@ def _is_current(compiled: Path, source: Path) -> bool:
 
 def translation_path(code: str) -> Path | None:
     """Return the current compiled resource, compiling stale sources on demand."""
-    if code == "zh_CN":
+    if code in ("zh_CN", PSEUDO_LANGUAGE):
         return None
     packaged = _I18N_DIR / f"frame2x_{code}.qm"
     if is_frozen() and packaged.is_file():
@@ -138,6 +140,26 @@ def translation_path(code: str) -> Path | None:
     return compile_translation(code)
 
 
+class PseudoTranslator(QTranslator):
+    """Qt translator that stretches source strings for layout tests."""
+
+    @staticmethod
+    def _measure(text: str) -> int:
+        app = QApplication.instance()
+        if app is None:
+            return len(text)
+        return QFontMetrics(app.font()).horizontalAdvance(text)
+
+    def translate(
+        self,
+        _context: str,
+        source_text: str,
+        _disambiguation: str | None = None,
+        _n: int = -1,
+    ) -> str:
+        return pseudo_text(source_text, measure=self._measure)
+
+
 def install_translator(app: QApplication, setting: str) -> str:
     """Install the requested translator and return the resolved language."""
     global _TRANSLATOR
@@ -146,6 +168,11 @@ def install_translator(app: QApplication, setting: str) -> str:
         _TRANSLATOR = None
     code = resolve_language(setting)
     set_language(code)
+    if code == PSEUDO_LANGUAGE:
+        translator = PseudoTranslator(app)
+        app.installTranslator(translator)
+        _TRANSLATOR = translator
+        return code
     path = translation_path(code)
     if path is None:
         return code

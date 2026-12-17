@@ -16,6 +16,7 @@ from PySide6.QtGui import (
     QRegularExpressionValidator,
 )
 from PySide6.QtWidgets import (
+    QApplication,
     QCheckBox,
     QComboBox,
     QDoubleSpinBox,
@@ -30,6 +31,7 @@ from PySide6.QtWidgets import (
     QMenu,
     QPlainTextEdit,
     QPushButton,
+    QSizePolicy,
     QSpinBox,
     QVBoxLayout,
     QWidget,
@@ -48,6 +50,8 @@ from .path_list_editor import PathListEditor
 
 class NodeItem(QGraphicsObject):
     WIDTH = 264.0
+    MIN_WIDTH = 264.0
+    MAX_WIDTH = 460.0
     HEADER_H = 30.0
     PORT_ROW = 21.0
     PORT_HIT_RADIUS = 18.0
@@ -87,6 +91,7 @@ class NodeItem(QGraphicsObject):
         tooltip = " · ".join(
             part
             for part in (
+                node_text.translate(definition.label),
                 node_text.translate(definition.category),
                 node_text.translate(definition.description),
             )
@@ -108,6 +113,7 @@ class NodeItem(QGraphicsObject):
             self.setToolTip(tooltip)
 
         self._sections = definition.sections_for(node.variant)
+        self.WIDTH = self._preferred_width()
         self._section_layout: dict[str, dict] = {}
         self._param_proxies: list[QGraphicsProxyWidget] = []
         self._param_editors: dict[str, QWidget] = {}
@@ -220,6 +226,92 @@ class NodeItem(QGraphicsObject):
             y = self._info_y + info_height + 6.0
         self._height = y + self.FOOTER_H + 4.0
 
+    def _preferred_width(self) -> float:
+        """Choose a readable width for the translated node content."""
+        title_font = QFont()
+        title_font.setPointSizeF(10.0)
+        title_font.setBold(True)
+        title_metrics = QFontMetrics(title_font)
+        title_reserve = 68.0 if self._pseudo else 42.0
+        needed = (
+            title_metrics.horizontalAdvance(node_text.translate(self.definition.label))
+            + title_reserve
+            + 16.0
+        )
+
+        port_font = QFont()
+        port_font.setPointSizeF(8.5)
+        port_metrics = QFontMetrics(port_font)
+        for section in self._sections:
+            inputs = tuple(
+                port
+                for port in self._inputs
+                if self._section_for(port.section) == section
+            )
+            outputs = tuple(
+                port
+                for port in self._outputs
+                if self._section_for(port.section) == section
+            )
+            for row in range(max(1, len(inputs), len(outputs))):
+                left = (
+                    port_metrics.horizontalAdvance(
+                        node_text.translate(inputs[row].label)
+                    )
+                    if row < len(inputs)
+                    else 0
+                )
+                right = (
+                    port_metrics.horizontalAdvance(
+                        node_text.translate(outputs[row].label)
+                    )
+                    if row < len(outputs)
+                    else 0
+                )
+                required = 24.0 + left + right + (12.0 if left and right else 0.0)
+                needed = max(needed, required)
+
+        label_font = QFont(QApplication.font())
+        label_font.setPixelSize(11)
+        label_metrics = QFontMetrics(label_font)
+        editor_metrics = QFontMetrics(QApplication.font())
+        values = self._param_values()
+        for param in self._params:
+            label = node_text.translate(param.resolved_label(values))
+            if param.kind == "bool":
+                needed = max(
+                    needed, editor_metrics.horizontalAdvance(label) + 34.0
+                )
+            else:
+                needed = max(needed, label_metrics.horizontalAdvance(label) + 24.0)
+
+        if self.definition.type == "video_source":
+            info_font = QFont(QApplication.font())
+            info_font.setPixelSize(10)
+            info_metrics = QFontMetrics(info_font)
+            label_width = max(
+                info_metrics.horizontalAdvance(node_text.translate(text))
+                for text in ("分辨率", "帧率", "帧数", "时长", "视频", "音频")
+            )
+            value_width = max(
+                info_metrics.horizontalAdvance(text)
+                for text in (
+                    "1920×1080",
+                    "30.000 fps",
+                    "000000",
+                    "00:00:00",
+                    "H265",
+                    "AAC",
+                    node_text.translate("未知"),
+                    node_text.translate("无音频"),
+                )
+            )
+            needed = max(
+                needed,
+                2.0 * (label_width + value_width) + 64.0,
+            )
+        return float(max(self.MIN_WIDTH, min(self.MAX_WIDTH, math.ceil(needed))))
+
     def _on_info_height_changed(self) -> None:
         if self._info_panel is not None and self._info_proxy is not None:
             self._relayout()
@@ -265,13 +357,18 @@ class NodeItem(QGraphicsObject):
         layout = container.layout()
         if layout is None:
             return
-        label = QLabel(self.tr("输入模式"))
+        label_text = self.tr("输入模式")
+        label = QLabel(label_text)
+        label.setWordWrap(True)
+        label.setToolTip(label_text)
         label.setStyleSheet(
             f"color:{theme.TEXT_MUTED}; font-size:11px; background:transparent;"
         )
         combo = NodeComboBox()
-        for interface in self.definition.interfaces:
-            combo.addItem(node_text.translate(interface.label), interface.id)
+        for index, interface in enumerate(self.definition.interfaces):
+            display = node_text.translate(interface.label)
+            combo.addItem(display, interface.id)
+            combo.setItemData(index, display, Qt.ItemDataRole.ToolTipRole)
         index = combo.findData(self.interface.id)
         combo.setCurrentIndex(max(0, index))
         def apply_variant() -> None:
@@ -297,7 +394,9 @@ class NodeItem(QGraphicsObject):
         for param in params:
             value = self._value(param)
             if param.kind == "bool":
-                checkbox = QCheckBox(node_text.translate(param.label))
+                label_text = node_text.translate(param.label)
+                checkbox = QCheckBox(label_text)
+                checkbox.setToolTip(label_text)
                 checkbox.setChecked(bool(value))
                 checkbox.toggled.connect(
                     lambda checked, pid=param.id: self._set_param(pid, bool(checked))
@@ -308,7 +407,15 @@ class NodeItem(QGraphicsObject):
                 layout.addWidget(checkbox)
                 continue
 
-            label = QLabel(node_text.translate(param.resolved_label(self._param_values())))
+            label_text = node_text.translate(
+                param.resolved_label(self._param_values())
+            )
+            label = QLabel(label_text)
+            label.setWordWrap(True)
+            label.setToolTip(label_text)
+            label.setSizePolicy(
+                QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred
+            )
             label.setStyleSheet(
                 f"color:{theme.TEXT_MUTED}; font-size:11px; background:transparent;"
             )
@@ -399,9 +506,12 @@ class NodeItem(QGraphicsObject):
             layout = QHBoxLayout(row)
             layout.setContentsMargins(0, 0, 0, 0)
             layout.setSpacing(4)
+            placeholder = node_text.translate(param.placeholder)
             edit = QLineEdit(str(value))
-            edit.setPlaceholderText(node_text.translate(param.placeholder))
+            edit.setPlaceholderText(placeholder)
             edit.setMinimumWidth(0)
+            if placeholder:
+                edit.setToolTip(placeholder)
             button = QPushButton("…")
             button.setObjectName("pathBrowse")
             button.setFixedSize(28, edit.sizeHint().height())
@@ -411,24 +521,30 @@ class NodeItem(QGraphicsObject):
                 current = edit.text().strip()
                 start = str(Path(current).expanduser()) if current else str(Path.home())
                 options = QFileDialog.Option.DontUseNativeDialog
+                title = node_text.translate(param.label)
+                file_filter = (
+                    node_text.translate(param.file_filter)
+                    if param.file_filter
+                    else self.tr("所有文件 (*)")
+                )
                 if param.path_mode == "directory":
                     selected = QFileDialog.getExistingDirectory(
-                        self.canvas, param.label, start, options=options
+                        self.canvas, title, start, options=options
                     )
                 elif param.path_mode == "save_file":
                     selected, _ = QFileDialog.getSaveFileName(
                         self.canvas,
-                        param.label,
+                        title,
                         start,
-                        param.file_filter or self.tr("所有文件 (*)"),
+                        file_filter,
                         options=options,
                     )
                 else:
                     selected, _ = QFileDialog.getOpenFileName(
                         self.canvas,
-                        param.label,
+                        title,
                         start,
-                        param.file_filter or self.tr("所有文件 (*)"),
+                        file_filter,
                         options=options,
                     )
                 if selected:
@@ -443,7 +559,11 @@ class NodeItem(QGraphicsObject):
         if param.kind == "path_list":
             editor = PathListEditor(
                 self._value(param),
-                file_filter=param.file_filter,
+                file_filter=(
+                    node_text.translate(param.file_filter)
+                    if param.file_filter
+                    else ""
+                ),
                 dialog_title=node_text.translate(param.label),
             )
             editor.value_changed.connect(
@@ -454,23 +574,27 @@ class NodeItem(QGraphicsObject):
         if param.multiline:
             text_edit = QPlainTextEdit()
             text_edit.setPlainText(str(value))
-            text_edit.setPlaceholderText(node_text.translate(param.placeholder))
+            placeholder = node_text.translate(param.placeholder)
+            text_edit.setPlaceholderText(placeholder)
             text_edit.setFixedHeight(120)
             text_edit.setTabChangesFocus(True)
-            text_edit.setToolTip(node_text.translate(param.help))
+            tooltip = node_text.translate(param.help) or placeholder
+            text_edit.setToolTip(tooltip)
             text_edit.textChanged.connect(
                 lambda pid=param.id, editor=text_edit: self._set_param(pid, editor.toPlainText())
             )
             return text_edit
 
         edit = QLineEdit(str(value))
-        edit.setPlaceholderText(node_text.translate(param.placeholder))
+        placeholder = node_text.translate(param.placeholder)
+        edit.setPlaceholderText(placeholder)
         if param.pattern:
             edit.setValidator(
                 QRegularExpressionValidator(QRegularExpression(param.pattern))
             )
-        if param.help:
-            edit.setToolTip(node_text.translate(param.help))
+        tooltip = node_text.translate(param.help) or placeholder
+        if tooltip:
+            edit.setToolTip(tooltip)
         edit.textChanged.connect(lambda text, pid=param.id: self._set_param(pid, text))
         return edit
 
@@ -590,7 +714,9 @@ class NodeItem(QGraphicsObject):
                 )
         label = self._param_labels.get(param.id)
         if label is not None:
-            label.setText(node_text.translate(param.resolved_label(values)))
+            label_text = node_text.translate(param.resolved_label(values))
+            label.setText(label_text)
+            label.setToolTip(label_text)
         self._apply_param_visibility(param.id)
 
     def _refresh_dependents(self, param_id: str) -> None:
@@ -795,15 +921,21 @@ class NodeItem(QGraphicsObject):
         title_font.setBold(True)
         painter.setFont(title_font)
         painter.setPen(QColor(theme.HEADER_TEXT))
-        painter.drawText(
-            QRectF(
-                12.0,
-                0.0,
-                self.WIDTH - (68.0 if self._pseudo else 42.0),
-                self.HEADER_H,
-            ),
-            int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft),
+        title_rect = QRectF(
+            12.0,
+            0.0,
+            self.WIDTH - (68.0 if self._pseudo else 42.0),
+            self.HEADER_H,
+        )
+        title_text = QFontMetrics(title_font).elidedText(
             node_text.translate(self.definition.label),
+            Qt.TextElideMode.ElideRight,
+            int(title_rect.width()),
+        )
+        painter.drawText(
+            title_rect,
+            int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft),
+            title_text,
         )
 
         if self._pseudo:
@@ -845,9 +977,14 @@ class NodeItem(QGraphicsObject):
         port_groups = []
         for section in self._sections:
             layout = self._section_layout[section]
-            port_groups.append((True, layout["inputs"], layout["section_y"]))
-            port_groups.append((False, layout["outputs"], layout["section_y"]))
-        for is_input, ports, section_y in port_groups:
+            port_groups.append(
+                (True, layout["inputs"], layout["section_y"], layout["outputs"])
+            )
+            port_groups.append(
+                (False, layout["outputs"], layout["section_y"], layout["inputs"])
+            )
+        port_metrics = QFontMetrics(label_font)
+        for is_input, ports, section_y, opposite in port_groups:
             for index, port in enumerate(ports):
                 y = section_y + 12.0 + index * self.PORT_ROW
                 x = 0.0 if is_input else self.WIDTH
@@ -867,17 +1004,42 @@ class NodeItem(QGraphicsObject):
                     painter.setPen(QPen(color, 1.0))
                 painter.drawEllipse(center, 3.6 if hovering else 3.0, 3.6 if hovering else 3.0)
                 painter.setPen(QColor(theme.PORT_LABEL))
+                opposite_text = (
+                    node_text.translate(opposite[index].label)
+                    if index < len(opposite)
+                    else ""
+                )
+                available = max(
+                    24.0,
+                    self.WIDTH
+                    - 24.0
+                    - (
+                        port_metrics.horizontalAdvance(opposite_text) + 12.0
+                        if opposite_text
+                        else 0.0
+                    ),
+                )
+                label_text = port_metrics.elidedText(
+                    node_text.translate(port.label),
+                    Qt.TextElideMode.ElideRight,
+                    int(available),
+                )
                 if is_input:
                     painter.drawText(
-                        QRectF(12.0, y - 9.0, self.WIDTH - 24.0, 18.0),
+                        QRectF(12.0, y - 9.0, available, 18.0),
                         int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft),
-                        node_text.translate(port.label),
+                        label_text,
                     )
                 else:
                     painter.drawText(
-                        QRectF(12.0, y - 9.0, self.WIDTH - 24.0, 18.0),
+                        QRectF(
+                            self.WIDTH - 12.0 - available,
+                            y - 9.0,
+                            available,
+                            18.0,
+                        ),
                         int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight),
-                        node_text.translate(port.label),
+                        label_text,
                     )
 
         # footer status

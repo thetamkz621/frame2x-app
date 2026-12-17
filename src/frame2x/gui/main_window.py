@@ -14,12 +14,12 @@ from PySide6.QtWidgets import (
     QDockWidget,
     QFileDialog,
     QInputDialog,
-    QLabel,
     QMainWindow,
     QMenu,
     QMessageBox,
     QPlainTextEdit,
     QProgressBar,
+    QSizePolicy,
     QStyle,
     QToolBar,
     QToolButton,
@@ -58,6 +58,7 @@ from ..paths import default_workspace, ensure_workspace, logs_dir
 from . import node_text, theme
 from .canvas import NodeCanvas
 from .connections_dialog import ConnectionsDialog
+from .elided_label import ElidedLabel
 from .history import HistoryDialog
 from .notices import NoticeStack, Toast
 from .preview import PreviewPanel
@@ -323,6 +324,7 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------ setup
     def _action(self, text: str, slot, shortcut: str | None = None, icon=None) -> QAction:
         action = QAction(text, self)
+        action.setToolTip(text)
         if icon is not None:
             action.setIcon(self.style().standardIcon(icon))
         if shortcut:
@@ -726,20 +728,34 @@ class MainWindow(QMainWindow):
         self._update_preview()
 
     def _create_status_bar(self) -> None:
-        self.hint_label = QLabel("")
+        self.hint_label = ElidedLabel("")
         self.hint_label.setObjectName("hintLabel")
-        self.status_label = QLabel(self.tr("就绪"))
+        self.hint_label.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+        )
+        self.status_label = ElidedLabel(self.tr("就绪"))
         self.status_label.setObjectName("runStatus")
-        self.status_label.setMinimumWidth(200)
+        self.status_label.setSizePolicy(
+            QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred
+        )
+        self.status_label.setMinimumWidth(120)
+        self.status_label.setMaximumWidth(320)
         self.progress_bar = QProgressBar()
-        self.progress_bar.setFixedWidth(190)
+        self.progress_bar.setMinimumWidth(120)
+        self.progress_bar.setMaximumWidth(220)
         self.progress_bar.setFixedHeight(14)
         self.progress_bar.setTextVisible(True)
         self.progress_bar.hide()
-        self.workspace_label = QLabel(self.tr("工作区: {}").format(self.workspace))
+        self.workspace_label = ElidedLabel(
+            self.tr("工作区: {}").format(self.workspace)
+        )
         self.workspace_label.setObjectName("workspaceLabel")
-        self.workspace_label.setToolTip(str(self.workspace))
+        self.workspace_label.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+        )
+        self.workspace_label.setMinimumWidth(120)
         self.workspace_label.setMaximumWidth(520)
+        self.workspace_label.setToolTip(str(self.workspace))
         bar = self.statusBar()
         bar.addWidget(self.hint_label, 1)
         bar.addWidget(self.status_label, 0)
@@ -798,6 +814,7 @@ class MainWindow(QMainWindow):
 
     def _set_run_status(self, text: str, state: str = "idle") -> None:
         self.status_label.setText(text)
+        self.status_label.setToolTip(text)
         if self.status_label.property("state") == state:
             return
         self.status_label.setProperty("state", state)

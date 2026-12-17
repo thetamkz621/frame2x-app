@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import node_text
+from .layout import fit_dialog_to_screen
 
 
 class ConnectionsDialog(QDialog):
@@ -24,7 +25,6 @@ class ConnectionsDialog(QDialog):
         super().__init__(parent)
         self.canvas = canvas
         self.setWindowTitle(self.tr("隐藏连接"))
-        self.resize(760, 460)
         layout = QVBoxLayout(self)
         self.summary = QLabel()
         self.summary.setWordWrap(True)
@@ -45,6 +45,7 @@ class ConnectionsDialog(QDialog):
         self.restore_button.clicked.connect(self.restore_selected)
         self.delete_button.clicked.connect(self.delete_selected)
         layout.addWidget(buttons)
+        fit_dialog_to_screen(self, (760, 460), minimum=(520, 320))
         self.reload()
 
     def reload(self) -> None:
@@ -64,14 +65,15 @@ class ConnectionsDialog(QDialog):
                 if target is not None
                 else edge.target_node
             )
-            item = QTreeWidgetItem(
-                [
-                    f"{source_label}.{edge.source_port}",
-                    f"{target_label}.{edge.target_port}",
-                    diagnostic.reason or self.tr("当前输入模式不可用"),
-                    self.tr("是") if diagnostic.can_enable else self.tr("否"),
-                ]
-            )
+            values = [
+                f"{source_label}.{edge.source_port}",
+                f"{target_label}.{edge.target_port}",
+                diagnostic.reason or self.tr("当前输入模式不可用"),
+                self.tr("是") if diagnostic.can_enable else self.tr("否"),
+            ]
+            item = QTreeWidgetItem(values)
+            for column, value in enumerate(values):
+                item.setToolTip(column, value)
             item.setData(0, Qt.ItemDataRole.UserRole, edge.id)
             item.setData(3, Qt.ItemDataRole.UserRole, diagnostic.can_enable)
             self.tree.addTopLevelItem(item)

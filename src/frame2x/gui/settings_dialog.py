@@ -3,11 +3,10 @@
 from __future__ import annotations
 
 import threading
-from datetime import datetime
 from pathlib import Path
 
 from PySide6.QtCore import QObject, Qt, Signal
-from PySide6.QtGui import QValidator
+from PySide6.QtGui import QFontMetrics, QValidator
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QComboBox,
@@ -44,6 +43,9 @@ from ..core.settings import (
     UiSettings,
 )
 from ..paths import app_root, default_workspace_root, user_data_root
+from .elided_label import ElidedLabel
+from .formatting import format_timestamp
+from .layout import fit_dialog_to_screen
 from .translations import LANGUAGES
 
 _TOOL_GROUPS = (
@@ -141,7 +143,6 @@ class SettingsDialog(QDialog):
         self._hardware_bridge.failed.connect(self._on_hardware_probe_failed)
 
         self.setWindowTitle(self.tr("设置"))
-        self.resize(920, 650)
 
         layout = QVBoxLayout(self)
         tabs = QTabWidget()
@@ -167,6 +168,15 @@ class SettingsDialog(QDialog):
         layout.addLayout(buttons)
 
         self._refresh_status()
+        self._fit_initial_size()
+
+    def _fit_initial_size(self) -> None:
+        self.ensurePolished()
+        preferred = (
+            max(920, self.sizeHint().width() + 24),
+            max(650, self.sizeHint().height() + 16),
+        )
+        fit_dialog_to_screen(self, preferred, minimum=(520, 360))
 
     # ------------------------------------------------------------------ tabs
     def _build_general_tab(self) -> QWidget:
@@ -209,7 +219,12 @@ class SettingsDialog(QDialog):
         self.language_combo.currentIndexChanged.connect(self._refresh_general_notes)
         self._refresh_general_notes()
 
-        form.addRow(self.tr("设置文件"), QLabel(str(self.store.path)))
+        path_label = ElidedLabel(
+            str(self.store.path), mode=Qt.TextElideMode.ElideMiddle
+        )
+        path_label.setToolTip(str(self.store.path))
+        path_label.setMinimumWidth(220)
+        form.addRow(self.tr("设置文件"), path_label)
         return page
 
     @staticmethod
@@ -284,16 +299,13 @@ class SettingsDialog(QDialog):
             QAbstractItemView.SelectionMode.SingleSelection
         )
         self.tool_tree.setAlternatingRowColors(True)
-        self.tool_tree.setColumnWidth(0, 180)
-        self.tool_tree.setColumnWidth(1, 76)
-        self.tool_tree.setMinimumWidth(260)
+        self.tool_tree.setMinimumWidth(200)
         browser_layout.addWidget(self.tool_tree, 1)
 
         self.tool_stack = QStackedWidget()
-        self.tool_stack.setMinimumWidth(420)
+        self.tool_stack.setMinimumWidth(320)
         splitter.addWidget(browser)
         splitter.addWidget(self.tool_stack)
-        splitter.setSizes([270, 550])
         layout.addWidget(splitter, 1)
 
         self.tool_edits: dict[str, QLineEdit] = {}
@@ -303,7 +315,7 @@ class SettingsDialog(QDialog):
         self.tool_status_labels: dict[str, QLabel] = {}
 
         for group_label, keys in _TOOL_GROUPS:
-            group = QTreeWidgetItem((self.tr(group_label), ""))
+            group = QTreeWidgetItem((self._tool_group_label(group_label), ""))
             group.setFlags(group.flags() & ~Qt.ItemFlag.ItemIsSelectable)
             self.tool_tree.addTopLevelItem(group)
             group.setExpanded(True)
@@ -344,8 +356,44 @@ class SettingsDialog(QDialog):
                 lambda _text, tool_key=key: self._refresh_tool_status(tool_key)
             )
 
+        metrics = QFontMetrics(self.tool_tree.font())
+        group_width = max(
+            metrics.horizontalAdvance(self._tool_group_label(group_label))
+            for group_label, _keys in _TOOL_GROUPS
+        )
+        tool_width = max(
+            metrics.horizontalAdvance(label) for label in _TOOL_LABELS.values()
+        )
+        status_width = max(
+            metrics.horizontalAdvance(self.tr(label))
+            for label in ("状态", "自动", "正常", "需检查", "缺少")
+        )
+        column0 = min(340, max(150, max(group_width, tool_width) + 36))
+        column1 = min(180, max(72, status_width + 28))
+        self.tool_tree.setColumnWidth(0, column0)
+        self.tool_tree.setColumnWidth(1, column1)
+        self.tool_tree.setMinimumWidth(min(520, column0 + column1 + 40))
+        stack_width = max(
+            (page.minimumSizeHint().width() for page in self.tool_pages.values()),
+            default=320,
+        )
+        self.tool_stack.setMinimumWidth(min(560, max(320, stack_width + 8)))
+        splitter.setSizes(
+            [
+                max(240, column0 + column1 + 40),
+                max(420, self.tool_stack.minimumWidth()),
+            ]
+        )
+
         self._select_tool("ffmpeg")
         return page
+
+    def _tool_group_label(self, label: str) -> str:
+        return {
+            "基础": self.tr("基础"),
+            "超分": self.tr("超分"),
+            "插帧": self.tr("插帧"),
+        }.get(label, label)
 
     def _build_tool_detail(self, key: str, label: str) -> QWidget:
         page = QWidget()
@@ -580,6 +628,8 @@ class SettingsDialog(QDialog):
 
         detail = "\n".join(details)
         item.setText(1, state)
+        status_width = self.tool_tree.fontMetrics().horizontalAdvance(state) + 16
+        item.setToolTip(1, state if status_width > self.tool_tree.columnWidth(1) else "")
         status.setText(detail)
         status.setProperty("state", "error" if report.error else "")
         status.style().unpolish(status)
@@ -657,12 +707,7 @@ class SettingsDialog(QDialog):
             result_text = self.tr("未检测到可用的硬件编码器")
         source = self.tr("已缓存") if capabilities.from_cache else self.tr("已探测")
         if capabilities.probed_at:
-            try:
-                timestamp = datetime.fromtimestamp(capabilities.probed_at).strftime(
-                    "%Y-%m-%d %H:%M"
-                )
-            except (OSError, OverflowError, ValueError):
-                timestamp = ""
+            timestamp = format_timestamp(capabilities.probed_at, "yyyy-MM-dd HH:mm")
             if timestamp:
                 source += f"（{timestamp}）"
         self.hardware_status_label.setText(f"{source}\n{result_text}")

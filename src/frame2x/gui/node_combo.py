@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PySide6.QtWidgets import QComboBox, QGraphicsProxyWidget
+from PySide6.QtWidgets import QComboBox, QGraphicsProxyWidget, QSizePolicy
 
 
 class NodeComboBox(QComboBox):
@@ -10,6 +10,14 @@ class NodeComboBox(QComboBox):
 
     def __init__(self) -> None:
         super().__init__()
+        self.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+        )
+        self.setMinimumContentsLength(0)
+        self.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
+        )
+        self.currentTextChanged.connect(self.setToolTip)
         self._popup_proxy: QGraphicsProxyWidget | None = None
         self._popup_parent = None
         self._popup_parent_pos = None

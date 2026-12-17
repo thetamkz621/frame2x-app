@@ -40,6 +40,8 @@ from ..core.pseudo import (
 from ..core.registry import REGISTRY, NodeDefinition
 from . import node_text, theme
 from .edge_item import edge_path
+from .formatting import format_bytes
+from .layout import fit_dialog_to_screen
 from .node_item import NodeItem
 
 
@@ -258,7 +260,6 @@ class PseudoProvenanceDialog(QDialog):
         self.setWindowTitle(
             self.tr("历史节点来源 · {}").format(snapshot.source_run_id)
         )
-        self.resize(1120, 720)
         layout = QVBoxLayout(self)
         heading = QLabel(
             self.tr("来源节点: {} · 运行 {}").format(
@@ -267,6 +268,7 @@ class PseudoProvenanceDialog(QDialog):
             )
         )
         heading.setObjectName("hintLabel")
+        heading.setWordWrap(True)
         layout.addWidget(heading)
 
         splitter = QSplitter(Qt.Orientation.Horizontal)
@@ -296,7 +298,6 @@ class PseudoProvenanceDialog(QDialog):
         self.details.setReadOnly(True)
         detail_layout.addWidget(self.details, 1)
         splitter.addWidget(detail_panel)
-        splitter.setSizes([820, 300])
         layout.addWidget(splitter, 1)
 
         close = QPushButton(self.tr("关闭"))
@@ -305,6 +306,10 @@ class PseudoProvenanceDialog(QDialog):
         footer.addStretch(1)
         footer.addWidget(close)
         layout.addLayout(footer)
+        fit_dialog_to_screen(self, (1120, 720), minimum=(720, 480))
+        splitter.setSizes(
+            [max(420, int(self.width() * 0.72)), max(220, int(self.width() * 0.28))]
+        )
         self._build_graph()
         self.select_node(snapshot.source_node_id)
 
@@ -467,7 +472,6 @@ class PseudoPinManagerDialog(QDialog):
         self.store = store
         self.entries: list[PseudoPinEntry] = []
         self.setWindowTitle(self.tr("历史产物固定"))
-        self.resize(1100, 620)
 
         layout = QVBoxLayout(self)
         self.summary = QLabel("")
@@ -519,6 +523,7 @@ class PseudoPinManagerDialog(QDialog):
         buttons.addStretch(1)
         buttons.addWidget(close)
         layout.addLayout(buttons)
+        fit_dialog_to_screen(self, (1100, 620), minimum=(760, 460))
         self.reload()
 
     def reload(self) -> None:
@@ -543,15 +548,6 @@ class PseudoPinManagerDialog(QDialog):
             ),
         }.get(entry.status, entry.status)
 
-    @staticmethod
-    def _format_size(size: int) -> str:
-        value = float(max(0, size))
-        units = ("B", "KiB", "MiB", "GiB", "TiB")
-        for unit in units:
-            if value < 1024 or unit == units[-1]:
-                return f"{value:.1f} {unit}" if unit != "B" else f"{int(value)} B"
-            value /= 1024
-        return f"{int(size)} B"
 
     def _visible_entries(self) -> list[PseudoPinEntry]:
         needle = self.search.text().strip().lower()
@@ -589,17 +585,18 @@ class PseudoPinManagerDialog(QDialog):
                 )
             else:
                 output_text = self.tr("{} 个路径").format(len(paths))
-            item = QTreeWidgetItem(
-                [
-                    self._status_label(entry),
-                    str(owner.get("workflow_title") or owner.get("workflow_id", "")),
-                    str(owner.get("node_label") or owner.get("node_id", "")),
-                    str(owner.get("source_run_id", "")),
-                    output_text,
-                    self._format_size(entry.size),
-                ]
-            )
+            values = [
+                self._status_label(entry),
+                str(owner.get("workflow_title") or owner.get("workflow_id", "")),
+                str(owner.get("node_label") or owner.get("node_id", "")),
+                str(owner.get("source_run_id", "")),
+                output_text,
+                format_bytes(entry.size),
+            ]
+            item = QTreeWidgetItem(values)
             item.setData(0, Qt.ItemDataRole.UserRole, entry)
+            for column, value in enumerate(values):
+                item.setToolTip(column, value)
             item.setToolTip(
                 0,
                 entry.reason or str(owner.get("workflow_path", "")),

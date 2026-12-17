@@ -19,6 +19,7 @@ from ..core.source_inputs import (
     image_input_paths,
     video_source_path,
 )
+from . import node_text
 from .canvas import NodeCanvas
 from .node_item import NodeItem
 from .preview import PreviewPanel
@@ -345,7 +346,7 @@ class PreviewController(QObject):
         if node is None:
             return ""
         item = self.canvas.node_items.get(node.id)
-        return item.definition.label if item is not None else node.type
+        return node_text.translate(item.definition.label) if item is not None else node.type
 
     @staticmethod
     def _stream_fps(stream: PreviewStream) -> float:
@@ -367,7 +368,7 @@ class PreviewController(QObject):
         item = selected[0]
         node = item.node
         expanded = self.canvas.expanded_node_id(node.id)
-        label = item.definition.label
+        label = node_text.translate(item.definition.label)
 
         stream = self._streams.get(expanded)
         if stream is not None:
@@ -526,7 +527,7 @@ class PreviewController(QObject):
         item = self._selected_source_node()
         if item is None:
             return
-        label = item.definition.label
+        label = node_text.translate(item.definition.label)
         if error or not isinstance(result, SourcePreviewData):
             self.panel.show_waiting(
                 self.tr("无法生成即时预览"),
@@ -695,7 +696,7 @@ class PreviewController(QObject):
         if current != stream:
             return
         self.panel.show_processing(
-            item.definition.label,
+            node_text.translate(item.definition.label),
             stream.kind,
             result.paths,
             expected=stream.expected_count,

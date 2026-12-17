@@ -18,37 +18,10 @@ from PySide6.QtWidgets import (
 
 from ..core.data import VideoData, format_duration
 from . import node_text, theme
+from .elided_label import ElidedLabel
 
 if TYPE_CHECKING:
     from .node_item import NodeItem
-
-
-class ElidedLabel(QLabel):
-    """A single-line label that elides its text instead of widening."""
-
-    def __init__(self, text: str = "", parent=None) -> None:
-        super().__init__(parent)
-        self._full_text = ""
-        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        self.setText(text)
-
-    def setText(self, text: str) -> None:
-        self._full_text = str(text)
-        self._refresh()
-
-    def fullText(self) -> str:
-        return self._full_text
-
-    def resizeEvent(self, event) -> None:
-        super().resizeEvent(event)
-        self._refresh()
-
-    def _refresh(self) -> None:
-        width = max(20, self.width())
-        elided = self.fontMetrics().elidedText(
-            self._full_text, Qt.TextElideMode.ElideMiddle, width
-        )
-        super().setText(elided)
 
 
 class NodeInfoPanel(QWidget):
@@ -97,7 +70,7 @@ class VideoSourceInfoPanel(NodeInfoPanel):
         layout.setContentsMargins(8, 7, 8, 7)
         layout.setSpacing(3)
 
-        self.name = ElidedLabel()
+        self.name = ElidedLabel(mode=Qt.TextElideMode.ElideMiddle)
         name_font = QFont()
         name_font.setPointSizeF(9.5)
         name_font.setBold(True)
@@ -203,7 +176,7 @@ class VideoSourceInfoPanel(NodeInfoPanel):
         self._set_editor_error(None)
         self._set_panel_error(False)
         self.name.setText(node_text.translate("未选择视频"))
-        self.name.setToolTip("")
+        self.name.setToolTip(self.name.fullText())
         self.name.setStyleSheet(f"color:{theme.TEXT_MUTED}; font-size:11px; font-weight:600;")
         self.grid_widget.hide()
         self.error.hide()
@@ -242,7 +215,7 @@ class VideoSourceInfoPanel(NodeInfoPanel):
         self._set_editor_error(message)
         self._set_panel_error(True)
         self.name.setText(node_text.translate("无法解析视频"))
-        self.name.setToolTip("")
+        self.name.setToolTip(self.name.fullText())
         self.name.setStyleSheet(f"color:{theme.ERROR}; font-size:11px; font-weight:600;")
         self.error.setText(self._break_long_tokens(message))
         self.error.setToolTip(message)
