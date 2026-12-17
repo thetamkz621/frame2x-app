@@ -216,10 +216,11 @@ def test_native_video_backend_relays_qlonglong_player_signals(app):
     backend._player.playbackStateChanged.emit(
         FakeMediaPlayer.PlaybackState.PlayingState
     )
+    backend._player.mediaStatusChanged.emit(FakeMediaPlayer.MediaStatus.EndOfMedia)
 
     assert positions == [86_400_123]
     assert durations == [86_500_000]
-    assert playing == [True]
+    assert playing == [True, False]
 
 
 def test_preview_panel_navigates_images_and_loads_thumbnails_lazily(app, tmp_path):
@@ -548,6 +549,38 @@ def test_preview_panel_video_controls_do_not_autoplay_and_release_on_switch(
         panel.close()
 
 
+def test_preview_panel_deactivation_releases_media_and_reloads(app, tmp_path):
+    video = tmp_path / "clip.mp4"
+    video.write_bytes(b"video")
+    backend = FakeVideoBackend()
+    panel = PreviewPanel(video_backend=backend)
+    try:
+        panel.resize(320, 420)
+        panel.show()
+        panel.show_video_path(
+            "视频输入", video, video.name, status="即时预览", status_kind="live"
+        )
+        panel.video_play_button.click()
+        assert panel._video_playing is True
+
+        panel.set_active(False)
+        assert backend.release_calls == 1
+        assert panel._video_playing is False
+        assert not panel.video_play_button.isEnabled()
+        assert panel.video_stack.currentWidget() is panel.video_fallback
+        assert panel.video_fallback.text().startswith("预览已暂停")
+
+        panel.set_active(True)
+        panel.show_video_path(
+            "视频输入", video, video.name, status="即时预览", status_kind="live"
+        )
+        assert backend.loaded[-1] == video.resolve()
+        assert panel.video_play_button.isEnabled()
+        assert panel._video_playing is False
+    finally:
+        panel.close()
+
+
 def test_preview_panel_reports_unavailable_video_backend(app, tmp_path):
     video = tmp_path / "clip.mp4"
     video.write_bytes(b"video")
@@ -843,6 +876,57 @@ def test_main_window_connects_selection_and_immediate_preview(app, tmp_path):
             and "image.png" in window.preview_panel.detail.text(),
         )
         assert window.canvas.node_outputs == {}
+    finally:
+        close_window(window)
+
+
+def test_main_window_hide_preview_and_delete_node_release_media(app, tmp_path):
+    video = tmp_path / "clip.mp4"
+    video.write_bytes(b"video")
+    window = MainWindow()
+    try:
+        window.show()
+        backend = FakeVideoBackend()
+        window.preview_panel._install_video_backend(backend)
+        graph = WorkflowGraph()
+        node = graph.add_node("video_source", node_id="video")
+        node.parameters = {"path": str(video)}
+        window.canvas.set_graph(graph)
+        window.canvas.node_items["video"].setSelected(True)
+        window.preview_controller.refresh()
+        assert wait_until(
+            app,
+            lambda: window.preview_panel._kind == "video"
+            and bool(backend.loaded),
+        )
+
+        panel = window.preview_panel
+        panel.video_play_button.click()
+        assert wait_until(app, lambda: panel._video_playing)
+
+        window.preview_dock.hide()
+        assert wait_until(
+            app,
+            lambda: not panel._video_playing and backend.release_calls >= 1,
+        )
+        assert not panel.video_play_button.isEnabled()
+
+        window.preview_dock.show()
+        assert wait_until(
+            app,
+            lambda: len(backend.loaded) >= 2 and panel._video_loaded,
+        )
+        panel.video_play_button.click()
+        assert wait_until(app, lambda: panel._video_playing)
+
+        releases_before_delete = backend.release_calls
+        window.canvas.delete_selected()
+        assert wait_until(
+            app,
+            lambda: backend.release_calls > releases_before_delete
+            and not panel._video_playing,
+        )
+        assert "video" not in window.canvas.node_items
     finally:
         close_window(window)
 
