@@ -257,10 +257,12 @@ def run_process(
     env: dict[str, str] | None = None,
     on_line: Callable[[str], None] | None = None,
     log_filter: Callable[[str], bool] | None = None,
+    log_command: bool = True,
 ) -> ProcessResult:
     """Run a command, stream its combined output and support cancellation."""
     ctx.check_cancel()
-    ctx.log("$ " + quote_command(cmd))
+    if log_command:
+        ctx.log("$ " + quote_command(cmd))
     popen_kwargs: dict = {
         "stdout": subprocess.PIPE,
         "stderr": subprocess.STDOUT,

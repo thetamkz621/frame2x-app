@@ -63,6 +63,11 @@ def make_extra_ncnn_tools(root: Path) -> None:
         make_model(bundle, model_name)
 
 
+def make_anime4kcpp_tool(root: Path) -> Path:
+    bundle = root / "Anime4KCPP-CLI-v3.2.0-x64-MSVC"
+    return make_binary(bundle / "ac_cli")
+
+
 def test_env_path_wins_over_settings(tmp_path, monkeypatch):
     env_binary = make_binary(tmp_path / "env" / "ffmpeg")
     settings_binary = make_binary(tmp_path / "settings" / "ffmpeg")
@@ -203,6 +208,7 @@ def test_check_environment_reports_all_tools(tmp_path):
     make_binary(cugan_bundle / "realcugan-ncnn-vulkan")
     make_model(cugan_bundle, "models-se")
     make_extra_ncnn_tools(root)
+    make_anime4kcpp_tool(root)
     save_settings(tmp_path, tool_root=str(root))
 
     report = tools.check_environment(refresh=True)
@@ -214,6 +220,7 @@ def test_check_environment_reports_all_tools(tmp_path):
         "ffprobe",
         "rife",
         "realcugan",
+        "anime4kcpp",
         "realesrgan",
         "realsr",
         "srmd",
@@ -276,6 +283,7 @@ def test_cli_check_env_ok(tmp_path):
     make_binary(cugan_bundle / "realcugan-ncnn-vulkan")
     make_model(cugan_bundle, "models-se")
     make_extra_ncnn_tools(root)
+    make_anime4kcpp_tool(root)
     save_settings(tmp_path, tool_root=str(root))
 
     assert cli.main(["--check-env"]) == 0
@@ -304,6 +312,28 @@ def test_extra_ncnn_binaries_and_models_are_discovered(tmp_path):
         assert tools.binary_path(key) is not None
         assert tools.model_choice_pairs(key)
     assert tools.binary_path("ifrnet") == explicit_ifrnet.resolve()
+
+
+def test_anime4kcpp_binary_without_model_directory_is_discovered(tmp_path):
+    root = tmp_path / "tools"
+    binary = make_anime4kcpp_tool(root)
+    save_settings(tmp_path, tool_root=str(root))
+
+    report = tools.check_environment(refresh=True)
+    status = report.status("anime4kcpp")
+
+    assert tools.binary_path("anime4kcpp") == binary.resolve()
+    assert status is not None
+    assert status.ok
+    assert status.models == ()
+
+
+def test_anime4kcpp_direct_binary_in_tools_root_is_discovered(tmp_path):
+    root = tmp_path / "tools"
+    binary = make_binary(root / "ac_cli")
+    save_settings(tmp_path, tool_root=str(root))
+
+    assert tools.binary_path("anime4kcpp") == binary.resolve()
 
 
 def test_realesrgan_model_names_are_derived_from_param_files(tmp_path):

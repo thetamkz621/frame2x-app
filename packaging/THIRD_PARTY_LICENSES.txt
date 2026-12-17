@@ -32,3 +32,9 @@ frame2x-app 本体基于 MIT License 发布，完整协议见同级目录 LICENS
 3. realcugan-ncnn-vulkan 及模型权重
    - 许可：MIT License（工具与上游代码）；模型权重请核对对应发布页声明。
    - 项目主页：https://github.com/nihui/realcugan-ncnn-vulkan
+
+4. Anime4KCPP（ac_cli）
+   - 许可：核心与禁用 video module 的 CLI 为 MIT License；启用 video module 的 CLI
+     构建（包括官方 Windows CLI 发布包）为 GPLv3。官方 Windows CLI 发布包还附带其 FFmpeg DLL。
+   - 项目主页：https://github.com/TianZerL/Anime4KCPP
+   - 说明：Anime4KCPP 是独立的动漫超分实现，内置 ACNet、ARNet、ArtCNN、FSRCNNX 等模型。

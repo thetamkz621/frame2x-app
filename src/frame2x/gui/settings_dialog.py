@@ -29,7 +29,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .. import __version__, tools
+from .. import __version__, anime4kcpp, tools
 from ..core.settings import (
     DEFAULT_CACHE_LIMIT_BYTES,
     DEFAULT_CPU_WORKERS,
@@ -50,7 +50,7 @@ from .translations import LANGUAGES
 
 _TOOL_GROUPS = (
     ("基础", ("ffmpeg", "ffprobe")),
-    ("超分", ("realcugan", "realesrgan", "realsr", "srmd", "waifu2x")),
+    ("超分", ("realcugan", "anime4kcpp", "realesrgan", "realsr", "srmd", "waifu2x")),
     ("插帧", ("rife", "cain", "dain", "ifrnet")),
 )
 
@@ -58,6 +58,7 @@ _TOOL_LABELS = {
     "ffmpeg": "FFmpeg",
     "ffprobe": "FFprobe",
     "realcugan": "Real-CUGAN",
+    "anime4kcpp": "Anime4KCPP",
     "realesrgan": "Real-ESRGAN",
     "realsr": "RealSR",
     "srmd": "SRMD",
@@ -141,6 +142,13 @@ class SettingsDialog(QDialog):
         self._hardware_bridge = HardwareProbeBridge(self)
         self._hardware_bridge.finished.connect(self._on_hardware_probe_finished)
         self._hardware_bridge.failed.connect(self._on_hardware_probe_failed)
+        self._anime4kcpp_probe_running = False
+        self._anime4kcpp_probe_path: Path | None = None
+        self._anime4kcpp_result: anime4kcpp.Anime4KCPPCapabilities | None = None
+        self._anime4kcpp_error = ""
+        self._anime4kcpp_bridge = HardwareProbeBridge(self)
+        self._anime4kcpp_bridge.finished.connect(self._on_anime4kcpp_probe_finished)
+        self._anime4kcpp_bridge.failed.connect(self._on_anime4kcpp_probe_failed)
 
         self.setWindowTitle(self.tr("设置"))
 
@@ -457,6 +465,19 @@ class SettingsDialog(QDialog):
             probe_header.addWidget(self.hardware_probe_button)
             probe_layout.addLayout(probe_header)
             layout.addWidget(probe_box)
+        elif key == "anime4kcpp":
+            probe_box = QGroupBox(self.tr("后端探测"))
+            probe_layout = QVBoxLayout(probe_box)
+            probe_header = QHBoxLayout()
+            self.anime4kcpp_status_label = QLabel("")
+            self.anime4kcpp_status_label.setObjectName("hintLabel")
+            self.anime4kcpp_status_label.setWordWrap(True)
+            self.anime4kcpp_probe_button = QPushButton(self.tr("重新探测"))
+            self.anime4kcpp_probe_button.clicked.connect(self._start_anime4kcpp_probe)
+            probe_header.addWidget(self.anime4kcpp_status_label, 1)
+            probe_header.addWidget(self.anime4kcpp_probe_button)
+            probe_layout.addLayout(probe_header)
+            layout.addWidget(probe_box)
 
         layout.addStretch(1)
         return page
@@ -638,6 +659,8 @@ class SettingsDialog(QDialog):
 
         if key == "ffmpeg":
             self._refresh_hardware_status()
+        elif key == "anime4kcpp":
+            self._refresh_anime4kcpp_status()
 
     def _current_ffmpeg(self) -> tuple[Settings, Path | None]:
         current = self.collect()
@@ -731,9 +754,15 @@ class SettingsDialog(QDialog):
             try:
                 capabilities = tools.probe_hardware_capabilities_for(settings, base)
             except (OSError, RuntimeError) as exc:
-                bridge.failed.emit(str(exc) or type(exc).__name__)
+                try:
+                    bridge.failed.emit(str(exc) or type(exc).__name__)
+                except RuntimeError:
+                    pass
                 return
-            bridge.finished.emit(capabilities)
+            try:
+                bridge.finished.emit(capabilities)
+            except RuntimeError:
+                pass
 
         threading.Thread(
             target=work,
@@ -751,6 +780,123 @@ class SettingsDialog(QDialog):
         self._hardware_probe_running = False
         self._hardware_error = message
         self._refresh_hardware_status()
+
+    def _current_anime4kcpp(self) -> tuple[Settings, Path | None]:
+        current = self.collect()
+        report = tools.inspect_tool("anime4kcpp", current, self.store.path.parent)
+        return current, report.path
+
+    def _anime4kcpp_snapshot_for_current(
+        self, settings: Settings, binary: Path
+    ) -> anime4kcpp.Anime4KCPPCapabilities | None:
+        if self._anime4kcpp_result is not None and self._anime4kcpp_result.binary_path == binary:
+            return self._anime4kcpp_result
+        snapshot = anime4kcpp.capabilities()
+        if snapshot is not None and snapshot.binary_path == binary:
+            return snapshot
+        return anime4kcpp.load_capabilities_for(settings, self.store.path.parent)
+
+    def _refresh_anime4kcpp_status(self) -> None:
+        if not hasattr(self, "anime4kcpp_status_label"):
+            return
+        if self._anime4kcpp_probe_running:
+            self.anime4kcpp_status_label.setText(
+                self.tr("正在探测 Anime4KCPP 后端与设备…")
+            )
+            self.anime4kcpp_probe_button.setEnabled(False)
+            return
+
+        settings, binary = self._current_anime4kcpp()
+        if self._anime4kcpp_probe_path is not None and self._anime4kcpp_probe_path != binary:
+            self._anime4kcpp_error = ""
+        self.anime4kcpp_probe_button.setEnabled(binary is not None)
+        if binary is None:
+            self.anime4kcpp_status_label.setText(
+                self.tr("未找到 Anime4KCPP，无法探测后端与设备。")
+            )
+            return
+        if self._anime4kcpp_error and self._anime4kcpp_probe_path == binary:
+            self.anime4kcpp_status_label.setText(
+                self.tr("探测失败：{}").format(self._anime4kcpp_error)
+            )
+            return
+
+        capabilities = self._anime4kcpp_snapshot_for_current(settings, binary)
+        if capabilities is None:
+            self.anime4kcpp_status_label.setText(
+                self.tr(
+                    "尚未探测；点击「重新探测」检查当前 Anime4KCPP 的后端与设备。"
+                )
+            )
+            return
+
+        source = self.tr("已缓存") if capabilities.from_cache else self.tr("已探测")
+        if capabilities.probed_at:
+            timestamp = format_timestamp(capabilities.probed_at, "yyyy-MM-dd HH:mm")
+            if timestamp:
+                source += f"（{timestamp}）"
+        details: list[str] = []
+        if capabilities.version:
+            details.append(self.tr("版本：{}").format(capabilities.version))
+        backend_names = {"cpu": "CPU", "opencl": "OpenCL", "cuda": "CUDA"}
+        backends = [
+            backend_names[name]
+            for name in capabilities.available_backends()
+            if name in backend_names
+        ]
+        details.append(self.tr("可用后端：{}").format(", ".join(backends)))
+        for backend in ("opencl", "cuda"):
+            for device in capabilities.devices_for(backend):
+                description = device.description or f"GPU {device.index}"
+                details.append(f"{backend_names[backend]} {device.index}: {description}")
+        details.append(self.tr("内置模型：{} 个").format(len(capabilities.models)))
+        self.anime4kcpp_status_label.setText(f"{source}\n" + "\n".join(details))
+
+    def _start_anime4kcpp_probe(self) -> None:
+        if self._anime4kcpp_probe_running:
+            return
+        settings, binary = self._current_anime4kcpp()
+        if binary is None:
+            self._refresh_anime4kcpp_status()
+            return
+        base = self.store.path.parent
+        self._anime4kcpp_probe_running = True
+        self._anime4kcpp_probe_path = binary
+        self._anime4kcpp_error = ""
+        self._anime4kcpp_result = None
+        self._refresh_anime4kcpp_status()
+        bridge = self._anime4kcpp_bridge
+
+        def work() -> None:
+            try:
+                capabilities = anime4kcpp.probe_capabilities_for(settings, base)
+            except (OSError, RuntimeError) as exc:
+                try:
+                    bridge.failed.emit(str(exc) or type(exc).__name__)
+                except RuntimeError:
+                    pass
+                return
+            try:
+                bridge.finished.emit(capabilities)
+            except RuntimeError:
+                pass
+
+        threading.Thread(
+            target=work,
+            name="frame2x-settings-anime4kcpp-probe",
+            daemon=True,
+        ).start()
+
+    def _on_anime4kcpp_probe_finished(self, capabilities) -> None:
+        self._anime4kcpp_probe_running = False
+        self._anime4kcpp_result = capabilities
+        self._anime4kcpp_error = ""
+        self._refresh_anime4kcpp_status()
+
+    def _on_anime4kcpp_probe_failed(self, message: str) -> None:
+        self._anime4kcpp_probe_running = False
+        self._anime4kcpp_error = message
+        self._refresh_anime4kcpp_status()
 
     def _source_label(self, source: str) -> str:
         return {

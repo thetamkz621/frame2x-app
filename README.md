@@ -21,7 +21,7 @@ RIFE 插帧、Real-CUGAN 超分和视频/图片输出等节点组成，可编辑
 - 视频拆分同时输出帧序列和独立音轨，支持 PNG/JPEG/WebP 和图像质量控制。
 - 视频编码可接收帧序列或视频，支持 H.264/HEVC/AV1 软件编码，以及可选的 NVENC/QSV/AMF 硬件编码；提供 CRF/恒定质量、VBR、CBR、软件编码器双遍 VBR、平均/最大码率和码率控制缓冲区，以及按编码器动态显示的 Tune 菜单、H.264 10-bit/可用 4:2:2 格式、MP4/MKV/MOV/WebM 和 copy/AAC/Opus/FLAC/无音轨输出。
 - 可从磁盘载入已有帧序列；也可导入单图、跨目录有序图片队列或目录中的全部图片，交给 Real-CUGAN 独立超分。
-- 超分节点还包括 Real-ESRGAN、RealSR、SRMD 和 waifu2x；插帧节点还包括 CAIN、DAIN 和 IFRNet。
+- 超分节点还包括 Anime4KCPP、Real-ESRGAN、RealSR、SRMD 和 waifu2x；插帧节点还包括 CAIN、DAIN 和 IFRNet。
 - VFR 视频默认按标称帧率转为 CFR 以保持时长和音画同步，也可选择保留平均帧率或拒绝。
 - 右侧预览面板可即时预览图片输入、帧序列输入和视频输入；图片集可切换并浏览懒加载
   缩略图，帧序列可逐帧或按帧率播放，视频支持播放/拖动/静音。处理节点运行中显示已生成
@@ -39,7 +39,9 @@ RIFE 插帧、Real-CUGAN 超分和视频/图片输出等节点组成，可编辑
 - Python 3.10+
 - FFmpeg / FFprobe
 - RIFE、Real-CUGAN、Real-ESRGAN、RealSR、SRMD、waifu2x、CAIN、DAIN、IFRNet 及对应模型
+- Anime4KCPP（模型内置于可执行文件）
 - Vulkan 驱动；无独立 GPU 时可使用 CPU Vulkan，速度较慢
+- Anime4KCPP 的 OpenCL / CUDA 后端需要对应的显卡驱动；不可用时仍可使用 CPU 后端
 - 硬件编码为可选项，需要对应显卡驱动和包含 NVENC/QSV/AMF 的 FFmpeg 构建
 
 ## 安装
@@ -79,7 +81,7 @@ frame2x-run      # 无界面运行工作流
 
 ## 外部工具
 
-应用不随安装包分发 FFmpeg 或 ncnn-vulkan 工具与模型文件；需要自行准备。
+应用不随安装包分发 FFmpeg、ncnn-vulkan 工具、Anime4KCPP 或模型文件；需要自行准备。
 查找顺序、推荐目录结构和模型发现规则见 [外部工具与模型](docs/tools.md)。
 
 可用 `frame2x-run --check-env` 检查解析结果。
@@ -235,6 +237,7 @@ src/frame2x/
   gui/      PySide6 画布、节点、主窗口、主题、预览
   cli.py    无界面运行入口
   tools.py  外部程序与模型发现
+  anime4kcpp.py Anime4KCPP 能力探测与选项
   vulkan.py Vulkan 设备枚举
 tests/      单元测试、GUI offscreen 测试、端到端测试
 docs/       架构、开发与工具文档
@@ -265,6 +268,7 @@ frame2x-app 以 MIT License 发布，完整文本见 [LICENSE](LICENSE)
 | [nihui/cain-ncnn-vulkan](https://github.com/nihui/cain-ncnn-vulkan) | MIT License |
 | [nihui/dain-ncnn-vulkan](https://github.com/nihui/dain-ncnn-vulkan) | MIT License |
 | [nihui/ifrnet-ncnn-vulkan](https://github.com/nihui/ifrnet-ncnn-vulkan) | MIT License |
+| [TianZerL/Anime4KCPP](https://github.com/TianZerL/Anime4KCPP) | MIT License（核心）；GPLv3（启用 video module 的 CLI） |
 
 本仓库不包含上述第三方组件的二进制、模型或权重。使用者需自行获取，并遵守对应版本和
 构建的许可证。若分发包含上述组件的产品，请自行核对并履行对应许可证的版权声明、协议

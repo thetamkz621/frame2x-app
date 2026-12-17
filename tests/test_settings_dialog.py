@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -11,7 +12,7 @@ pytest.importorskip("PySide6")
 from PySide6.QtCore import QCoreApplication, QEvent
 from PySide6.QtWidgets import QApplication
 
-from frame2x import tools
+from frame2x import anime4kcpp, tools
 from frame2x.core.settings import (
     DEFAULT_CACHE_LIMIT_BYTES,
     DEFAULT_CPU_WORKERS,
@@ -25,6 +26,32 @@ from frame2x.core.settings import (
 )
 from frame2x.gui.settings_dialog import SettingsDialog
 from frame2x.paths import app_root, user_data_root
+
+ANIME4KCPP_PROBE_OUTPUT = """Anime4KCPP CLI:
+  core version: v3.2.0 (generic cpu opencl cuda)
+  video module: disabled
+  license: MIT
+
+Devices:
+CPU:
+  [0] Auto
+OpenCL:
+  [0] Intel(R) Iris(R) Xe Graphics (Intel OpenCL)
+CUDA:
+  [0] NVIDIA GeForce RTX 5080 (15933MB, CC 12)
+Processors:
+  auto              Auto-detect reasonable processor and device.
+  cpu               General-purpose CPU processing with optional SIMD acceleration.
+  opencl            Cross-platform acceleration requiring OpenCL 1.2+ compliant devices.
+  cuda              NVIDIA GPU acceleration requiring Compute Capability 5.0+.
+Models:
+  acnet-f8b8-hdn:
+    parameter count: 5116
+    description: Lightweight VGG-style network, trained to mildly denoise.
+  acnet-f8b8:
+    parameter count: 5116
+    description: Lightweight VGG-style network, trained to be neutral.
+"""
 
 
 @pytest.fixture(scope="module")
@@ -112,7 +139,7 @@ def test_tools_page_lists_tools_by_group_and_shows_detail(app, tmp_path):
         SettingsStore(tmp_path / "settings.json"), Settings(), tmp_path
     )
 
-    assert dialog.tool_stack.count() == len(dialog.tool_edits) == 11
+    assert dialog.tool_stack.count() == len(dialog.tool_edits) == 12
     assert [
         dialog.tool_tree.topLevelItem(index).text(0)
         for index in range(dialog.tool_tree.topLevelItemCount())
@@ -122,6 +149,19 @@ def test_tools_page_lists_tools_by_group_and_shows_detail(app, tmp_path):
 
     assert dialog.tool_stack.currentWidget() is dialog.tool_pages["realesrgan"]
     assert dialog.model_edits["realesrgan"].placeholderText() == "自动查找"
+
+
+def test_anime4kcpp_has_executable_path_but_no_model_directory(app, tmp_path):
+    store = SettingsStore(tmp_path / "settings.json")
+    dialog = SettingsDialog(store, Settings(), tmp_path)
+
+    assert "anime4kcpp" in dialog.tool_edits
+    assert "anime4kcpp" not in dialog.model_edits
+    dialog.tool_edits["anime4kcpp"].setText("bin/ac_cli")
+
+    assert dialog.collect().tools.anime4kcpp == "bin/ac_cli"
+    dialog._save()
+    assert store.load().tools.anime4kcpp == "bin/ac_cli"
 
 
 def test_dialog_saves_model_dirs_for_each_ncnn_tool(app, tmp_path):
@@ -208,6 +248,50 @@ def test_hardware_probe_panel_shows_cache_and_can_reprobe(app, tmp_path, monkeyp
     assert not dialog._hardware_probe_running
     assert "已探测" in dialog.hardware_status_label.text()
     assert "h264_nvenc: yuv420p" in dialog.hardware_status_label.text()
+
+
+def test_anime4kcpp_probe_panel_shows_cache_and_can_reprobe(
+    app, tmp_path, monkeypatch
+):
+    fake_binary = tmp_path / "ac_cli"
+    fake_binary.write_bytes(b"binary")
+    original = Settings(tools=ToolSettings(anime4kcpp=str(fake_binary)))
+    calls = []
+
+    def fake_run(command, **_kwargs):
+        calls.append(command)
+        return SimpleNamespace(returncode=0, stdout=ANIME4KCPP_PROBE_OUTPUT, stderr="")
+
+    monkeypatch.setattr(anime4kcpp.subprocess, "run", fake_run)
+    anime4kcpp.clear_capabilities_cache()
+    anime4kcpp.probe_capabilities_for(original, tmp_path)
+    assert len(calls) == 1
+
+    dialog = SettingsDialog(
+        SettingsStore(tmp_path / "settings.json"), original, tmp_path
+    )
+    dialog._select_tool("anime4kcpp")
+
+    status = dialog.anime4kcpp_status_label.text()
+    assert "已缓存" in status
+    assert "版本：" in status
+    assert "CPU, OpenCL, CUDA" in status
+    assert "RTX 5080" in status
+    assert "内置模型：2 个" in status
+    assert dialog.anime4kcpp_probe_button.isEnabled()
+
+    dialog.anime4kcpp_probe_button.click()
+    deadline = time.monotonic() + 2.0
+    while dialog._anime4kcpp_probe_running and time.monotonic() < deadline:
+        app.processEvents()
+        time.sleep(0.01)
+    app.processEvents()
+
+    assert not dialog._anime4kcpp_probe_running
+    assert len(calls) == 2
+    status = dialog.anime4kcpp_status_label.text()
+    assert "已探测" in status
+    assert "CPU, OpenCL, CUDA" in status
 
 
 def test_runtime_defaults_show_as_placeholders(app, tmp_path):

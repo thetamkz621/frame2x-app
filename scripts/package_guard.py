@@ -18,6 +18,10 @@ FORBIDDEN_TOOL_NAMES = frozenset(
         "rife-ncnn-vulkan.exe",
         "realcugan-ncnn-vulkan",
         "realcugan-ncnn-vulkan.exe",
+        "ac_cli",
+        "ac_cli.exe",
+        "anime4kcpp",
+        "anime4kcpp.exe",
     }
 )
 

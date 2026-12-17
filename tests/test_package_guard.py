@@ -74,6 +74,7 @@ def test_package_guard_rejects_external_tools_and_models(tmp_path):
     (tools_dir / "flow.param").write_text("param", encoding="utf-8")
     (bundle / "_internal" / "weights.bin").write_text("bin", encoding="utf-8")
     (bundle / "_internal" / "ffmpeg.exe").write_text("exe", encoding="utf-8")
+    (bundle / "_internal" / "ac_cli.exe").write_text("exe", encoding="utf-8")
 
     problems = package_guard.verify_bundle(bundle)
     joined = "\n".join(problems)
@@ -82,6 +83,7 @@ def test_package_guard_rejects_external_tools_and_models(tmp_path):
     assert "flow.param" in joined
     assert "weights.bin" in joined
     assert "ffmpeg.exe" in joined
+    assert "ac_cli.exe" in joined
     assert package_guard.main([str(bundle)]) == 1
 
 

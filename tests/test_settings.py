@@ -94,6 +94,7 @@ def test_round_trip_and_atomic_save(tmp_path):
             ffprobe="/usr/bin/ffprobe",
             rife="/opt/rife/rife-ncnn-vulkan",
             realcugan="/opt/cugan/realcugan-ncnn-vulkan",
+            anime4kcpp="/opt/anime4kcpp/ac_cli",
             realesrgan="/opt/esrgan/realesrgan-ncnn-vulkan",
             realsr="/opt/realsr/realsr-ncnn-vulkan",
             srmd="/opt/srmd/srmd-ncnn-vulkan",
@@ -129,6 +130,7 @@ def test_round_trip_and_atomic_save(tmp_path):
     assert payload["format"] == SETTINGS_FORMAT
     assert payload["version"] == SETTINGS_VERSION
     assert payload["tools"]["rife"] == "/opt/rife/rife-ncnn-vulkan"
+    assert payload["tools"]["anime4kcpp"] == "/opt/anime4kcpp/ac_cli"
     assert payload["tools"]["realesrgan"] == "/opt/esrgan/realesrgan-ncnn-vulkan"
     assert payload["tools"]["ifrnet"] == "/opt/ifrnet/ifrnet-ncnn-vulkan"
     assert payload["models"]["realesrgan"] == "/opt/esrgan/models"

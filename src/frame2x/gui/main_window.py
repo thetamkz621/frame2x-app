@@ -25,7 +25,7 @@ from PySide6.QtWidgets import (
     QToolButton,
 )
 
-from .. import __version__, tools
+from .. import __version__, anime4kcpp, tools
 from ..core.artifacts import cleanup_old_runs, directory_size, run_cleanup_candidates
 from ..core.cache import OutputCache
 from ..core.demo import demo_graph
@@ -89,6 +89,7 @@ class HardwareProbeBridge(QObject):
 class MainWindow(QMainWindow):
     crash_dialog_requested = Signal(object)
     _hardware_probe_started = False
+    _anime4kcpp_probe_started = False
 
     def __init__(self) -> None:
         super().__init__()
@@ -165,7 +166,11 @@ class MainWindow(QMainWindow):
         self._hardware_bridge = HardwareProbeBridge()
         self._hardware_bridge.finished.connect(self._on_hardware_probe_finished)
         self._hardware_bridge.failed.connect(self._on_hardware_probe_failed)
+        self._anime4kcpp_bridge = HardwareProbeBridge()
+        self._anime4kcpp_bridge.finished.connect(self._on_anime4kcpp_probe_finished)
+        self._anime4kcpp_bridge.failed.connect(self._on_anime4kcpp_probe_failed)
         QTimer.singleShot(250, self._start_hardware_probe)
+        QTimer.singleShot(250, self._start_anime4kcpp_probe)
         clipboard = QApplication.clipboard()
         if clipboard is not None:
             clipboard.dataChanged.connect(self._update_edit_actions)
@@ -238,9 +243,15 @@ class MainWindow(QMainWindow):
             try:
                 capabilities = tools.probe_hardware_capabilities(force=force)
             except (OSError, RuntimeError) as exc:
-                bridge.failed.emit(str(exc))
+                try:
+                    bridge.failed.emit(str(exc))
+                except RuntimeError:
+                    pass
                 return
-            bridge.finished.emit(capabilities)
+            try:
+                bridge.finished.emit(capabilities)
+            except RuntimeError:
+                pass
 
         threading.Thread(
             target=work,
@@ -265,6 +276,50 @@ class MainWindow(QMainWindow):
 
     def _on_hardware_probe_failed(self, message: str) -> None:
         LOGGER.warning("hardware capability probe failed: %s", message)
+
+    def _start_anime4kcpp_probe(
+        self, force: bool = False, reload: bool = False
+    ) -> None:
+        if force or reload:
+            MainWindow._anime4kcpp_probe_started = False
+        if anime4kcpp.probe_complete():
+            self.canvas.refresh_runtime_choices(("anime4kcpp",))
+            return
+        if MainWindow._anime4kcpp_probe_started:
+            return
+        MainWindow._anime4kcpp_probe_started = True
+        bridge = self._anime4kcpp_bridge
+
+        def work() -> None:
+            # Resolve the tool in the worker: scanning search roots and PATH
+            # can be slow enough to delay GUI timers.
+            if tools.binary_path("anime4kcpp") is None:
+                return
+            try:
+                capabilities = anime4kcpp.probe_capabilities(force=force)
+            except (OSError, RuntimeError) as exc:
+                try:
+                    bridge.failed.emit(str(exc) or type(exc).__name__)
+                except RuntimeError:
+                    pass
+                return
+            try:
+                bridge.finished.emit(capabilities)
+            except RuntimeError:
+                pass
+
+        threading.Thread(
+            target=work,
+            name="frame2x-anime4kcpp-probe",
+            daemon=True,
+        ).start()
+
+    def _on_anime4kcpp_probe_finished(self, _capabilities) -> None:
+        self.canvas.refresh_runtime_choices(("anime4kcpp",))
+
+    def _on_anime4kcpp_probe_failed(self, message: str) -> None:
+        LOGGER.warning("Anime4KCPP capability probe failed: %s", message)
+        self.canvas.refresh_runtime_choices(("anime4kcpp",))
 
     # ------------------------------------------------------------------ window
     def _bind_screen(self, screen) -> None:
@@ -1882,6 +1937,7 @@ class MainWindow(QMainWindow):
         tools.clear_tool_cache()
         self._print_environment()
         self._start_hardware_probe(reload=True)
+        self._start_anime4kcpp_probe(reload=True)
 
         selected = workspace_path(self.settings, self.settings_store.path.parent)
         effective = selected if selected is not None else default_workspace()

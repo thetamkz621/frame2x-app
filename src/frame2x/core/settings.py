@@ -81,6 +81,7 @@ class ToolSettings:
     ffprobe: str = ""
     rife: str = ""
     realcugan: str = ""
+    anime4kcpp: str = ""
     realesrgan: str = ""
     realsr: str = ""
     srmd: str = ""
@@ -95,6 +96,7 @@ class ToolSettings:
             "ffprobe": self.ffprobe,
             "rife": self.rife,
             "realcugan": self.realcugan,
+            "anime4kcpp": self.anime4kcpp,
             "realesrgan": self.realesrgan,
             "realsr": self.realsr,
             "srmd": self.srmd,
@@ -112,6 +114,7 @@ class ToolSettings:
             ffprobe=_text(data.get("ffprobe")),
             rife=_text(data.get("rife")),
             realcugan=_text(data.get("realcugan")),
+            anime4kcpp=_text(data.get("anime4kcpp")),
             realesrgan=_text(data.get("realesrgan")),
             realsr=_text(data.get("realsr")),
             srmd=_text(data.get("srmd")),

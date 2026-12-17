@@ -6,6 +6,7 @@ Importing this package registers every built-in node in :data:`frame2x.core.regi
 from __future__ import annotations
 
 from . import (
+    anime4kcpp,
     encode,
     frame_extract,
     frame_sequence_source,
@@ -19,6 +20,7 @@ from . import (
 )
 
 __all__ = [
+    "anime4kcpp",
     "encode",
     "frame_extract",
     "frame_sequence_source",

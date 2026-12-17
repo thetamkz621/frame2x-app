@@ -42,6 +42,7 @@ _ENV_VARS = {
     "ffprobe": "FRAME2X_FFPROBE",
     "rife": "FRAME2X_RIFE",
     "realcugan": "FRAME2X_REALCUGAN",
+    "anime4kcpp": "FRAME2X_ANIME4KCPP",
     "realesrgan": "FRAME2X_REALESRGAN",
     "realsr": "FRAME2X_REALSR",
     "srmd": "FRAME2X_SRMD",
@@ -56,6 +57,7 @@ _TOOL_LABELS = {
     "ffprobe": "FFprobe",
     "rife": "RIFE",
     "realcugan": "Real-CUGAN",
+    "anime4kcpp": "Anime4KCPP",
     "realesrgan": "Real-ESRGAN",
     "realsr": "RealSR",
     "srmd": "SRMD",
@@ -345,6 +347,23 @@ def _resolve_binary(
             settings,
             base,
         )
+    if key == "anime4kcpp":
+        names = tuple(
+            dict.fromkeys(
+                (
+                    "ac_cli" + _EXE_SUFFIX,
+                    "ac_cli",
+                    "anime4kcpp" + _EXE_SUFFIX,
+                    "anime4kcpp",
+                )
+            )
+        )
+        return _find_binary(
+            ("anime4kcpp", "ac_cli"),
+            names,
+            settings,
+            base,
+        )
     if key in _NCNN_BINARY_SPECS:
         return _find_binary(*_NCNN_BINARY_SPECS[key], settings=settings, base=base)
     raise KeyError(key)  # pragma: no cover - programming error
@@ -388,6 +407,12 @@ def clear_tool_cache() -> None:
         _HARDWARE_FFMPEG_PATH = None
         _HARDWARE_PROBED_AT = 0.0
         _HARDWARE_FROM_CACHE = False
+    try:
+        from . import anime4kcpp
+    except ImportError:
+        pass
+    else:
+        anime4kcpp.clear_probe_cache()
 
 
 def _is_model_dir(path: Path) -> bool:
@@ -683,6 +708,7 @@ def check_environment(refresh: bool = False) -> EnvironmentReport:
         "ffprobe",
         "rife",
         "realcugan",
+        "anime4kcpp",
         *_NCNN_BINARY_SPECS,
     )
     statuses = [inspect_tool(key, settings_value, base) for key in tool_keys]

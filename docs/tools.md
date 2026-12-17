@@ -1,12 +1,12 @@
 # 外部工具与模型
 
-应用不随安装包分发 FFmpeg 或 ncnn-vulkan 工具与模型文件，需要自行准备。
+应用不随安装包分发 FFmpeg、ncnn-vulkan 工具、Anime4KCPP 或模型文件，需要自行准备。
 
 ## 可执行文件
 
 按以下顺序查找，找到第一个匹配的文件就停止：
 
-1. 环境变量 `FRAME2X_FFMPEG`、`FRAME2X_FFPROBE`、`FRAME2X_RIFE`、`FRAME2X_REALCUGAN`、`FRAME2X_REALESRGAN`、`FRAME2X_REALSR`、`FRAME2X_SRMD`、`FRAME2X_WAIFU2X`、`FRAME2X_CAIN`、`FRAME2X_DAIN`、`FRAME2X_IFRNET`
+1. 环境变量 `FRAME2X_FFMPEG`、`FRAME2X_FFPROBE`、`FRAME2X_RIFE`、`FRAME2X_REALCUGAN`、`FRAME2X_ANIME4KCPP`、`FRAME2X_REALESRGAN`、`FRAME2X_REALSR`、`FRAME2X_SRMD`、`FRAME2X_WAIFU2X`、`FRAME2X_CAIN`、`FRAME2X_DAIN`、`FRAME2X_IFRNET`
 2. 设置文件中的显式路径（默认 `<用户数据目录>/settings.json`，可用 `FRAME2X_SETTINGS` 指定其他文件）
 3. 以下搜索根中的工具：目录名以对应工具前缀开头（含其 `bin/`），或直接放在根下的同名可执行文件。搜索根按顺序为：
    - `FRAME2X_TOOLS`
@@ -42,6 +42,38 @@
   缓存时间及各编码器实际支持的像素格式。
 - 硬件探测失败不会阻止软件链路；已保存的不可用选项会保留标记，不会静默替换。
 
+## Anime4KCPP
+
+Anime4KCPP 通过其 CLI `ac_cli(.exe)` 的图片模式接入，不调用 `video` 子命令。可执行文件
+名也会匹配 `anime4kcpp(.exe)`；目录名以 `anime4kcpp*` 开头，或直接把 `ac_cli(.exe)` 放在
+工具根目录下都可以被找到。模型全部内置于可执行文件，因此没有模型目录设置。
+
+应用启动后会在后台运行 `ac_cli --version --lm --lp --ld` 探测版本、内置模型、编译出的
+处理器和可用设备，结果写入设置文件同目录的 `anime4kcpp-capabilities.json`，重启后复用。
+缓存绑定可执行文件的绝对路径、大小和修改时间，更换或升级工具后自动失效；驱动或设备环境
+变化后，可在「设置 → 工具 → Anime4KCPP」中点击「重新探测」，该区域也会显示缓存时间、
+版本、可用后端/设备和内置模型数量。
+
+节点选项只读取内存快照或持久缓存，不在 GUI 线程执行外部探测；无界面运行或执行节点时若
+尚未探测，会同步完成探测。节点只显示实际可用的后端：
+
+- `auto`：由 Anime4KCPP 按 CUDA → OpenCL → CPU 顺序自动选择。
+- `cpu`：CPU SIMD，始终可用，速度较慢。
+- `opencl`：需要 OpenCL 1.2+ 和对应显卡驱动。
+- `cuda`：需要 NVIDIA Compute Capability 5.0+ 驱动；官方发布包已静态包含 CUDA runtime。
+
+显式选择 OpenCL/CUDA 时还需选择设备；列表包含「自动（最快设备）」以及 `--ld` 返回的
+设备序号和名称。Anime4KCPP 没有分块参数，`线程数` 控制同时处理的图片数量；大图或显存
+不足时保持 1（0 表示由工具自动决定）。
+
+输入只支持 PNG/JPEG，输出可选 PNG/JPEG（JPEG 质量为上游固定的 95）。WebP 输入会在
+节点执行时、启动 `ac_cli` 之前明确报错。节点使用 ASCII 序号暂存输入输出，因此 Windows
+工作区路径包含非 ASCII 字符时也能正常处理。
+
+官方 Windows CLI 发布包启用了 video module，以 GPLv3 发布，并需要保留同目录下的 5 个
+FFmpeg DLL；不能只复制 `ac_cli.exe`。如果自行编译，关闭 `AC_BUILD_VIDEO` 可得到 MIT
+版本且不需要这些 DLL。
+
 ## 推荐目录结构
 
 ```text
@@ -55,6 +87,9 @@ tools/
     realcugan-ncnn-vulkan
     models-se/
     models-pro/
+  Anime4KCPP-CLI-*/
+    ac_cli(.exe)
+    avcodec-*.dll 等 5 个 FFmpeg DLL（仅官方 Windows CLI 发布包）
   realesrgan-ncnn-vulkan-*/
     realesrgan-ncnn-vulkan
     models/                 # 包含各 Real-ESRGAN 模型文件
@@ -94,7 +129,8 @@ tools/
 
 设置文件中的 `models` 支持以下工具键：`rife`、`realcugan`、`realesrgan`、`realsr`、
 `srmd`、`waifu2x`、`cain`、`dain`、`ifrnet`。每个键只影响对应工具，不同工具不会共享
-模型搜索根。
+模型搜索根。Anime4KCPP 的模型内置于可执行文件，不接受模型目录覆盖，其模型列表由
+`ac_cli --lm` 动态读取。
 
 模型目录留空时，按以下顺序查找：
 
@@ -128,6 +164,8 @@ tools/
 frame2x-run --check-env
 ```
 
-`--check-env` 会打印设置文件位置、解析到的工具路径、来源和模型数量；缺失时以非零状态退出。
+`--check-env` 会打印设置文件位置、解析到的工具路径、来源和模型数量（没有外部模型目录
+的工具不显示模型数量）；缺失时以非零状态退出。
 
-实现位于 `src/frame2x/tools.py` 的 `_search_roots()`、`_resolve_binary()` 和 `_model_dirs()`。
+工具发现实现位于 `src/frame2x/tools.py` 的 `_search_roots()`、`_resolve_binary()` 和
+`_model_dirs()`；Anime4KCPP 的能力探测与选项位于 `src/frame2x/anime4kcpp.py`。

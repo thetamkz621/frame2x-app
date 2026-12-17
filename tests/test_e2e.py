@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from frame2x import nodes, tools  # noqa: F401 - import registers built-in nodes
+from frame2x import anime4kcpp, nodes, tools  # noqa: F401 - import registers built-in nodes
 from frame2x.core.data import AudioData, FrameSequence
 from frame2x.core.graph import Edge, WorkflowGraph
 from frame2x.core.registry import REGISTRY
@@ -148,6 +148,92 @@ def test_realesrgan_model_discovery_and_image_pipeline(tmp_path):
     export_node = graph.add_node(
         "image_export", node_id="export", position=(600, 0)
     )
+    export_node.parameters = REGISTRY.default_parameters(
+        REGISTRY.require("image_export")
+    )
+    export_node.parameters.update(
+        {"output_dir": str(output_dir), "include_index": True}
+    )
+    graph.edges.extend(
+        [
+            Edge("source", "images", "upscale", "images"),
+            Edge("upscale", "images", "export", "images"),
+        ]
+    )
+    assert graph.validate(REGISTRY) == []
+
+    report = Scheduler(
+        registry=REGISTRY,
+        workspace=tmp_path / "ws",
+        max_workers=1,
+        use_cache=False,
+        record_history=False,
+    ).run(graph)
+
+    assert report.state == "succeeded", report.error
+    output = output_dir / "000001_source.png"
+    assert output.is_file()
+    assert tools.probe_image_size(output) == (64, 48)
+
+
+def test_anime4kcpp_image_pipeline(tmp_path):
+    if tools.binary_path("anime4kcpp") is None:
+        pytest.skip("Anime4KCPP is not available")
+
+    _binary, capabilities = anime4kcpp.require_binary()
+    ffmpeg = tools.require_binary("ffmpeg", "FFmpeg")
+    source = tmp_path / "source.png"
+    subprocess.run(
+        [
+            str(ffmpeg),
+            "-y",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=32x24:rate=1",
+            "-frames:v",
+            "1",
+            str(source),
+        ],
+        check=True,
+    )
+
+    graph = WorkflowGraph()
+    input_node = graph.add_node("image_input", node_id="source")
+    input_node.variant = "single"
+    input_node.parameters = REGISTRY.default_parameters(
+        REGISTRY.require("image_input"), "single"
+    )
+    input_node.parameters["path"] = str(source)
+
+    upscaler_node = graph.add_node(
+        "anime4kcpp", node_id="upscale", position=(300, 0)
+    )
+    upscaler_node.variant = "images"
+    upscaler_node.parameters = REGISTRY.default_parameters(
+        REGISTRY.require("anime4kcpp"), "images"
+    )
+    model = (
+        anime4kcpp.DEFAULT_MODEL
+        if anime4kcpp.DEFAULT_MODEL in capabilities.models
+        else capabilities.models[0]
+    )
+    upscaler_node.parameters.update(
+        {
+            "model": model,
+            "scale": "2",
+            "image_format": "png",
+            "processor": "auto",
+            "device": "-1",
+            "threads": "1",
+        }
+    )
+
+    output_dir = tmp_path / "export"
+    export_node = graph.add_node("image_export", node_id="export", position=(600, 0))
     export_node.parameters = REGISTRY.default_parameters(
         REGISTRY.require("image_export")
     )

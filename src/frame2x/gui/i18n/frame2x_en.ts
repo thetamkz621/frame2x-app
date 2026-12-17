@@ -1609,12 +1609,12 @@ Node-based video split / interpolation / upscaling / encoding workbench.</transl
         <translation>A task is still running; quitting will cancel it. Quit anyway?</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="261"/>
+        <location filename="../main_window.py" line="272"/>
         <source>可用硬件编码器: {}</source>
         <translation>Available hardware encoders: {}</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="264"/>
+        <location filename="../main_window.py" line="275"/>
         <source>未检测到可用的硬件编码器</source>
         <translation>No usable hardware encoders detected</translation>
     </message>
@@ -2946,6 +2946,31 @@ Common variables: {video} {frames_pattern} {audio} {ffmpeg}</translation>
         <source>VBR（双遍）</source>
         <translation>VBR (two-pass)</translation>
     </message>
+    <message>
+        <location filename="../node_text.py" line="166"/>
+        <source>使用 Anime4KCPP 对帧序列或图片集进行超分辨率。</source>
+        <translation>Upscale frame sequences or image sets with Anime4KCPP.</translation>
+    </message>
+    <message>
+        <location filename="../node_text.py" line="167"/>
+        <source>处理后端</source>
+        <translation>Processing backend</translation>
+    </message>
+    <message>
+        <location filename="../node_text.py" line="168"/>
+        <source>每批同时处理的图片数；显存或内存不足时保持 1，0 表示由 Anime4KCPP 自动决定。</source>
+        <translation>Images processed in parallel per batch; keep at 1 if VRAM or memory is limited; 0 lets Anime4KCPP decide automatically.</translation>
+    </message>
+    <message>
+        <location filename="../node_text.py" line="169"/>
+        <source>线程数 (0=自动)</source>
+        <translation>Threads (0=auto)</translation>
+    </message>
+    <message>
+        <location filename="../node_text.py" line="170"/>
+        <source>自动（最快设备）</source>
+        <translation>Automatic (fastest device)</translation>
+    </message>
 </context>
 <context>
     <name>PathListEditor</name>
@@ -3767,6 +3792,41 @@ This will not delete artifacts, cache, run directories, or execution history. Co
         <location filename="../settings_dialog.py" line="800"/>
         <source>保存设置失败</source>
         <translation>Failed to save settings</translation>
+    </message>
+    <message>
+        <location filename="../settings_dialog.py" line="469"/>
+        <source>后端探测</source>
+        <translation>Backend probe</translation>
+    </message>
+    <message>
+        <location filename="../settings_dialog.py" line="798"/>
+        <source>正在探测 Anime4KCPP 后端与设备…</source>
+        <translation>Probing Anime4KCPP backends and devices…</translation>
+    </message>
+    <message>
+        <location filename="../settings_dialog.py" line="809"/>
+        <source>未找到 Anime4KCPP，无法探测后端与设备。</source>
+        <translation>Anime4KCPP was not found; cannot probe backends and devices.</translation>
+    </message>
+    <message>
+        <location filename="../settings_dialog.py" line="821"/>
+        <source>尚未探测；点击「重新探测」检查当前 Anime4KCPP 的后端与设备。</source>
+        <translation>Not probed yet; click “Reprobe” to inspect the current Anime4KCPP backends and devices.</translation>
+    </message>
+    <message>
+        <location filename="../settings_dialog.py" line="834"/>
+        <source>版本：{}</source>
+        <translation>Version: {}</translation>
+    </message>
+    <message>
+        <location filename="../settings_dialog.py" line="841"/>
+        <source>可用后端：{}</source>
+        <translation>Available backends: {}</translation>
+    </message>
+    <message>
+        <location filename="../settings_dialog.py" line="846"/>
+        <source>内置模型：{} 个</source>
+        <translation>Built-in models: {}</translation>
     </message>
 </context>
 <context>

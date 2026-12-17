@@ -163,6 +163,11 @@ CATALOG = (
     QT_TRANSLATE_NOOP("NodeText", "码率控制缓冲区大小 (kbit，0=编码器默认)"),
     QT_TRANSLATE_NOOP("NodeText", "VBR（单遍）"),
     QT_TRANSLATE_NOOP("NodeText", "VBR（双遍）"),
+    QT_TRANSLATE_NOOP("NodeText", "使用 Anime4KCPP 对帧序列或图片集进行超分辨率。"),
+    QT_TRANSLATE_NOOP("NodeText", "处理后端"),
+    QT_TRANSLATE_NOOP("NodeText", "每批同时处理的图片数；显存或内存不足时保持 1，0 表示由 Anime4KCPP 自动决定。"),
+    QT_TRANSLATE_NOOP("NodeText", "线程数 (0=自动)"),
+    QT_TRANSLATE_NOOP("NodeText", "自动（最快设备）"),
 )
 
 

@@ -240,6 +240,7 @@ persistent / manual 输出与 `cache/` 不受影响；「文件 → 清理旧的
 | DAIN 插帧 | FrameSequence | FrameSequence | 目录模式固定 2x；tile、多 GPU、输出格式可选 |
 | IFRNet 插帧 | FrameSequence | FrameSequence | 默认 2x；GoPro 模型支持 2x/4x、TTA 和 UHD |
 | Real-CUGAN 超分 | FrameSequence 或 ImageSet | 对应输入类型 | 图片集按队列顺序暂存后单次处理；现有倍率、降噪、GPU 等参数共用 |
+| Anime4KCPP 超分 | FrameSequence 或 ImageSet | 对应输入类型 | 1x–8x 浮点倍率；内置模型无需模型目录；按探测结果选择 CPU / OpenCL / CUDA 后端和单设备，输入输出均为 PNG/JPEG |
 | Real-ESRGAN 超分 | FrameSequence 或 ImageSet | 对应输入类型 | 2x/3x/4x；从模型目录的 `*.param` 文件推导模型名称，合并为一个模型选项 |
 | RealSR 超分 | FrameSequence 或 ImageSet | 对应输入类型 | 固定 4x；支持 DF2K / DF2K_JPEG 模型 |
 | SRMD 超分 | FrameSequence 或 ImageSet | 对应输入类型 | 2x/3x/4x，降噪等级 -1..10 |

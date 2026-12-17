@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import math
+from collections.abc import Collection
 from dataclasses import replace
 from pathlib import Path
 
@@ -561,10 +562,19 @@ class NodeCanvas(QGraphicsView):
         self._sync_breadcrumb()
         self.viewport().update()
 
-    def refresh_runtime_choices(self) -> None:
-        """Refresh choices that depend on asynchronously probed hardware."""
+    def refresh_runtime_choices(
+        self, node_types: Collection[str] | None = None
+    ) -> None:
+        """Refresh choices that depend on asynchronously probed hardware.
+
+        When *node_types* is given, only matching nodes are refreshed so one
+        tool probe cannot synchronously trigger another tool's probe.
+        """
+        allowed = set(node_types) if node_types is not None else None
         changed: list[str] = []
         for node_id, item in self.node_items.items():
+            if allowed is not None and item.node.type not in allowed:
+                continue
             if item.refresh_dynamic_ui():
                 changed.append(node_id)
         for node_id in changed:

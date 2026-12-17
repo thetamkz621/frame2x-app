@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
 )
 
 from frame2x import (
+    anime4kcpp,
     nodes,  # noqa: F401
     tools,
     vulkan,
@@ -896,6 +897,14 @@ def test_extra_ncnn_nodes_expose_their_parameter_editors(app):
     window = MainWindow()
     try:
         expected = {
+            "anime4kcpp": {
+                "model",
+                "scale",
+                "image_format",
+                "processor",
+                "device",
+                "threads",
+            },
             "realesrgan": {"model", "scale", "gpu"},
             "realsr": {"model", "scale", "gpu"},
             "srmd": {"model", "scale", "noise", "gpu"},
@@ -909,8 +918,56 @@ def test_extra_ncnn_nodes_expose_their_parameter_editors(app):
             app.processEvents()
             item = window.canvas.node_items[node_id]
             assert params <= set(item._param_editors)
-            if node_type in {"realesrgan", "realsr", "srmd", "waifu2x"}:
+            if node_type in {"anime4kcpp", "realesrgan", "realsr", "srmd", "waifu2x"}:
                 assert item._variant_combo is not None
+    finally:
+        close_window(window)
+
+
+def test_anime4kcpp_backend_selector_shows_detected_devices(app, monkeypatch):
+    capabilities = anime4kcpp.Anime4KCPPCapabilities(
+        version="v3.2.0",
+        video_module="disabled",
+        license="MIT",
+        processors=("auto", "cpu", "opencl", "cuda"),
+        devices=(
+            anime4kcpp.Anime4KCPPDevice("opencl", 0, "Intel Iris Xe"),
+            anime4kcpp.Anime4KCPPDevice("cuda", 0, "RTX 5080"),
+            anime4kcpp.Anime4KCPPDevice("cuda", 1, "RTX 5080"),
+        ),
+        models=("acnet-f8b8-hdn",),
+    )
+    monkeypatch.setattr(anime4kcpp, "current_capabilities", lambda: capabilities)
+    window = MainWindow()
+    try:
+        node_id = window.canvas.add_node("anime4kcpp")
+        app.processEvents()
+        item = window.canvas.node_items[node_id]
+        device = item.param_editor("device")
+
+        assert device.isHidden()
+        processor = item.param_editor("processor")
+        assert [processor.itemData(index) for index in range(processor.count())] == [
+            "auto",
+            "cpu",
+            "opencl",
+            "cuda",
+        ]
+
+        processor.setCurrentIndex(processor.findData("cuda"))
+        app.processEvents()
+
+        assert not device.isHidden()
+        assert [device.itemData(index) for index in range(device.count())] == [
+            "-1",
+            "0",
+            "1",
+        ]
+        assert "RTX 5080" in device.itemText(1)
+        device.setCurrentIndex(device.findData("1"))
+        app.processEvents()
+        assert window.canvas.graph.nodes[node_id].parameters["processor"] == "cuda"
+        assert window.canvas.graph.nodes[node_id].parameters["device"] == "1"
     finally:
         close_window(window)
 
