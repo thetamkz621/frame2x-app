@@ -6,9 +6,10 @@ import json
 import shutil
 from pathlib import Path
 
-from PySide6.QtCore import QCoreApplication, Qt, QUrl, Signal
-from PySide6.QtGui import QDesktopServices
+from PySide6.QtCore import QCoreApplication, QPoint, QSize, Qt, QUrl, Signal
+from PySide6.QtGui import QAction, QDesktopServices
 from PySide6.QtWidgets import (
+    QApplication,
     QCheckBox,
     QComboBox,
     QDialog,
@@ -24,6 +25,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QPushButton,
     QScrollArea,
+    QStyle,
     QToolButton,
     QTreeWidget,
     QTreeWidgetItem,
@@ -53,6 +55,7 @@ from ..core.registry import REGISTRY
 from ..core.run_log import format_run_log
 from . import node_text
 from .formatting import format_bytes, format_timestamp
+from .icons import tinted_standard_icon
 from .layout import fit_dialog_to_screen
 
 
@@ -342,6 +345,29 @@ class HistoryDialog(QDialog):
         self.node_filter.setToolTip(self.tr("按节点定义类型选择一种或多种节点"))
         self.node_filter.changed.connect(self._apply_filter)
         filters.addWidget(self.node_filter, 1)
+
+        self.refresh_button = QToolButton()
+        self.refresh_button.setObjectName("historyRefresh")
+        self.refresh_button.setAutoRaise(True)
+        refresh_icon = tinted_standard_icon(
+            self, QStyle.StandardPixmap.SP_BrowserReload, size=16
+        )
+        if refresh_icon.isNull():
+            self.refresh_button.setText(self.tr("刷新"))
+            self.refresh_button.setToolButtonStyle(
+                Qt.ToolButtonStyle.ToolButtonTextOnly
+            )
+        else:
+            self.refresh_button.setIcon(refresh_icon)
+            self.refresh_button.setIconSize(QSize(16, 16))
+            self.refresh_button.setToolButtonStyle(
+                Qt.ToolButtonStyle.ToolButtonIconOnly
+            )
+        self.refresh_button.setToolTip(self.tr("刷新"))
+        self.refresh_button.setAccessibleName(self.tr("刷新"))
+        self.refresh_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.refresh_button.clicked.connect(self.reload)
+        filters.addWidget(self.refresh_button, 0)
         layout.addLayout(filters)
 
         content = QHBoxLayout()
@@ -353,6 +379,14 @@ class HistoryDialog(QDialog):
             min(340, max(220, self.run_list.fontMetrics().horizontalAdvance(run_sample) + 28))
         )
         self.run_list.currentRowChanged.connect(self._show_run_row)
+        self.run_list.setTextElideMode(Qt.TextElideMode.ElideRight)
+        self.run_list.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
+        self.run_list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.run_list.customContextMenuRequested.connect(
+            self._show_run_context_menu
+        )
         content.addWidget(self.run_list, 1)
 
         self.tree = QTreeWidget()
@@ -363,54 +397,51 @@ class HistoryDialog(QDialog):
         self.tree.setRootIsDecorated(True)
         self.tree.setAlternatingRowColors(True)
         self.tree.currentItemChanged.connect(self._sync_buttons)
+        self.tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.tree.customContextMenuRequested.connect(
+            self._show_tree_context_menu
+        )
         content.addWidget(self.tree, 3)
         layout.addLayout(content, 1)
 
-        artifact_actions = QHBoxLayout()
+        top_rule = QFrame()
+        top_rule.setFrameShape(QFrame.Shape.HLine)
+        top_rule.setFrameShadow(QFrame.Shadow.Sunken)
+        layout.addWidget(top_rule)
+
+        common_actions = QHBoxLayout()
         self.open_button = QPushButton(self.tr("打开产物"))
         self.open_button.clicked.connect(self._open_artifact)
         self.reveal_button = QPushButton(self.tr("打开所在目录"))
         self.reveal_button.clicked.connect(self._reveal_artifact)
-        self.export_button = QPushButton(self.tr("导出产物…"))
-        self.export_button.clicked.connect(self._export_artifact)
-        self.delete_button = QPushButton(self.tr("删除产物"))
-        self.delete_button.clicked.connect(self._delete_artifact)
-        artifact_actions.addWidget(self.open_button)
-        artifact_actions.addWidget(self.reveal_button)
-        artifact_actions.addWidget(self.export_button)
-        artifact_actions.addWidget(self.delete_button)
-        artifact_actions.addStretch(1)
-        layout.addLayout(artifact_actions)
-
-        run_actions = QHBoxLayout()
         self.restore_button = QPushButton(self.tr("恢复到画布…"))
         self.restore_button.clicked.connect(self._restore_run)
         self.log_button = QPushButton(self.tr("查看日志…"))
         self.log_button.clicked.connect(self._view_log)
-        self.pseudo_button = QPushButton(self.tr("实例化为历史节点"))
-        self.pseudo_button.clicked.connect(self._instantiate_pseudo)
-        run_actions.addWidget(self.restore_button)
-        run_actions.addWidget(self.log_button)
-        run_actions.addWidget(self.pseudo_button)
-        run_actions.addStretch(1)
-        layout.addLayout(run_actions)
+        action_separator = QFrame()
+        action_separator.setFrameShape(QFrame.Shape.VLine)
+        action_separator.setFrameShadow(QFrame.Shadow.Sunken)
+        common_actions.addWidget(self.open_button)
+        common_actions.addWidget(self.reveal_button)
+        common_actions.addWidget(action_separator)
+        common_actions.addWidget(self.restore_button)
+        common_actions.addWidget(self.log_button)
+        common_actions.addStretch(1)
+        layout.addLayout(common_actions)
 
-        management_actions = QHBoxLayout()
-        refresh = QPushButton(self.tr("刷新"))
-        refresh.clicked.connect(self.reload)
-        self.delete_history_button = QPushButton(self.tr("删除记录"))
-        self.delete_history_button.clicked.connect(self._delete_selected_history)
-        self.clear_history_button = QPushButton(self.tr("清空历史…"))
-        self.clear_history_button.clicked.connect(self._clear_history)
-        close = QPushButton(self.tr("关闭"))
-        close.clicked.connect(self.accept)
-        management_actions.addWidget(refresh)
-        management_actions.addWidget(self.delete_history_button)
-        management_actions.addWidget(self.clear_history_button)
-        management_actions.addStretch(1)
-        management_actions.addWidget(close)
-        layout.addLayout(management_actions)
+        footer_rule = QFrame()
+        footer_rule.setFrameShape(QFrame.Shape.HLine)
+        footer_rule.setFrameShadow(QFrame.Shadow.Sunken)
+        layout.addWidget(footer_rule)
 
+        footer = QHBoxLayout()
+        footer.addStretch(1)
+        self.close_button = QPushButton(self.tr("关闭"))
+        self.close_button.clicked.connect(self.accept)
+        footer.addWidget(self.close_button)
+        layout.addLayout(footer)
+
+        self._create_actions()
         self.reload()
         fit_dialog_to_screen(self, (1040, 620), minimum=(760, 460))
 
@@ -549,7 +580,7 @@ class HistoryDialog(QDialog):
             ]
             if run.error:
                 lines.append(run.error)
-            item.setToolTip("\n".join(lines))
+            item.setToolTip("\n".join([item.text(), *lines]))
             self.run_list.addItem(item)
         self.run_list.blockSignals(False)
 
@@ -716,32 +747,149 @@ class HistoryDialog(QDialog):
         value = item.data(0, Qt.ItemDataRole.UserRole)
         return value if isinstance(value, ArtifactRecord) else None
 
+    def _create_action(self, text: str, slot) -> QAction:
+        action = QAction(text, self)
+        action.setToolTip(text)
+        action.triggered.connect(lambda _checked=False, callback=slot: callback())
+        return action
+
+    def _create_actions(self) -> None:
+        self.action_open_artifact = self._create_action(
+            self.tr("打开产物"), self._open_artifact
+        )
+        self.action_reveal_artifact = self._create_action(
+            self.tr("打开所在目录"), self._reveal_artifact
+        )
+        self.action_export_artifact = self._create_action(
+            self.tr("导出产物…"), self._export_artifact
+        )
+        self.action_copy_path = self._create_action(
+            self.tr("复制路径"), self._copy_artifact_path
+        )
+        self.action_delete_artifact = self._create_action(
+            self.tr("删除产物…"), self._delete_artifact
+        )
+        self.action_restore_run = self._create_action(
+            self.tr("恢复到画布…"), self._restore_run
+        )
+        self.action_view_log = self._create_action(
+            self.tr("查看日志…"), self._view_log
+        )
+        self.action_instantiate_pseudo = self._create_action(
+            self.tr("实例化为历史节点"), self._instantiate_pseudo
+        )
+        self.action_delete_run = self._create_action(
+            self.tr("删除记录…"), self._delete_selected_history
+        )
+        self.action_clear_history = self._create_action(
+            self.tr("清空历史…"), self._clear_history
+        )
+        self.action_refresh = self._create_action(
+            self.tr("刷新"), self.reload
+        )
+        self.action_expand_all = self._create_action(
+            self.tr("展开全部"), self.tree.expandAll
+        )
+        self.action_collapse_all = self._create_action(
+            self.tr("折叠全部"), self.tree.collapseAll
+        )
+
+    def _copy_artifact_path(self) -> None:
+        artifact = self._selected_artifact()
+        if artifact is None:
+            return
+        QApplication.clipboard().setText(str(artifact.path))
+
+    def _menu_from_sections(self, sections) -> QMenu | None:
+        groups: list[list[QAction]] = []
+        for section in sections:
+            available = [action for action in section if action.isEnabled()]
+            if available:
+                groups.append(available)
+        if not groups:
+            return None
+        menu = QMenu(self)
+        menu.setToolTipsVisible(True)
+        for index, group in enumerate(groups):
+            if index:
+                menu.addSeparator()
+            for action in group:
+                menu.addAction(action)
+        return menu
+
+    def _build_run_context_menu(self, pos: QPoint) -> QMenu | None:
+        index = self.run_list.indexAt(pos)
+        if index.isValid():
+            if self.run_list.currentRow() != index.row():
+                self.run_list.setCurrentRow(index.row())
+            self._sync_buttons()
+            sections = (
+                (self.action_restore_run, self.action_view_log),
+                (self.action_delete_run,),
+                (self.action_clear_history,),
+            )
+        else:
+            self._sync_buttons()
+            sections = (
+                (self.action_refresh,),
+                (self.action_clear_history,),
+            )
+        return self._menu_from_sections(sections)
+
+    def _show_run_context_menu(self, pos: QPoint) -> None:
+        menu = self._build_run_context_menu(pos)
+        if menu is None:
+            return
+        try:
+            menu.exec(self.run_list.viewport().mapToGlobal(pos))
+        finally:
+            menu.deleteLater()
+
+    def _build_tree_context_menu(self, pos: QPoint) -> QMenu | None:
+        item = self.tree.itemAt(pos)
+        if item is None:
+            self._sync_buttons()
+            sections = (
+                (self.action_refresh,),
+                (self.action_expand_all, self.action_collapse_all),
+            )
+            return self._menu_from_sections(sections)
+        if self.tree.currentItem() is not item:
+            self.tree.setCurrentItem(item)
+        self._sync_buttons()
+        if self._selected_artifact() is not None:
+            sections = (
+                (self.action_open_artifact, self.action_reveal_artifact),
+                (self.action_export_artifact, self.action_copy_path),
+                (self.action_delete_artifact,),
+            )
+        elif self._selected_record() is not None:
+            sections = (
+                (self.action_instantiate_pseudo,),
+                (self.action_view_log, self.action_restore_run),
+            )
+        else:
+            sections = ((self.action_view_log, self.action_restore_run),)
+        return self._menu_from_sections(sections)
+
+    def _show_tree_context_menu(self, pos: QPoint) -> None:
+        menu = self._build_tree_context_menu(pos)
+        if menu is None:
+            return
+        try:
+            menu.exec(self.tree.viewport().mapToGlobal(pos))
+        finally:
+            menu.deleteLater()
+
     def _sync_buttons(self, *_args) -> None:
         artifact = self._selected_artifact()
-        available = artifact is not None and artifact.status == AVAILABLE
-        self.open_button.setEnabled(available and not artifact.is_dir)
-        self.reveal_button.setEnabled(available)
-        self.export_button.setEnabled(available)
-        self.delete_button.setEnabled(available)
+        artifact_available = artifact is not None and artifact.status == AVAILABLE
         run = self.selected_run()
-        self.restore_button.setEnabled(
-            run is not None and isinstance(run.workflow_snapshot, dict)
-        )
-        self.log_button.setEnabled(
-            run is not None and self.store.log_path(run.run_id).is_file()
-        )
-        pinned = run is not None and run.run_id in self._pinned_run_ids
-        self.delete_history_button.setEnabled(run is not None and not pinned)
-        self.delete_history_button.setToolTip(
-            self.tr("该记录被历史节点引用，已自动保留")
-            if pinned
-            else self.tr("删除当前执行记录和日志，不删除产物")
-        )
-        self.clear_history_button.setEnabled(
-            any(run.run_id not in self._pinned_run_ids for run in self._runs)
-        )
         record = self._selected_record()
-        self.pseudo_button.setEnabled(
+        pinned = run is not None and run.run_id in self._pinned_run_ids
+        restore_enabled = run is not None and isinstance(run.workflow_snapshot, dict)
+        log_enabled = run is not None and self.store.log_path(run.run_id).is_file()
+        pseudo_enabled = (
             run is not None
             and record is not None
             and record.state in {"succeeded", "cached"}
@@ -758,6 +906,42 @@ class HistoryDialog(QDialog):
                 if isinstance(detail, dict)
             )
         )
+        clear_enabled = any(
+            item.run_id not in self._pinned_run_ids for item in self._runs
+        )
+
+        def apply(action: QAction, enabled: bool, *buttons: QPushButton) -> None:
+            enabled = bool(enabled)
+            action.setEnabled(enabled)
+            for button in buttons:
+                button.setEnabled(enabled)
+
+        apply(
+            self.action_open_artifact,
+            artifact_available and not artifact.is_dir,
+            self.open_button,
+        )
+        apply(self.action_reveal_artifact, artifact_available, self.reveal_button)
+        apply(self.action_export_artifact, artifact_available)
+        apply(
+            self.action_copy_path,
+            artifact is not None and bool(str(artifact.path).strip()),
+        )
+        apply(self.action_delete_artifact, artifact_available)
+        apply(self.action_restore_run, restore_enabled, self.restore_button)
+        apply(self.action_view_log, log_enabled, self.log_button)
+        apply(self.action_instantiate_pseudo, pseudo_enabled)
+        apply(self.action_delete_run, run is not None and not pinned)
+        self.action_delete_run.setToolTip(
+            self.tr("该记录被历史节点引用，已自动保留")
+            if pinned
+            else self.tr("删除当前执行记录和日志，不删除产物")
+        )
+        apply(self.action_clear_history, clear_enabled)
+        tree_has_items = self.tree.topLevelItemCount() > 0
+        apply(self.action_expand_all, tree_has_items)
+        apply(self.action_collapse_all, tree_has_items)
+        self.action_refresh.setEnabled(True)
 
     def _delete_selected_history(self) -> None:
         run = self.selected_run()

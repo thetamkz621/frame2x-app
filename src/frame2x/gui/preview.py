@@ -50,6 +50,7 @@ from PySide6.QtWidgets import (
 from ..core.data import FrameSequence, ImageSet
 from ..core.logging import LOGGER
 from . import theme
+from .icons import tinted_standard_icon
 from .preview_video import VideoBackend, create_video_backend
 
 _DECODE_POOL = QThreadPool()
@@ -694,42 +695,7 @@ class PreviewPanel(QWidget):
         color: str | None = None,
     ) -> QIcon:
         """Tint a Qt standard icon so it remains visible in both app themes."""
-        source = self.style().standardIcon(standard)
-        size = QSize(18, 18)
-        normal_source = source.pixmap(size)
-        if normal_source.isNull():
-            return source
-        normal_color = color or theme.TEXT_SOFT
-
-        def tinted(pixmap: QPixmap, tint: str) -> QPixmap:
-            image = pixmap.toImage().convertToFormat(
-                QImage.Format.Format_ARGB32
-            )
-            painter = QPainter(image)
-            painter.setCompositionMode(
-                QPainter.CompositionMode.CompositionMode_SourceIn
-            )
-            painter.fillRect(image.rect(), QColor(tint))
-            painter.end()
-            return QPixmap.fromImage(image)
-
-        icon = QIcon()
-        icon.addPixmap(
-            tinted(normal_source, normal_color),
-            QIcon.Mode.Normal,
-            QIcon.State.Off,
-        )
-        icon.addPixmap(
-            tinted(normal_source, theme.TEXT),
-            QIcon.Mode.Active,
-            QIcon.State.Off,
-        )
-        icon.addPixmap(
-            tinted(normal_source, theme.DISABLED_TEXT),
-            QIcon.Mode.Disabled,
-            QIcon.State.Off,
-        )
-        return icon
+        return tinted_standard_icon(self, standard, color)
 
     def _configure_icon_button(
         self,

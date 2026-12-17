@@ -2945,12 +2945,14 @@ def test_history_dialog_lists_runs_and_artifacts(app, tmp_path):
         assert node_item.childCount() == 1
         assert not dialog.open_button.isEnabled()
         assert not dialog.restore_button.isEnabled()
+        assert not dialog.action_export_artifact.isEnabled()
+        assert not dialog.action_delete_artifact.isEnabled()
 
         dialog.tree.setCurrentItem(node_item.child(0))
         assert dialog.open_button.isEnabled()
         assert dialog.reveal_button.isEnabled()
-        assert dialog.export_button.isEnabled()
-        assert dialog.delete_button.isEnabled()
+        assert dialog.action_export_artifact.isEnabled()
+        assert dialog.action_delete_artifact.isEnabled()
 
         dialog.search_edit.setText("encoded.mp4")
         assert dialog.run_list.count() == 1
@@ -3331,7 +3333,7 @@ def test_history_can_instantiate_video_split_without_audio(app, tmp_path):
     try:
         dialog.run_list.setCurrentRow(0)
         dialog.tree.setCurrentItem(dialog.tree.topLevelItem(0))
-        assert dialog.pseudo_button.isEnabled()
+        assert dialog.action_instantiate_pseudo.isEnabled()
         dialog._instantiate_pseudo()
         assert dialog.pseudo_snapshot is not None
         assert [output.port for output in dialog.pseudo_snapshot.outputs] == [
@@ -3394,7 +3396,7 @@ def test_pseudo_node_instantiation_and_pin_lifecycle(app, tmp_path, monkeypatch)
         try:
             dialog.run_list.setCurrentRow(0)
             dialog.tree.setCurrentItem(dialog.tree.topLevelItem(0))
-            assert dialog.pseudo_button.isEnabled()
+            assert dialog.action_instantiate_pseudo.isEnabled()
         finally:
             dialog.close()
 
@@ -3561,7 +3563,7 @@ def test_history_dialog_deletes_an_artifact(app, tmp_path, monkeypatch):
             "warning",
             lambda *args, **kwargs: QMessageBox.StandardButton.Yes,
         )
-        dialog.delete_button.click()
+        dialog.action_delete_artifact.trigger()
         assert not path.exists()
         loaded = HistoryStore(tmp_path).load("r1")
         assert loaded is not None
@@ -3683,9 +3685,9 @@ def test_history_dialog_clear_keeps_pinned_runs(app, tmp_path, monkeypatch):
             if run.run_id == "pinned-run"
         )
         dialog.run_list.setCurrentRow(pinned_index)
-        assert not dialog.delete_history_button.isEnabled()
-        assert "历史节点" in dialog.delete_history_button.toolTip()
-        assert dialog.clear_history_button.isEnabled()
+        assert not dialog.action_delete_run.isEnabled()
+        assert "历史节点" in dialog.action_delete_run.toolTip()
+        assert dialog.action_clear_history.isEnabled()
 
         messages: list[str] = []
         monkeypatch.setattr(
