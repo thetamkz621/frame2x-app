@@ -223,6 +223,7 @@ def _terminate_process(proc: subprocess.Popen, timeout: float = 5.0) -> bool:
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 check=False,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
         else:
             os.killpg(os.getpgid(proc.pid), signal.SIGTERM)

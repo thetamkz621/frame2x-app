@@ -125,6 +125,32 @@ def test_lrelease_command_does_not_spawn_python_when_frozen(monkeypatch):
     assert translations._lrelease_command() is None
 
 
+def test_compile_translation_hides_windows_console(cache, monkeypatch):
+    from types import SimpleNamespace
+
+    from frame2x.gui import translations
+
+    source = cache / "frame2x_en.ts"
+    source.write_text("<TS/>", encoding="utf-8")
+    target = cache / "frame2x_en.qm"
+    captured: dict[str, object] = {}
+
+    def fake_run(command, **kwargs):
+        captured["command"] = command
+        captured["kwargs"] = kwargs
+        target.write_text("compiled", encoding="utf-8")
+        return SimpleNamespace(returncode=0, stderr="")
+
+    monkeypatch.setattr(translations, "source_path", lambda _code: source)
+    monkeypatch.setattr(translations, "_lrelease_command", lambda: ["lrelease"])
+    monkeypatch.setattr(translations, "_SUBPROCESS_FLAGS", 0x08000000)
+    monkeypatch.setattr(translations.subprocess, "run", fake_run)
+
+    assert translations.compile_translation("en") == target
+    assert captured["command"][0] == "lrelease"
+    assert captured["kwargs"]["creationflags"] == 0x08000000
+
+
 def test_development_uses_fresh_cache_before_stale_packaged_qm(
     tmp_path, monkeypatch
 ):

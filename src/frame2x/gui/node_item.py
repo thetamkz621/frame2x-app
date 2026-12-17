@@ -391,6 +391,9 @@ class NodeItem(QGraphicsObject):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(3)
 
+        # Parent widgets through the layout before changing visibility.
+        # Showing a parentless QWidget maps a top-level window on Windows;
+        # doing that before addWidget() makes every parameter flash briefly.
         for param in params:
             value = self._value(param)
             if param.kind == "bool":
@@ -403,8 +406,8 @@ class NodeItem(QGraphicsObject):
                 )
                 self._param_editors[param.id] = checkbox
                 self._param_rows[param.id] = (checkbox,)
-                checkbox.setVisible(param.is_visible(self._param_values()))
                 layout.addWidget(checkbox)
+                checkbox.setVisible(param.is_visible(self._param_values()))
                 continue
 
             label_text = node_text.translate(
@@ -425,10 +428,10 @@ class NodeItem(QGraphicsObject):
             if editor is not None:
                 self._param_editors[param.id] = editor
                 self._param_rows[param.id] = (label, editor)
+                layout.addWidget(editor)
                 visible = param.is_visible(self._param_values())
                 label.setVisible(visible)
                 editor.setVisible(visible)
-                layout.addWidget(editor)
         layout.addStretch(1)
         return container
 

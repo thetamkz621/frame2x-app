@@ -33,6 +33,7 @@ LANGUAGES = {
 _I18N_DIR = Path(__file__).resolve().parent / "i18n"
 _TRANSLATOR: QTranslator | None = None
 _TOOL_NAMES = ("pyside6-lrelease", "pyside6-lrelease.exe", "lrelease", "lrelease-qt6")
+_SUBPROCESS_FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
 def language_label(code: str) -> str:
@@ -100,6 +101,7 @@ def compile_translation(code: str) -> Path | None:
             capture_output=True,
             text=True,
             timeout=120,
+            creationflags=_SUBPROCESS_FLAGS,
         )
     except (OSError, subprocess.SubprocessError) as exc:
         LOGGER.warning("编译 %s 翻译失败: %s", code, exc)

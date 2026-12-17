@@ -196,6 +196,43 @@ def test_window_builds_demo(app):
         close_window(window)
 
 
+def test_node_canvas_parents_parameter_widgets_before_visibility(app, monkeypatch):
+    from PySide6.QtWidgets import QWidget
+
+    from frame2x.core.demo import demo_graph
+    from frame2x.gui.canvas import NodeCanvas
+    from frame2x.gui.node_item import NodeItem
+
+    monkeypatch.setattr(vulkan, "list_vulkan_devices", lambda: ())
+    original_set_visible = QWidget.setVisible
+    original_build_parameters = NodeItem._build_parameters
+    in_build_parameters = False
+    visibility_calls: list[bool] = []
+    visible_without_parent: list[str] = []
+
+    def tracked_build_parameters(self, params):
+        nonlocal in_build_parameters
+        in_build_parameters = True
+        try:
+            return original_build_parameters(self, params)
+        finally:
+            in_build_parameters = False
+
+    def tracked_set_visible(self, visible):
+        if in_build_parameters:
+            visibility_calls.append(bool(visible))
+            if visible and self.parent() is None:
+                visible_without_parent.append(type(self).__name__)
+        return original_set_visible(self, visible)
+
+    monkeypatch.setattr(NodeItem, "_build_parameters", tracked_build_parameters)
+    monkeypatch.setattr(QWidget, "setVisible", tracked_set_visible)
+    NodeCanvas(demo_graph(), REGISTRY)
+
+    assert any(visibility_calls)
+    assert visible_without_parent == []
+
+
 def test_stale_session_notice_offers_log_directory(app, tmp_path):
     SessionStore(tmp_path / "workspace").start()
 
