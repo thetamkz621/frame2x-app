@@ -100,6 +100,9 @@ _X264_TUNES = (
 _X265_TUNES = ("psnr", "ssim", "grain", "zerolatency", "fastdecode", "animation")
 _NVENC_TUNES = ("hq", "ll", "ull", "lossless")
 _NVENC_UHQ_TUNES = ("hq", "uhq", "ll", "ull", "lossless")
+# AV1 NVENC exposes the tuning enum but currently rejects lossless during
+# hardware initialization on tested devices; keep it out of the UI choices.
+_NVENC_AV1_TUNES = ("hq", "uhq", "ll", "ull")
 _PRESET_DEFAULTS = {
     "software": "medium",
     "nvenc": "p4",
@@ -243,11 +246,12 @@ def tune_choices(parameters: dict | None = None) -> tuple[tuple[str, str], ...]:
     if spec.name == "libx265":
         return (("无", ""), *tuple((value, value) for value in _X265_TUNES))
     if spec.vendor == "nvenc":
-        values = (
-            _NVENC_UHQ_TUNES
-            if spec.codec in {"hevc", "av1"}
-            else _NVENC_TUNES
-        )
+        if spec.codec == "av1":
+            values = _NVENC_AV1_TUNES
+        elif spec.codec == "hevc":
+            values = _NVENC_UHQ_TUNES
+        else:
+            values = _NVENC_TUNES
         return tuple((value, value) for value in values)
     return ()
 
@@ -260,10 +264,13 @@ def _tune_value(parameters: dict) -> str:
     choices = tune_choices(parameters)
     allowed = {value for _label, value in choices}
     current = str(parameters.get("tune") or "")
+    if not choices:
+        return ""
     if current in allowed:
         return current
-    spec = _codec_spec(parameters.get("codec"))
-    return "hq" if spec.vendor == "nvenc" else ""
+    if not current and _codec_spec(parameters.get("codec")).vendor == "nvenc":
+        return "hq"
+    return current
 
 
 def _rate_mode(parameters: dict) -> str:

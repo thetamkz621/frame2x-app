@@ -349,8 +349,13 @@ def test_tune_choices_follow_encoder_support():
     ]
     hevc_nvenc = [value for _label, value in tune_choices(defaults(codec="hevc_nvenc"))]
     h264_nvenc = [value for _label, value in tune_choices(defaults(codec="h264_nvenc"))]
+    av1_nvenc = [value for _label, value in tune_choices(defaults(codec="av1_nvenc"))]
     assert "uhq" in hevc_nvenc
     assert "uhq" not in h264_nvenc
+    assert "lossless" in h264_nvenc
+    assert "lossless" in hevc_nvenc
+    assert av1_nvenc == ["hq", "uhq", "ll", "ull"]
+    assert "lossless" not in av1_nvenc
     assert tune_choices(defaults(codec="libsvtav1")) == ()
     assert tune_choices(defaults(codec="hevc_qsv")) == ()
     assert tune_choices(defaults(codec="hevc_amf")) == ()

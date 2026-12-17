@@ -33,6 +33,7 @@
 - NVIDIA 需要可用的 NVIDIA 驱动与受支持的 GPU；AV1 NVENC 还要求较新的硬件。
 - Intel QSV 需要受支持的核显/独显与驱动；QSV 编码器直接接收软件帧，HEVC 可探测 4:2:2 输入，不再手动执行 `hwupload`。
 - NVENC 的 H.264 10-bit/4:2:2 和 HEVC 4:2:2 由逐格式探测决定，不能仅凭 GPU 型号推断。
+- NVENC 的 Tune 选项：H.264 为 `hq`/`ll`/`ull`/`lossless`，HEVC 为 `hq`/`uhq`/`ll`/`ull`/`lossless`，AV1 为 `hq`/`uhq`/`ll`/`ull`；AV1 `lossless` 在 FFmpeg 9 / RTX 5080 实测中无法通过硬件初始化，因此不显示在界面中。
 - AMD AMF 需要受支持的 AMD 驱动；不同驱动支持的编码器版本和 10-bit 能力可能不同。
 - 首次启动会对当前 FFmpeg 逐编码器和逐像素格式探测一次，结果缓存到设置文件同目录的
   `ffmpeg-hardware.json`；后续启动直接复用缓存。
