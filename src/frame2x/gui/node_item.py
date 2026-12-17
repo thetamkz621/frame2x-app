@@ -576,6 +576,7 @@ class NodeItem(QGraphicsObject):
 
         if param.multiline:
             text_edit = QPlainTextEdit()
+            text_edit.setFont(theme.editor_font())
             text_edit.setPlainText(str(value))
             placeholder = node_text.translate(param.placeholder)
             text_edit.setPlaceholderText(placeholder)

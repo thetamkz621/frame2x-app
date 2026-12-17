@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import sys
+
 from PySide6.QtCore import QSettings
-from PySide6.QtGui import QColor, QPalette
+from PySide6.QtGui import QColor, QFont, QFontDatabase, QPalette
 from PySide6.QtWidgets import QApplication
 
 from ..core.settings import Settings, SettingsError, SettingsStore
@@ -184,7 +186,7 @@ QToolButton:pressed { background: @surface_pressed; }
 QToolButton:disabled { color: @disabled_text; }
 QPlainTextEdit, QTextEdit {
     background: @log_bg; color: @log_text; border: 1px solid @border; border-radius: 3px;
-    font-family: "JetBrains Mono", "Cascadia Mono", monospace; font-size: 12px;
+    font-size: 12px;
 }
 /* Spin boxes are deliberately left to the Fusion style: a border/background
    rule on QSpinBox makes its step arrows disappear inside QGraphicsProxyWidget. */
@@ -280,6 +282,27 @@ QScrollBar::handle:horizontal { background: @scroll_handle; min-width: 24px; bor
 QScrollBar::add-line, QScrollBar::sub-line { width: 0; height: 0; }
 QToolTip { background: @tooltip_bg; color: @text; border: 1px solid @tooltip_border; padding: 4px; }
 """
+
+
+def editor_font(pixel_size: int = 12) -> QFont:
+    """Return the font for plain-text log and command editors.
+
+    Qt on Windows spends several seconds resolving CJK fallbacks for a
+    Latin-only fixed-width font, while hard-coding a CJK font risks wrong
+    glyph variants on other locales.  Use the locale-appropriate Windows UI
+    font (Microsoft YaHei UI on Chinese Windows, for example) and keep the
+    native fixed-width font on other platforms.
+    """
+
+    app = QApplication.instance()
+    if app is None:
+        font = QFont()
+    elif sys.platform == "win32":
+        font = QFontDatabase.systemFont(QFontDatabase.SystemFont.GeneralFont)
+    else:
+        font = QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont)
+    font.setPixelSize(int(pixel_size))
+    return font
 
 
 def _stylesheet(colors: dict) -> str:

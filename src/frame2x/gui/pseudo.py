@@ -295,6 +295,7 @@ class PseudoProvenanceDialog(QDialog):
         detail_layout = QVBoxLayout(detail_panel)
         detail_layout.addWidget(QLabel(self.tr("节点详情")))
         self.details = QPlainTextEdit()
+        self.details.setFont(theme.editor_font())
         self.details.setReadOnly(True)
         detail_layout.addWidget(self.details, 1)
         splitter.addWidget(detail_panel)

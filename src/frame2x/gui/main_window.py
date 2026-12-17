@@ -693,6 +693,7 @@ class MainWindow(QMainWindow):
 
     def _create_log_dock(self) -> None:
         self.log_view = QPlainTextEdit()
+        self.log_view.setFont(theme.editor_font())
         self.log_view.setReadOnly(True)
         self.log_view.setMaximumBlockCount(6000)
         self.log_dock = QDockWidget(self.tr("运行日志"), self)

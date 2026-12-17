@@ -111,6 +111,7 @@ _MODEL_PREFIXES = {
     "ifrnet": ("ifrnet", "models"),
 }
 _CACHE: dict[str, Path | None] = {}
+_WHICH_CACHE: dict[str, Path | None] = {}
 _SETTINGS: Settings | None = None
 _SETTINGS_PATH: Path | None = None
 _SETTINGS_ERROR = ""
@@ -281,20 +282,62 @@ def _iter_tool_files(root: Path, prefix: str, names: tuple[str, ...]):
                     yield candidate
 
 
+def _which_candidates(
+    names: tuple[str, ...], *, windows: bool | None = None
+) -> tuple[str, ...]:
+    """Deduplicate executable names before querying PATH.
+
+    On Windows ``shutil.which`` already expands PATHEXT, so probing both
+    ``tool.exe`` and ``tool`` doubles a costly directory scan.  Prefer one
+    extensionless candidate there; on POSIX the generated names are already
+    identical and are deduplicated as well.
+    """
+
+    if windows is None:
+        windows = os.name == "nt"
+    candidates: list[str] = []
+    seen: set[str] = set()
+    for name in names:
+        candidate = (
+            name[:-4]
+            if windows and name.lower().endswith(".exe")
+            else name
+        )
+        key = candidate.lower() if windows else candidate
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        candidates.append(candidate)
+    return tuple(candidates)
+
+
+def _which(name: str) -> Path | None:
+    """Return a cached PATH lookup, including negative results."""
+
+    key = name.lower() if os.name == "nt" else name
+    if key in _WHICH_CACHE:
+        return _WHICH_CACHE[key]
+    found = shutil.which(name)
+    path = Path(found).resolve() if found else None
+    _WHICH_CACHE[key] = path
+    return path
+
+
 def _find_binary(
     prefixes: tuple[str, ...],
     names: tuple[str, ...],
     settings: Settings | None = None,
     base: Path | None = None,
 ) -> tuple[Path | None, str]:
+    roots = _search_roots(settings, base)
     for prefix in prefixes:
-        for root, source in _search_roots(settings, base):
+        for root, source in roots:
             for candidate in _iter_tool_files(root, prefix, names):
                 return candidate.resolve(), source
-    for name in names:
-        found = shutil.which(name)
-        if found:
-            return Path(found).resolve(), "path"
+    for name in _which_candidates(names):
+        found = _which(name)
+        if found is not None:
+            return found, "path"
     return None, "missing"
 
 
@@ -396,6 +439,7 @@ def clear_tool_cache() -> None:
     global _HARDWARE_PROBED, _HARDWARE_PROBE_RUNNING
     global _HARDWARE_FFMPEG_PATH, _HARDWARE_PROBED_AT, _HARDWARE_FROM_CACHE
     _CACHE.clear()
+    _WHICH_CACHE.clear()
     _SETTINGS = None
     _SETTINGS_PATH = None
     _SETTINGS_ERROR = ""
@@ -444,7 +488,11 @@ def _model_dirs(
     kind: str,
     settings: Settings | None = None,
     base: Path | None = None,
+    *,
+    binary: Path | None = None,
+    binary_known: bool = False,
 ) -> list[Path]:
+    global_lookup = settings is None and base is None
     if settings is None or base is None:
         loaded, loaded_base, _ = _load_settings()
         settings = settings or loaded
@@ -454,7 +502,12 @@ def _model_dirs(
     if explicit:
         return _models_under(_setting_path(explicit, base), prefixes)
 
-    exe, _source = _resolve_binary(kind, settings, base)
+    if binary_known:
+        exe = binary
+    elif global_lookup:
+        exe = binary_path(kind)
+    else:
+        exe, _source = _resolve_binary(kind, settings, base)
     bases = [exe.parent] if exe else []
     bases.extend(root for root, _source in _search_roots(settings, base))
     dirs: list[Path] = []
@@ -655,7 +708,9 @@ def inspect_tool(key: str, settings: Settings, base: Path) -> ToolStatus:
     path, source = _resolve_binary(key, settings, base)
     models: tuple[Path, ...] = ()
     if key in _MODEL_PREFIXES:
-        models = tuple(_model_dirs(key, settings, base))
+        models = tuple(
+            _model_dirs(key, settings, base, binary=path, binary_known=True)
+        )
     error = ""
     if path is None:
         if source == "env":

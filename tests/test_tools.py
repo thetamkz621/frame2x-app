@@ -110,6 +110,73 @@ def test_user_data_tools_root_is_searched(tmp_path):
     assert tools.binary_path("ffmpeg") == binary.resolve()
 
 
+def test_which_candidates_deduplicates_executable_names():
+    assert tools._which_candidates(
+        ("ac_cli.exe", "ac_cli", "anime4kcpp.exe", "anime4kcpp"),
+        windows=True,
+    ) == ("ac_cli", "anime4kcpp")
+    assert tools._which_candidates(
+        ("ac_cli", "ac_cli", "anime4kcpp", "anime4kcpp"),
+        windows=False,
+    ) == ("ac_cli", "anime4kcpp")
+
+
+def test_path_lookup_cache_reuses_misses_and_clears(monkeypatch):
+    calls: list[str] = []
+
+    def fake_which(name):
+        calls.append(name)
+
+    monkeypatch.setattr(tools.shutil, "which", fake_which)
+
+    assert tools._find_binary(("ffmpeg",), ("ffmpeg", "ffmpeg")) == (
+        None,
+        "missing",
+    )
+    assert calls == ["ffmpeg"]
+    assert tools._find_binary(("ffmpeg",), ("ffmpeg",)) == (None, "missing")
+    assert calls == ["ffmpeg"]
+
+    tools.clear_tool_cache()
+    assert tools._find_binary(("ffmpeg",), ("ffmpeg",)) == (None, "missing")
+    assert calls == ["ffmpeg", "ffmpeg"]
+
+
+def test_inspect_tool_resolves_model_binary_once(tmp_path, monkeypatch):
+    rife = make_binary(tmp_path / "rife" / "rife-ncnn-vulkan")
+    make_model(rife.parent, "rife-v4.6")
+    settings = Settings(tools=ToolSettings(rife=str(rife)))
+    calls: list[str] = []
+    original = tools._resolve_binary
+
+    def counted(key, settings=None, base=None):
+        calls.append(key)
+        return original(key, settings, base)
+
+    monkeypatch.setattr(tools, "_resolve_binary", counted)
+
+    status = tools.inspect_tool("rife", settings, tmp_path)
+
+    assert status.ok
+    assert calls.count("rife") == 1
+    assert [path.name for path in status.models] == ["rife-v4.6"]
+
+
+def test_model_dirs_reuses_global_binary_cache(monkeypatch):
+    calls: list[str] = []
+
+    def fake_find(prefixes, _names, settings=None, base=None):
+        calls.append(prefixes[0])
+        return None, "missing"
+
+    monkeypatch.setattr(tools, "_find_binary", fake_find)
+    monkeypatch.setattr(tools, "_search_roots", lambda *_args, **_kwargs: [])
+
+    assert tools.rife_models() == []
+    assert tools.rife_models() == []
+    assert calls == ["rife"]
+
+
 def test_explicit_missing_setting_blocks_fallback(tmp_path):
     root = tmp_path / "tools"
     make_binary(root / "ffmpeg-7" / "bin" / "ffmpeg")

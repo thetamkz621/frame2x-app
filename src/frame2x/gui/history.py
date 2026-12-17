@@ -53,7 +53,7 @@ from ..core.pseudo import (
 )
 from ..core.registry import REGISTRY
 from ..core.run_log import format_run_log
-from . import node_text
+from . import node_text, theme
 from .formatting import format_bytes, format_timestamp
 from .icons import tinted_standard_icon
 from .layout import fit_dialog_to_screen
@@ -240,6 +240,7 @@ class RunLogDialog(QDialog):
         filters.addWidget(export)
         layout.addLayout(filters)
         self.text = QPlainTextEdit()
+        self.text.setFont(theme.editor_font())
         self.text.setReadOnly(True)
         layout.addWidget(self.text, 1)
         close = QPushButton(self.tr("关闭"))

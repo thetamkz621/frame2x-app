@@ -176,6 +176,7 @@ def test_window_builds_demo(app):
     try:
         assert len(window.canvas.node_items) == 5
         assert len(window.canvas.edge_items) == 5
+        assert window.log_view.font().families() == theme.editor_font().families()
         assert window.preview_panel.image.text() == "选择要预览的节点"
         assert window.canvas.graph.validate(window.registry) == []
         assert window.action_open_logs.text() == "打开日志目录"
@@ -185,6 +186,9 @@ def test_window_builds_demo(app):
         assert split_def.output_port("audio").optional is True
         encode_def = window.registry.require("encode_video")
         assert encode_def.input_port("audio").type == "audio"
+        split = next(n for n in window.canvas.graph.nodes.values() if n.type == "frame_extract")
+        template = window.canvas.node_items[split.id]._param_editors["template"]
+        assert template.font().families() == theme.editor_font().families()
         encode = next(n for n in window.canvas.graph.nodes.values() if n.type == "encode_video")
         encode_item = window.canvas.node_items[encode.id]
         video_layout = encode_item._section_layout["video"]
@@ -1578,17 +1582,21 @@ def test_breadcrumb_jumps_to_an_ancestor(app):
         graph.add_node("gOuter", node_id="a_inst")
         canvas = window.canvas
         canvas.set_graph(graph)
+        assert canvas.breadcrumb_label.textFormat() == Qt.TextFormat.PlainText
         assert canvas.enter_group("a_inst")
         assert canvas.enter_group("b_inst")
         assert window.canvas.breadcrumb_label.plain_text() == "根 / 外层 / 内层"
+        assert canvas.breadcrumb_label.textFormat() == Qt.TextFormat.RichText
 
         window.canvas.breadcrumb_label.linkActivated.emit("1")
         assert canvas.path == ("gOuter",)
         assert window.canvas.breadcrumb_label.plain_text() == "根 / 外层"
+        assert canvas.breadcrumb_label.textFormat() == Qt.TextFormat.RichText
 
         window.canvas.breadcrumb_label.linkActivated.emit("0")
         assert canvas.path == ()
         assert window.canvas.breadcrumb_label.plain_text() == "根"
+        assert canvas.breadcrumb_label.textFormat() == Qt.TextFormat.PlainText
     finally:
         close_window(window)
 

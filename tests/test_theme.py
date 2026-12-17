@@ -58,3 +58,19 @@ def test_legacy_theme_migrates_to_settings(app, tmp_path, monkeypatch):
 
     assert theme.saved_mode() == "light"
     assert SettingsStore(settings_path).load().ui.theme == "light"
+
+
+def test_stylesheet_omits_font_family_rules(app):
+    stylesheet = theme._stylesheet(theme._THEMES["dark"]["colors"])
+
+    assert "font-family:" not in stylesheet
+    assert "@mono_font" not in stylesheet
+
+
+def test_editor_font_uses_locale_ui_font_on_windows(app, monkeypatch):
+    monkeypatch.setattr(theme.sys, "platform", "win32")
+
+    font = theme.editor_font()
+
+    assert font.family() == QApplication.font().family()
+    assert font.pixelSize() == 12
