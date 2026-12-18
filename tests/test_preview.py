@@ -545,8 +545,113 @@ def test_preview_panel_video_controls_do_not_autoplay_and_release_on_switch(
 
         panel.show_message("done")
         assert backend.release_calls >= 1
+        assert panel.video_stack.currentWidget() is panel.video_fallback
+        assert backend.widget().isHidden()
     finally:
         panel.close()
+
+
+def test_video_to_video_switch_keeps_the_native_surface_stable(app, tmp_path):
+    from PySide6.QtWidgets import QWidget
+
+    class RecordingSurface(QWidget):
+        def __init__(self) -> None:
+            super().__init__()
+            self.shows = 0
+            self.hides = 0
+
+        def showEvent(self, event) -> None:
+            self.shows += 1
+            super().showEvent(event)
+
+        def hideEvent(self, event) -> None:
+            self.hides += 1
+            super().hideEvent(event)
+
+    first = tmp_path / "first.mp4"
+    second = tmp_path / "second.mp4"
+    first.write_bytes(b"first")
+    second.write_bytes(b"second")
+    backend = FakeVideoBackend()
+    surface = RecordingSurface()
+    backend._widget = surface
+    panel = PreviewPanel(video_backend=backend)
+    try:
+        panel.resize(320, 420)
+        panel.show()
+        app.processEvents()
+        panel.show_video_path("first", first, first.name)
+        app.processEvents()
+        shows = surface.shows
+        hides = surface.hides
+
+        panel.show_video_path("second", second, second.name)
+        app.processEvents()
+
+        assert panel.video_stack.currentWidget() is surface
+        assert surface.isVisible()
+        assert surface.shows == shows
+        assert surface.hides == hides
+    finally:
+        panel.close()
+
+
+def test_selection_changes_hide_video_surface_without_focus_cycle(
+    app, tmp_path
+):
+    video = tmp_path / "clip.mp4"
+    video.write_bytes(b"video")
+    image = make_png(tmp_path / "preview.png", "#336699")
+    window = MainWindow()
+    try:
+        window.show()
+        app.processEvents()
+        backend = FakeVideoBackend()
+        panel = window.preview_panel
+        panel._install_video_backend(backend)
+
+        graph = WorkflowGraph()
+        video_node = graph.add_node("video_source", node_id="video")
+        video_node.parameters = {"path": str(video)}
+        image_node = graph.add_node("image_input", node_id="image")
+        image_node.parameters = {"path": str(image)}
+        window.canvas.set_graph(graph)
+
+        window.canvas.node_items["video"].setSelected(True)
+        window.preview_controller.refresh()
+        assert wait_until(
+            app,
+            lambda: panel._kind == "video" and panel._video_loaded,
+        )
+        panel.video_play_button.click()
+        assert wait_until(app, lambda: panel._video_playing)
+
+        # Clearing selection used to switch only the outer stack.  The native
+        # QVideoWidget page stayed current inside video_stack and could remain
+        # as a black surface until a focus transition unmapped it.
+        window.canvas.scene().clearSelection()
+        app.processEvents()
+        assert panel.stack.currentWidget() is panel.image_page
+        assert panel.video_stack.currentWidget() is panel.video_fallback
+        assert backend.widget().isHidden()
+        assert not backend.widget().isVisible()
+        assert panel.image.text() == "选择要预览的节点"
+
+        window.canvas.node_items["image"].setSelected(True)
+        assert wait_until(app, lambda: panel._kind == "images")
+        assert panel.video_stack.currentWidget() is panel.video_fallback
+        assert backend.widget().isHidden()
+
+        window.canvas.node_items["image"].setSelected(False)
+        window.canvas.node_items["video"].setSelected(True)
+        assert wait_until(
+            app,
+            lambda: panel._kind == "video" and panel._video_loaded,
+        )
+        assert panel.video_stack.currentWidget() is backend.widget()
+        assert not backend.widget().isHidden()
+    finally:
+        close_window(window)
 
 
 def test_preview_panel_deactivation_releases_media_and_reloads(app, tmp_path):

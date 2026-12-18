@@ -978,7 +978,10 @@ class PreviewPanel(QWidget):
             self.show_message(self.tr("视频文件不存在或无法读取"))
             self.detail.setText(detail)
             return
-        self._release_video(clear_source=True)
+        # Keep the native video page in place while replacing its source;
+        # hiding and showing QVideoWidget in the same event turn can deadlock
+        # KWin/X11.  Only callers leaving the video page hide the surface.
+        self._release_video(clear_source=True, keep_surface=True)
         self._stop_gallery()
         self._kind = "video"
         self._paths = None
@@ -1387,9 +1390,18 @@ class PreviewPanel(QWidget):
             self.video_fallback.show_unavailable(message)
         self.video_stack.setCurrentWidget(self.video_fallback)
 
-    def _release_video(self, *, clear_source: bool) -> None:
+    def _restore_video_fallback_surface(self) -> None:
+        """Explicitly hide the native video surface, not only its outer page."""
+        if self.video_stack.currentWidget() is not self.video_fallback:
+            self.video_stack.setCurrentWidget(self.video_fallback)
+
+    def _release_video(
+        self, *, clear_source: bool, keep_surface: bool = False
+    ) -> None:
         backend = self.video_backend
         if backend is not None and (self._video_loaded or self._kind == "video"):
+            if clear_source and not keep_surface:
+                self._restore_video_fallback_surface()
             backend.release()
         self._video_loaded = False
         self._video_playing = False
@@ -1399,10 +1411,12 @@ class PreviewPanel(QWidget):
             self._video_path = None
             self._video_released = False
             self._kind = "" if self._kind == "video" else self._kind
+            if not keep_surface:
+                self._restore_video_fallback_surface()
         elif self._kind == "video":
             self._set_video_controls_enabled(False)
             self.video_fallback.show_paused()
-            self.video_stack.setCurrentWidget(self.video_fallback)
+            self._restore_video_fallback_surface()
 
     def release_media(self) -> None:
         """Release playback handles before files may be replaced or deleted."""

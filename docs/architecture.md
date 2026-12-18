@@ -347,7 +347,9 @@ MP4/MOV 输出且音轨编码不能直接复制时会提示
   图片/帧序列/视频输入由与执行器共用的纯参数解析器即时生成预览，不执行节点。
   Qt Multimedia 及其音频输出仅在用户首次点击播放时惰性加载，启动和仅浏览输入节点时
   不接触平台媒体后端；媒体组件不可用时显示统一的局部降级卡片。播放继续使用低开销的
-  QVideoWidget，并在 QStackedWidget 中只切换一次可见性。Linux 上同时存在 PipeWire socket
+  QVideoWidget，并在 QStackedWidget 中只切换一次可见性。离开视频预览前必须把内层视频栈
+  切回降级页，显式释放原生视频窗口；只隐藏外层页面可能让 QVideoWidget 的黑色原生表面在
+  X11 上残留到焦点变化。视频之间直接切换则保持同一原生页面，不重复隐藏和显示。Linux 上同时存在 PipeWire socket
   和可连接的 PulseAudio 兼容服务时，在首次加载 Qt Multimedia 前默认选择
   `QT_AUDIO_BACKEND=pulseaudio`（用户显式设置优先），避开 Qt 6.12 原生 PipeWire 音频后端
   在 KDE/VNC 会话中初始化 QAudioOutput 导致的整窗阻塞；纯 PulseAudio 或纯 PipeWire 环境
