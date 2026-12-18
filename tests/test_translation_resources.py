@@ -68,11 +68,82 @@ OBSOLETE_SOURCE = """<?xml version="1.0" encoding="utf-8"?>
 </TS>
 """
 
+CANONICAL_MERGE_SOURCE = """<?xml version="1.0" encoding="utf-8"?>
+<TS version="2.1" language="en_US">
+    <context>
+        <name>Demo</name>
+        <message>
+            <source>待更新</source>
+            <translation>Old</translation>
+        </message>
+        <message>
+            <source>待完成</source>
+            <translation type="unfinished">Old partial</translation>
+        </message>
+        <message>
+            <source>仍未完成</source>
+            <translation type="unfinished">Old pending</translation>
+        </message>
+        <message>
+            <source>空译文</source>
+            <translation></translation>
+        </message>
+    </context>
+</TS>
+"""
+
+LINGUIST_MERGE_SOURCE = """<?xml version="1.0" encoding="utf-8"?>
+<TS version="2.1" language="en_US">
+    <context>
+        <name>Demo</name>
+        <message>
+            <location filename="../demo.py" line="10"/>
+            <source>待更新</source>
+            <translation>Updated</translation>
+        </message>
+        <message>
+            <location filename="../demo.py" line="20"/>
+            <source>待完成</source>
+            <translation>Confirmed</translation>
+        </message>
+        <message>
+            <location filename="../demo.py" line="30"/>
+            <source>仍未完成</source>
+            <translation type="unfinished">New partial</translation>
+        </message>
+        <message>
+            <location filename="../demo.py" line="40"/>
+            <source>空译文</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <location filename="../demo.py" line="50"/>
+            <source>仅工作副本</source>
+            <translation>Ignored</translation>
+        </message>
+    </context>
+</TS>
+"""
+
 
 def test_no_unfinished_or_empty_translations():
     _translations, problems = tool.load_translations()
 
     assert problems == []
+
+
+def test_canonical_translations_have_no_source_locations():
+    assert tool.location_problems() == []
+
+
+def test_location_problems_detects_source_references(tmp_path):
+    path = tmp_path / "demo_en.ts"
+    path.write_text(CHANGED_SOURCE, encoding="utf-8")
+
+    problems = tool.location_problems(path)
+
+    assert len(problems) == 1
+    assert "1 个 <location>" in problems[0]
 
 
 def test_every_gui_message_is_in_the_table():
@@ -203,6 +274,28 @@ def test_unfinished_entry_reports_the_previous_wording(tmp_path):
     ]
 
 
+def test_unfinished_entry_uses_source_location_when_ts_has_none(tmp_path):
+    path = tmp_path / "demo_en.ts"
+    path.write_text(
+        CHANGED_SOURCE.replace(
+            '            <location filename="../demo.py" line="12"/>\n', ""
+        ),
+        encoding="utf-8",
+    )
+    sources = [
+        tool.SourceMessage("Demo", "输入视频", "src/frame2x/gui/demo.py", 12)
+    ]
+
+    _translations, problems = tool.load_translations(path, sources=sources)
+
+    assert problems == [
+        (
+            "未翻译: [Demo] '输入视频'，旧原文 '视频输入'，现有译文 'Video input'，"
+            "位置 src/frame2x/gui/demo.py:12"
+        )
+    ]
+
+
 def test_unfinished_entry_without_oldsource_points_at_a_vanished_entry(tmp_path):
     path = tmp_path / "demo_en.ts"
     path.write_text(REWORDED_WITHOUT_OLDSOURCE, encoding="utf-8")
@@ -215,6 +308,59 @@ def test_unfinished_entry_without_oldsource_points_at_a_vanished_entry(tmp_path)
             "位置 ../demo.py:12"
         )
     ]
+
+
+def test_merge_linguist_translations_imports_finished_entries_only(tmp_path):
+    target = tmp_path / "canonical.ts"
+    source = tmp_path / "linguist.ts"
+    target.write_text(CANONICAL_MERGE_SOURCE, encoding="utf-8")
+    source.write_text(LINGUIST_MERGE_SOURCE, encoding="utf-8")
+
+    changed = tool.merge_linguist_translations(source, target)
+
+    messages = {
+        (message.context, message.source): message
+        for message in tool.read_messages(target)
+    }
+    assert changed == 2
+    assert messages[("Demo", "待更新")].translation == "Updated"
+    assert messages[("Demo", "待更新")].status == "finished"
+    assert messages[("Demo", "待完成")].translation == "Confirmed"
+    assert messages[("Demo", "待完成")].status == "finished"
+    assert messages[("Demo", "仍未完成")].translation == "Old pending"
+    assert messages[("Demo", "仍未完成")].status == "unfinished"
+    assert messages[("Demo", "空译文")].translation == ""
+    assert messages[("Demo", "空译文")].status == "empty"
+    assert "仅工作副本" not in target.read_text(encoding="utf-8")
+    assert "<location" not in target.read_text(encoding="utf-8")
+
+
+def test_export_linguist_refuses_to_overwrite_the_canonical_file():
+    assert tool.export_linguist(tool.TS_PATH) is False
+
+
+def test_export_linguist_uses_requested_location_mode(tmp_path, monkeypatch):
+    calls = []
+
+    def fake_run_lupdate(path, locations):
+        calls.append((path, locations))
+        return True
+
+    monkeypatch.setattr(tool, "run_lupdate", fake_run_lupdate)
+    target = tmp_path / "frame2x_en.ts"
+
+    assert tool.export_linguist(target) is True
+    assert tool.export_linguist(target, relative_locations=True) is True
+
+    assert calls == [
+        (target.resolve(), "absolute"),
+        (target.resolve(), "relative"),
+    ]
+
+
+def test_relative_locations_requires_export():
+    with pytest.raises(SystemExit):
+        tool.main(["--relative-locations"])
 
 
 def test_obsolete_entries_are_reported(tmp_path):

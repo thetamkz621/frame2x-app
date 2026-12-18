@@ -7,6 +7,12 @@ Usage:
     python scripts/update_translations.py --check    # verify only, never writes
     python scripts/update_translations.py --no-compile
     python scripts/update_translations.py --prune  # also drop vanished entries
+    python scripts/update_translations.py --export-linguist PATH
+    python scripts/update_translations.py --import-linguist PATH
+
+The tracked .ts intentionally omits source locations so moving code does not
+create line-number churn. Use --export-linguist to create an ignored working
+copy with absolute (or --relative-locations) source references for Qt Linguist.
 
 The script keeps three things in sync:
 
@@ -25,6 +31,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import copy
 import difflib
 import json
 import re
@@ -33,7 +40,7 @@ import subprocess
 import sys
 import xml.etree.ElementTree as ET
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from html import unescape
 from importlib.util import find_spec
 from pathlib import Path
@@ -84,15 +91,21 @@ def gui_sources() -> list[Path]:
     return sorted(GUI_DIR.rglob("*.py"))
 
 
-def run_update() -> bool:
-    if sync_node_text():
-        print(f"已同步 {CATALOG_MODULE} 的 CATALOG")
+def run_lupdate(path: Path, locations: str) -> bool:
+    """Update one .ts file with lupdate using the requested location mode."""
     command = tool_command("lupdate")
     if command is None:
         print("未找到 pyside6-lupdate", file=sys.stderr)
         return False
     result = subprocess.run(
-        [*command, *(str(path) for path in gui_sources()), "-ts", str(TS_PATH)],
+        [
+            *command,
+            "-locations",
+            locations,
+            *(str(source) for source in gui_sources()),
+            "-ts",
+            str(path),
+        ],
         check=False,
         capture_output=True,
         text=True,
@@ -100,14 +113,40 @@ def run_update() -> bool:
     if result.returncode != 0:
         print(result.stdout + result.stderr, file=sys.stderr)
         return False
-    drop_empty_contexts()
     print(result.stdout.strip())
     return True
 
 
-def drop_empty_contexts() -> None:
+def run_update() -> bool:
+    if sync_node_text():
+        print(f"已同步 {CATALOG_MODULE} 的 CATALOG")
+    if not run_lupdate(TS_PATH, "none"):
+        return False
+    drop_empty_contexts()
+    return True
+
+
+def export_linguist(path: Path, *, relative_locations: bool = False) -> bool:
+    """Write a disposable Qt Linguist copy with source locations enabled."""
+    target = path.expanduser().resolve()
+    if target == TS_PATH.resolve():
+        print(
+            "不能覆盖规范翻译文件；请导出到 build/ 下的工作副本",
+            file=sys.stderr,
+        )
+        return False
+    if not TS_PATH.is_file():
+        print(f"未找到规范翻译文件: {TS_PATH}", file=sys.stderr)
+        return False
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(TS_PATH, target)
+    locations = "relative" if relative_locations else "absolute"
+    return run_lupdate(target, locations)
+
+
+def drop_empty_contexts(path: Path = TS_PATH) -> None:
     """lupdate also extracts module-level tr() calls into an unnamed context."""
-    tree = ET.parse(TS_PATH)
+    tree = ET.parse(path)
     root = tree.getroot()
     removed = 0
     for context in list(root.findall("context")):
@@ -116,7 +155,7 @@ def drop_empty_contexts() -> None:
             removed += 1
     if removed:
         ET.indent(tree, space="    ")
-        tree.write(TS_PATH, encoding="utf-8", xml_declaration=True)
+        tree.write(path, encoding="utf-8", xml_declaration=True)
         print(f"removed {removed} unnamed context(s)")
 
 
@@ -231,10 +270,17 @@ def read_messages(path: Path = TS_PATH) -> list[Message]:
     return messages
 
 
-def load_translations(path: Path = TS_PATH) -> tuple[dict[tuple[str, str], str], list[str]]:
+def load_translations(
+    path: Path = TS_PATH,
+    sources: list[SourceMessage] | None = None,
+) -> tuple[dict[tuple[str, str], str], list[str]]:
     """Return finished (context, source) translations plus problem messages."""
     messages = read_messages(path)
     vanished = [message for message in messages if message.status == "vanished"]
+    locations = {
+        (item.context, item.source): f"{item.path}:{item.line}"
+        for item in (sources or [])
+    }
     translations: dict[tuple[str, str], str] = {}
     problems: list[str] = []
     for message in messages:
@@ -243,9 +289,106 @@ def load_translations(path: Path = TS_PATH) -> tuple[dict[tuple[str, str], str],
         elif message.status == "finished":
             translations[(message.context, message.source)] = message.translation
         elif message.status != "vanished":
+            if not message.location:
+                fallback = locations.get((message.context, message.source))
+                if fallback:
+                    message = replace(message, location=fallback)
             previous = previous_wording(message, vanished)
             problems.append(f"未翻译: {describe(message, previous)}")
     return translations, problems
+
+
+def location_problems(path: Path = TS_PATH) -> list[str]:
+    """Tracked .ts files must not store line-dependent source locations."""
+    root = ET.parse(path).getroot()
+    count = len(root.findall(".//location"))
+    if not count:
+        return []
+    return [
+        (
+            f"规范 .ts 不应包含源码位置（发现 {count} 个 <location>）；"
+            "请运行 scripts/update_translations.py 更新；Qt Linguist 工作副本请使用 "
+            "--export-linguist"
+        )
+    ]
+
+
+def _translation_has_text(translation: ET.Element) -> bool:
+    if (translation.text or "").strip():
+        return True
+    return any(
+        (child.text or "").strip()
+        for child in translation
+        if child.tag == "numerusform"
+    )
+
+
+def _finished_translations(root: ET.Element) -> dict[tuple[str, str], ET.Element]:
+    """Collect finished translations from a Qt Linguist working copy."""
+    found: dict[tuple[str, str], ET.Element] = {}
+    for context in root.findall("context"):
+        name = (context.findtext("name") or "").strip()
+        for message in context.findall("message"):
+            translation = message.find("translation")
+            if translation is None:
+                continue
+            kind = translation.get("type", "")
+            if kind in {"unfinished", "vanished", "obsolete"}:
+                continue
+            if not _translation_has_text(translation):
+                continue
+            source = message.findtext("source") or ""
+            if name and source:
+                found[(name, source)] = translation
+    return found
+
+
+def _translation_snapshot(translation: ET.Element) -> tuple[object, ...]:
+    return (
+        tuple(sorted(translation.attrib.items())),
+        (translation.text or "").strip(),
+        tuple(
+            (
+                child.tag,
+                tuple(sorted(child.attrib.items())),
+                (child.text or "").strip(),
+            )
+            for child in translation
+        ),
+    )
+
+
+def merge_linguist_translations(source: Path, target: Path = TS_PATH) -> int:
+    """Merge finished translations from a Qt Linguist copy into the canonical .ts."""
+    incoming = _finished_translations(ET.parse(source).getroot())
+    parser = ET.XMLParser(target=ET.TreeBuilder(insert_comments=True))
+    tree = ET.parse(target, parser=parser)
+    root = tree.getroot()
+    changed = 0
+    for context in root.findall("context"):
+        name = (context.findtext("name") or "").strip()
+        for message in context.findall("message"):
+            source_text = message.findtext("source") or ""
+            translated = incoming.get((name, source_text))
+            if translated is None:
+                continue
+            current = message.find("translation")
+            if current is None:
+                current = ET.SubElement(message, "translation")
+            if _translation_snapshot(current) == _translation_snapshot(translated):
+                continue
+            current.attrib.clear()
+            current.attrib.update(translated.attrib)
+            current.text = translated.text
+            for child in list(current):
+                current.remove(child)
+            for child in translated:
+                current.append(copy.deepcopy(child))
+            changed += 1
+    if changed:
+        ET.indent(tree, space="    ")
+        tree.write(target, encoding="utf-8", xml_declaration=True)
+    return changed
 
 
 def _drop_ts_messages(text: str, wanted: set[tuple[str, str]]) -> str:
@@ -773,7 +916,8 @@ def node_text_problems(
 def verify() -> list[str]:
     messages = read_messages()
     sources = gui_messages()
-    translations, problems = load_translations()
+    translations, problems = load_translations(sources=sources)
+    problems += location_problems()
     problems += missing_gui_problems(messages, sources)
     problems += obsolete_problems(messages, sources)
     problems += core_problems()
@@ -790,10 +934,54 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="删除 .ts 中源码已删除或已废弃的条目",
     )
+    parser.add_argument(
+        "--export-linguist",
+        metavar="PATH",
+        help="导出含行号的 Qt Linguist 工作副本",
+    )
+    parser.add_argument(
+        "--import-linguist",
+        metavar="PATH",
+        help="合并 Qt Linguist 工作副本中的已完成译文",
+    )
+    parser.add_argument(
+        "--relative-locations",
+        action="store_true",
+        help="导出 Qt Linguist 工作副本时使用相对行号（默认绝对行号）",
+    )
     args = parser.parse_args(argv)
 
     if args.check and args.prune:
         parser.error("--prune 不能与 --check 一起使用")
+    if args.export_linguist and args.import_linguist:
+        parser.error("--export-linguist 和 --import-linguist 不能同时使用")
+    if args.relative_locations and not args.export_linguist:
+        parser.error("--relative-locations 只能与 --export-linguist 一起使用")
+    if args.export_linguist:
+        if args.check:
+            parser.error("--check 不能与 --export-linguist 一起使用")
+        if args.prune:
+            parser.error("--prune 不能与 --export-linguist 一起使用")
+        if not export_linguist(
+            Path(args.export_linguist),
+            relative_locations=args.relative_locations,
+        ):
+            return 1
+        print(f"已导出 Qt Linguist 工作副本: {args.export_linguist}")
+        return 0
+    if args.import_linguist:
+        if args.check:
+            parser.error("--check 不能与 --import-linguist 一起使用")
+        source = Path(args.import_linguist)
+        if not source.is_file():
+            print(f"未找到 Qt Linguist 工作副本: {source}", file=sys.stderr)
+            return 1
+        try:
+            merged = merge_linguist_translations(source)
+        except ET.ParseError as exc:
+            print(f"无法解析 Qt Linguist 工作副本: {exc}", file=sys.stderr)
+            return 1
+        print(f"已合并 {merged} 条已完成译文")
     if not args.check and not run_update():
         return 1
     if not args.check and args.prune:
