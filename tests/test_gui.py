@@ -2236,6 +2236,67 @@ def test_group_view_keeps_its_own_node_stack_order(app):
         close_window(window)
 
 
+def test_selected_edge_keeps_hue_and_has_no_native_selection_frame(
+    app, monkeypatch
+):
+    from PySide6.QtGui import QImage, QPainter
+    from PySide6.QtWidgets import QGraphicsPathItem, QStyleOptionGraphicsItem
+
+    from frame2x.gui.edge_item import EdgeItem
+
+    window = MainWindow()
+    try:
+        canvas = window.canvas
+        graph = WorkflowGraph()
+        graph.add_node("video_source", node_id="source", position=(0, 0))
+        graph.add_node("frame_extract", node_id="split", position=(500, 0))
+        graph.connect("source", "video", "split", "video", REGISTRY)
+        canvas.set_graph(graph)
+        app.processEvents()
+
+        edge = canvas.edge_items[0]
+        base = QColor(edge.pen().color())
+        assert base == QColor(theme.PORT_COLORS["video"])
+        assert edge.pen().widthF() == EdgeItem.ACTIVE_LINE_WIDTH
+        edge.setSelected(True)
+        selected = QColor(edge.pen().color())
+        assert edge.pen().style() == Qt.PenStyle.SolidLine
+        assert edge.pen().widthF() == EdgeItem.ACTIVE_LINE_WIDTH_SELECTED
+        assert abs(selected.hslHue() - base.hslHue()) <= 2
+        assert selected.lightness() > base.lightness()
+        assert selected.rgb() != QColor(theme.NODE_SELECTED).rgb()
+        halo = edge._selection_halo_pen()
+        assert halo.widthF() > edge.pen().widthF()
+        assert halo.color().alpha() > 0
+        assert abs(halo.color().hslHue() - base.hslHue()) <= 2
+
+        def reject_native_paint(*args, **kwargs):
+            raise AssertionError("selected edges must not paint a native frame")
+
+        monkeypatch.setattr(QGraphicsPathItem, "paint", reject_native_paint)
+        image = QImage(320, 200, QImage.Format.Format_ARGB32)
+        image.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(image)
+        try:
+            edge.paint(painter, QStyleOptionGraphicsItem())
+        finally:
+            painter.end()
+
+        theme.apply(app, "light")
+        canvas.refresh_theme()
+        app.processEvents()
+        light_edge = canvas.edge_items[0]
+        light_base = QColor(light_edge.pen().color())
+        light_edge.setSelected(True)
+        light_selected = QColor(light_edge.pen().color())
+        assert light_edge.pen().widthF() == EdgeItem.ACTIVE_LINE_WIDTH_SELECTED
+        assert abs(light_selected.hslHue() - light_base.hslHue()) <= 2
+        assert light_selected.lightness() < light_base.lightness()
+        assert light_selected.rgb() != QColor(theme.NODE_SELECTED).rgb()
+    finally:
+        close_window(window)
+
+
 def test_undo_node_move(app):
     window = MainWindow()
     try:

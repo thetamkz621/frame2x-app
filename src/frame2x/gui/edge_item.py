@@ -66,9 +66,13 @@ class EdgeItem(QGraphicsPathItem):
     STATE_ACTIVE = "active"
     STATE_INVALID = "invalid"
     STATE_INACTIVE = "inactive"
-    ERROR_LINE_WIDTH = 3.0
-    ERROR_LINE_WIDTH_HOVER = 3.6
-    ERROR_LINE_WIDTH_SELECTED = 3.8
+    ACTIVE_LINE_WIDTH = 2.4
+    ACTIVE_LINE_WIDTH_HOVER = 2.8
+    ACTIVE_LINE_WIDTH_SELECTED = 3.0
+    ERROR_LINE_WIDTH = 2.8
+    ERROR_LINE_WIDTH_HOVER = 3.2
+    ERROR_LINE_WIDTH_SELECTED = 3.4
+    SELECTION_HALO_WIDTH = 6.4
     ERROR_BADGE_RADIUS = 11.0
 
     def __init__(
@@ -114,6 +118,28 @@ class EdgeItem(QGraphicsPathItem):
             return QColor(theme.TEXT_MUTED)
         return QColor(self._color)
 
+    @staticmethod
+    def _contrast_variant(color: QColor, strength: int) -> QColor:
+        result = QColor(color)
+        if theme.current_mode() == "light":
+            return result.darker(strength)
+        return result.lighter(strength)
+
+    def _selection_halo_pen(self) -> QPen:
+        base = self._base_color()
+        if theme.current_mode() == "light":
+            color = QColor(self._contrast_variant(base, 112))
+            color.setAlpha(74)
+        else:
+            color = QColor(self._contrast_variant(base, 148))
+            color.setAlpha(88)
+        return QPen(
+            color,
+            self.SELECTION_HALO_WIDTH,
+            Qt.PenStyle.SolidLine,
+            Qt.PenCapStyle.RoundCap,
+        )
+
     def _apply_pen(self) -> None:
         base = self._base_color()
         style = (
@@ -122,29 +148,25 @@ class EdgeItem(QGraphicsPathItem):
             else Qt.PenStyle.DashLine
         )
         if self.isSelected():
-            color = (
-                QColor(theme.NODE_SELECTED)
-                if self._state == self.STATE_ACTIVE
-                else base.lighter(135)
-            )
+            color = self._contrast_variant(base, 135)
             width = (
                 self.ERROR_LINE_WIDTH_SELECTED
                 if self._state == self.STATE_INVALID
-                else 3.2
+                else self.ACTIVE_LINE_WIDTH_SELECTED
             )
         elif self._hover:
-            color = base.lighter(135)
+            color = self._contrast_variant(base, 120)
             width = (
                 self.ERROR_LINE_WIDTH_HOVER
                 if self._state == self.STATE_INVALID
-                else 3.0
+                else self.ACTIVE_LINE_WIDTH_HOVER
             )
         else:
             color = base
             width = (
                 self.ERROR_LINE_WIDTH
                 if self._state == self.STATE_INVALID
-                else 2.0
+                else self.ACTIVE_LINE_WIDTH
             )
         self.setPen(QPen(color, width, style, Qt.PenCapStyle.RoundCap))
 
@@ -209,14 +231,21 @@ class EdgeItem(QGraphicsPathItem):
         return path
 
     def paint(self, painter: QPainter, option, widget=None) -> None:
-        super().paint(painter, option, widget)
         if self.path().isEmpty():
-            return
-        if self._state == self.STATE_INVALID:
             return
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        if self.isSelected() and self._summary:
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        if self.isSelected() and self._state == self.STATE_ACTIVE:
+            painter.setPen(self._selection_halo_pen())
+            painter.drawPath(self.path())
+        painter.setPen(self.pen())
+        painter.drawPath(self.path())
+        if (
+            self._state != self.STATE_INVALID
+            and self.isSelected()
+            and self._summary
+        ):
             self._draw_label(painter)
         painter.restore()
 
