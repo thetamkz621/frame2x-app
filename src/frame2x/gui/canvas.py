@@ -62,7 +62,6 @@ from ..core.graph import (
     GroupEndpoint,
     NodeInstance,
     WorkflowGraph,
-    check_connection,
     new_group_id,
     new_node_id,
 )
@@ -94,7 +93,7 @@ from ..core.registry import (
 from . import node_text, theme
 from .breadcrumb import BreadcrumbLabel
 from .commands import GraphSnapshotCommand
-from .edge_item import EdgeItem, edge_path
+from .edge_item import EdgeBadgeOverlay, EdgeItem, edge_path
 from .node_item import NodeItem
 
 
@@ -125,6 +124,7 @@ class NodeCanvas(QGraphicsView):
         self.workspace = Path(workspace) if workspace is not None else Path.cwd()
         self.node_items: dict[str, NodeItem] = {}
         self.edge_items: list[EdgeItem] = []
+        self._badge_overlay: EdgeBadgeOverlay | None = None
         self.node_states: dict[str, tuple[str, str]] = {}
         self.node_progress: dict[str, float | None] = {}
         self.node_outputs: dict[str, dict] = {}
@@ -607,15 +607,12 @@ class NodeCanvas(QGraphicsView):
         node.parameters = defaults
         node.variant_parameters[interface_id] = dict(defaults)
 
-    def rebuild(
-        self,
-        *,
-        silent_inactive_nodes: frozenset[str] = frozenset(),
-    ) -> None:
+    def rebuild(self) -> None:
         self.close_active_popup()
         self.cancel_link(record=False)
         self.node_items.clear()
         self.edge_items.clear()
+        self._badge_overlay = None
         self._scene.clear()
         for node in self._graph.nodes.values():
             definition = self.definition_for_node(node)
@@ -630,7 +627,6 @@ class NodeCanvas(QGraphicsView):
             state = self.node_states.get(node.id)
             if state is not None:
                 item.set_status(state[0], state[1])
-            hidden = self.inactive_connection_count(node.id)
             if definition.missing:
                 item.set_status("missing", definition.description)
             elif node.type == PSEUDO_NODE_TYPE and state is None:
@@ -641,21 +637,6 @@ class NodeCanvas(QGraphicsView):
                     snapshot.validate_available(workspace=self.workspace)
                 except PseudoError as exc:
                     item.set_status("missing", str(exc))
-                else:
-                    if hidden and node.id not in silent_inactive_nodes:
-                        item.set_status(
-                            "idle",
-                            self.tr("已隐藏 {} 条不兼容连接").format(hidden),
-                        )
-            elif (
-                hidden
-                and state is None
-                and node.id not in silent_inactive_nodes
-            ):
-                item.set_status(
-                    "idle",
-                    self.tr("已隐藏 {} 条不兼容连接").format(hidden),
-                )
         self._rebuild_edges()
         self._boundary_signature = self._endpoint_signature()
 
@@ -682,22 +663,10 @@ class NodeCanvas(QGraphicsView):
             )
         return definition
 
-    def inactive_connection_count(self, node_id: str) -> int:
-        return sum(
-            1
-            for edge in self._graph.inactive_edges()
-            if edge.source_node == node_id or edge.target_node == node_id
-        )
-
-    def inactive_connection_diagnostics(self):
-        """Return reasons for every hidden edge in the current view."""
-        definitions = {
+    def _edge_definitions(self) -> dict[str, NodeDefinition]:
+        return {
             node_id: item.definition for node_id, item in self.node_items.items()
         }
-        return [
-            self._graph.edge_diagnostic(edge, self._registry, definitions)
-            for edge in self._graph.inactive_edges()
-        ]
 
     def restore_connection(self, edge_id: str) -> tuple[bool, str]:
         if not self._edit_allowed():
@@ -705,11 +674,8 @@ class NodeCanvas(QGraphicsView):
         edge = next((item for item in self._graph.edges if item.id == edge_id), None)
         if edge is None:
             return False, self.tr("连接不存在")
-        definitions = {
-            node_id: item.definition for node_id, item in self.node_items.items()
-        }
         diagnostic = self._graph.edge_diagnostic(
-            edge, self._registry, definitions
+            edge, self._registry, self._edge_definitions()
         )
         if not diagnostic.can_enable:
             return False, diagnostic.reason or self.tr("该连接当前不可恢复")
@@ -721,8 +687,15 @@ class NodeCanvas(QGraphicsView):
             for item in self._graph.edges
         ]
         self.rebuild()
-        self._push_edit(before, self.tr("恢复连接"))
+        self._push_edit(before, self.tr("启用连接"))
         return True, ""
+
+    def _enable_connection(self, edge_id: str) -> None:
+        ok, reason = self.restore_connection(edge_id)
+        if not ok:
+            self.status_message.emit(
+                reason or self.tr("该连接当前不可恢复"), "warning"
+            )
 
     def delete_connection(self, edge_id: str) -> bool:
         if not self._edit_allowed():
@@ -1273,22 +1246,23 @@ class NodeCanvas(QGraphicsView):
     ) -> str | None:
         if not self._edit_allowed():
             return
-        error = check_connection(
-            self._graph,
-            self._registry,
-            source_node,
-            source_port,
-            target_node,
-            target_port,
-            resolver=self.definition_for_node,
-        )
-        if error:
+        before = _before if _before is not None else self.snapshot()
+        try:
+            self._graph.connect(
+                source_node,
+                source_port,
+                target_node,
+                target_port,
+                registry=self._registry,
+                definitions=self._edge_definitions(),
+                resolver=self.definition_for_node,
+            )
+        except GraphError as exc:
+            error = str(exc)
             self.status_message.emit(error, "warning")
             # a rewire already removed the old edge before this attempt
             self._push_edit(_before, self.tr("断开连接"))
             return error
-        before = _before if _before is not None else self.snapshot()
-        self._graph.connect(source_node, source_port, target_node, target_port)
         self._rebuild_edges()
         self._push_edit(before, _text or self.tr("连接"))
         return None
@@ -1586,9 +1560,24 @@ class NodeCanvas(QGraphicsView):
 
         node.variant = variant
         self._activate_node_variant_parameters(node, definition)
-        for index, edge in enumerate(self._graph.edges):
-            if edge.id not in incident_ids:
-                continue
+        claimed_inputs = {
+            (edge.target_node, edge.target_port)
+            for edge in self._graph.edges
+            if edge.enabled and edge.id not in incident_ids
+        }
+        ordered_indices = sorted(
+            (
+                index
+                for index, edge in enumerate(self._graph.edges)
+                if edge.id in incident_ids
+            ),
+            key=lambda index: (
+                self._graph.edges[index].id not in active_ids,
+                self._graph.edges[index].id,
+            ),
+        )
+        for index in ordered_indices:
+            edge = self._graph.edges[index]
             source = self._graph.nodes.get(edge.source_node)
             target = self._graph.nodes.get(edge.target_node)
             if source is None or target is None:
@@ -1605,26 +1594,26 @@ class NodeCanvas(QGraphicsView):
                 if target_def is not None
                 else None
             )
-            valid = (
+            compatible = (
                 source_port is not None
                 and target_port is not None
-                and source_port.type == target_port.type
+                and (
+                    source_port.type == target_port.type
+                    or "any" in (source_port.type, target_port.type)
+                )
             )
-            restore = edge.id in active_ids or edge.variant == new_interface_id
-            if valid and restore:
+            restore = (
+                edge.id in active_ids
+                or edge.variant == new_interface_id
+                or edge.variant == ""
+            )
+            key = (edge.target_node, edge.target_port)
+            if compatible and restore and key not in claimed_inputs:
                 self._graph.edges[index] = replace(
                     edge, enabled=True, variant=""
                 )
-            elif not valid and edge.enabled:
-                self._graph.edges[index] = replace(
-                    edge, enabled=False, variant=old_interface_id
-                )
-
-        silent_nodes = {node_id}
-        for edge in self._graph.edges:
-            if edge.id in incident_ids:
-                silent_nodes.update((edge.source_node, edge.target_node))
-        self.rebuild(silent_inactive_nodes=frozenset(silent_nodes))
+                claimed_inputs.add(key)
+        self.rebuild()
         self._push_edit(before, self.tr("切换输入模式"))
         self.on_node_parameters_changed(node_id)
 
@@ -1648,14 +1637,11 @@ class NodeCanvas(QGraphicsView):
         if before is None:
             return
         self._commit_view()
-        dropped = prune_group_edges(self._root, self._registry) if self._root.groups else 0
+        if self._root.groups:
+            prune_group_edges(self._root, self._registry)
         after = self.snapshot()
         if after == before:
             return
-        if dropped:
-            self.status_message.emit(
-                self.tr("已隐藏 {} 条与组端口不兼容的连线").format(dropped), "warning"
-            )
         self.undo_stack.push(GraphSnapshotCommand(self, before, after, text, merge_key))
         if self._path and self._endpoint_signature() != self._boundary_signature:
             self._refresh_boundaries()
@@ -1841,26 +1827,62 @@ class NodeCanvas(QGraphicsView):
         self.graph_changed.emit()
 
     # ------------------------------------------------------------------ edges
+    def _edge_points(self, edge: Edge) -> tuple[QPointF, QPointF] | None:
+        source_item = self.node_items.get(edge.source_node)
+        target_item = self.node_items.get(edge.target_node)
+        if source_item is None or target_item is None:
+            return None
+        source_port = source_item.port_center(edge.source_port, False)
+        target_port = target_item.port_center(edge.target_port, True)
+        if source_port is None or target_port is None:
+            return None
+        return (
+            source_item.mapToScene(source_port),
+            target_item.mapToScene(target_port),
+        )
+
     def _rebuild_edges(self) -> None:
+        if self._badge_overlay is not None:
+            self._scene.removeItem(self._badge_overlay)
+            self._badge_overlay = None
         for item in self.edge_items:
             self._scene.removeItem(item)
         self.edge_items.clear()
-        for edge in self._graph.active_edges():
-            source_item = self.node_items.get(edge.source_node)
-            target_item = self.node_items.get(edge.target_node)
-            if source_item is None or target_item is None:
+        definitions = self._edge_definitions()
+        has_invalid = False
+        for edge in self._graph.edges:
+            points = self._edge_points(edge)
+            if points is None:
                 continue
-            start_port = source_item.port_center(edge.source_port, False)
-            end_port = target_item.port_center(edge.target_port, True)
-            if start_port is None or end_port is None:
-                continue
-            color = self._edge_color(edge)
-            item = EdgeItem(edge, color)
+            start, end = points
+            diagnostic = self._graph.edge_diagnostic(
+                edge, self._registry, definitions
+            )
+            if diagnostic.reason:
+                state = EdgeItem.STATE_INVALID
+                summary = diagnostic.summary or diagnostic.reason
+                has_invalid = True
+            elif not edge.enabled:
+                state = EdgeItem.STATE_INACTIVE
+                summary = diagnostic.summary or self.tr("连接当前未启用")
+            else:
+                state = EdgeItem.STATE_ACTIVE
+                summary = ""
+            item = EdgeItem(
+                edge,
+                self._edge_color(edge),
+                state=state,
+                summary=summary,
+            )
             self._scene.addItem(item)
-            start = source_item.mapToScene(start_port)
-            end = target_item.mapToScene(end_port)
             item.set_endpoints(start, end)
             self.edge_items.append(item)
+        if has_invalid:
+            overlay = EdgeBadgeOverlay(self)
+            self._scene.addItem(overlay)
+            self._badge_overlay = overlay
+            for item in self.edge_items:
+                item._badge_overlay = overlay
 
     def _edge_color(self, edge: Edge) -> str:
         node = self._graph.nodes.get(edge.source_node)
@@ -1878,14 +1900,13 @@ class NodeCanvas(QGraphicsView):
 
     def update_edges(self) -> None:
         for item in self.edge_items:
-            edge = item.edge
-            source_item = self.node_items.get(edge.source_node)
-            target_item = self.node_items.get(edge.target_node)
-            if source_item is None or target_item is None:
+            points = self._edge_points(item.edge)
+            if points is None:
                 continue
-            start = source_item.mapToScene(source_item.port_center(edge.source_port, False))
-            end = target_item.mapToScene(target_item.port_center(edge.target_port, True))
+            start, end = points
             item.set_endpoints(start, end)
+        if self._badge_overlay is not None:
+            self._badge_overlay.refresh()
 
     # ------------------------------------------------------------------- link
     @property
@@ -1897,22 +1918,39 @@ class NodeCanvas(QGraphicsView):
             return
         self.cancel_link()
         if is_input:
-            existing = next(
-                (
-                    edge
-                    for edge in self._graph.active_edges()
-                    if edge.target_node == item.node.id and edge.target_port == port_id
-                ),
-                None,
-            )
-            if existing is not None:
+            existing = [
+                edge
+                for edge in self._graph.edges
+                if edge.target_node == item.node.id and edge.target_port == port_id
+            ]
+            if existing:
                 self._link_before = self.snapshot()
-                self._graph.disconnect(existing)
+                for edge in existing:
+                    self._graph.disconnect(edge)
                 self._rebuild_edges()
-                self.on_graph_changed()
-                item = self.node_items.get(existing.source_node, item)
-                port_id = existing.source_port
+                source_item = None
+                source_port = ""
+                for edge in existing:
+                    candidate = self.node_items.get(edge.source_node)
+                    if candidate is None:
+                        continue
+                    if (
+                        candidate.definition.output_port(
+                            edge.source_port, candidate.node.variant
+                        )
+                        is not None
+                    ):
+                        source_item = candidate
+                        source_port = edge.source_port
+                        break
+                if source_item is None:
+                    self._push_edit(self._link_before, self.tr("断开连接"))
+                    self._link_before = None
+                    return
+                item = source_item
+                port_id = source_port
                 is_input = False
+                self.on_graph_changed()
         definition = item.definition
         port = (
             definition.input_port(port_id, item.node.variant)
@@ -1921,24 +1959,37 @@ class NodeCanvas(QGraphicsView):
         )
         if port is None:
             return
+        spec = DATA_TYPES.get(port.type)
+        color_key = spec.color_key if spec is not None else port.type
+        color = QColor(theme.PORT_COLORS.get(color_key, theme.NODE_SELECTED))
         self._link = {
             "item": item,
             "port": port_id,
             "is_input": is_input,
             "type": port.type,
+            "color": color,
         }
         start = item.mapToScene(item.port_center(port_id, is_input))
         self._link_start = start
         self._link_item = QGraphicsPathItem()
         self._link_item.setZValue(5.0)
-        spec = DATA_TYPES.get(port.type)
-        color_key = spec.color_key if spec is not None else port.type
-        color = QColor(theme.PORT_COLORS.get(color_key, theme.NODE_SELECTED))
-        pen = QPen(color, 2.0, Qt.PenStyle.DashLine)
-        self._link_item.setPen(pen)
         self._scene.addItem(self._link_item)
+        self._set_link_preview_pen(False)
         self._update_link_path(start)
         self.viewport().setCursor(Qt.CursorShape.CrossCursor)
+
+    def _set_link_preview_pen(self, incompatible: bool) -> None:
+        if self._link_item is None or self._link is None:
+            return
+        color = QColor(theme.ERROR) if incompatible else self._link["color"]
+        self._link_item.setPen(
+            QPen(
+                color,
+                2.0,
+                Qt.PenStyle.DashLine,
+                Qt.PenCapStyle.RoundCap,
+            )
+        )
 
     def _update_link_path(self, end: QPointF) -> None:
         if self._link_item is None:
@@ -1952,10 +2003,12 @@ class NodeCanvas(QGraphicsView):
             return
         target = self._find_port(scene_pos)
         if target is None:
+            self._set_link_preview_pen(False)
             self._update_link_path(scene_pos)
             return
         item, port_id, is_input = target
         if is_input == self._link["is_input"]:
+            self._set_link_preview_pen(False)
             self._update_link_path(scene_pos)
             return
         definition = item.definition
@@ -1964,13 +2017,20 @@ class NodeCanvas(QGraphicsView):
             if is_input
             else definition.output_port(port_id, item.node.variant)
         )
-        if port is None or port.type != self._link["type"]:
+        if port is None:
+            self._set_link_preview_pen(False)
             self._update_link_path(scene_pos)
             return
+        incompatible = (
+            port.type != self._link["type"]
+            and "any" not in (port.type, self._link["type"])
+        )
+        self._set_link_preview_pen(incompatible)
         center = item.port_center(port_id, is_input)
         if center is not None:
             self._update_link_path(item.mapToScene(center))
-        self.status_message.emit(self.tr("松开以连接"), "info")
+        if not incompatible:
+            self.status_message.emit(self.tr("松开以连接"), "info")
 
     def _find_port(self, scene_pos: QPointF) -> tuple[NodeItem, str, bool] | None:
         best: tuple[NodeItem, str, bool] | None = None
@@ -2460,12 +2520,25 @@ class NodeCanvas(QGraphicsView):
             if self._run_locked:
                 event.accept()
                 return
-            menu = QMenu(self)
-            action = menu.addAction(self.tr("删除连线"))
-            action.triggered.connect(lambda: self._delete_edge(item.edge))
-            menu.exec(event.globalPos())
+            self._build_edge_menu(item).exec(event.globalPos())
             return
         self._build_blank_menu().exec(event.globalPos())
+
+    def _build_edge_menu(self, item: EdgeItem) -> QMenu:
+        menu = QMenu(self)
+        diagnostic = self._graph.edge_diagnostic(
+            item.edge, self._registry, self._edge_definitions()
+        )
+        if not item.edge.enabled and diagnostic.can_enable:
+            enable_action = menu.addAction(self.tr("启用连接"))
+            enable_action.triggered.connect(
+                lambda _checked=False, edge_id=item.edge.id: self._enable_connection(
+                    edge_id
+                )
+            )
+        action = menu.addAction(self.tr("删除连线"))
+        action.triggered.connect(lambda: self._delete_edge(item.edge))
+        return menu
 
     def _delete_edge(self, edge: Edge) -> None:
         if not self._edit_allowed():

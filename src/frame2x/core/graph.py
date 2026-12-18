@@ -11,7 +11,7 @@ import hashlib
 import json
 import uuid
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -252,11 +252,12 @@ class Edge:
 
 @dataclass(frozen=True)
 class ConnectionDiagnostic:
-    """Why an edge is inactive and whether it can be enabled safely."""
+    """Why an edge is invalid or inactive and whether it can be enabled safely."""
 
     edge: Edge
     reason: str
     can_enable: bool
+    summary: str = ""
 
 
 @dataclass(frozen=True)
@@ -371,21 +372,29 @@ class WorkflowGraph:
         registry,
         definitions: dict[str, NodeDefinition] | None = None,
     ) -> ConnectionDiagnostic:
-        """Explain an edge without mutating the graph.
+        """Explain an edge's compatibility without mutating the graph.
 
         The optional *definitions* mapping lets editors resolve group endpoint
-        sentinels using their own display rules.
+        sentinels using their own display rules. ``summary`` is the compact
+        reason suitable for an edge badge/tooltip; ``reason`` is the detailed
+        validation message.
         """
         override = definitions or {}
         source = self.nodes.get(edge.source_node)
         target = self.nodes.get(edge.target_node)
         if source is None and edge.source_node not in override:
             return ConnectionDiagnostic(
-                edge, tr("连接引用了不存在的源节点"), False
+                edge,
+                tr("连接引用了不存在的源节点"),
+                False,
+                tr("源节点不存在"),
             )
         if target is None and edge.target_node not in override:
             return ConnectionDiagnostic(
-                edge, tr("连接引用了不存在的目标节点"), False
+                edge,
+                tr("连接引用了不存在的目标节点"),
+                False,
+                tr("目标节点不存在"),
             )
         source_def = override.get(edge.source_node)
         if source_def is None and source is not None:
@@ -397,17 +406,19 @@ class WorkflowGraph:
             target_def = self.definition_for(
                 target.type, registry, target.definition_version, node=target
             )
-        if source_def is None:
+        if source_def is None or getattr(source_def, "missing", False):
             return ConnectionDiagnostic(
                 edge,
                 tr("源节点定义不可用: {}", source.type if source else edge.source_node),
                 False,
+                tr("节点定义缺失"),
             )
-        if target_def is None:
+        if target_def is None or getattr(target_def, "missing", False):
             return ConnectionDiagnostic(
                 edge,
                 tr("目标节点定义不可用: {}", target.type if target else edge.target_node),
                 False,
+                tr("节点定义缺失"),
             )
         source_port = source_def.output_port(
             edge.source_port, source.variant if source else ""
@@ -420,14 +431,19 @@ class WorkflowGraph:
                 edge,
                 tr("{}: 不存在的输出端口 {}", tr(source_def.label), edge.source_port),
                 False,
+                tr("输出端口不存在"),
             )
         if target_port is None:
             return ConnectionDiagnostic(
                 edge,
                 tr("{}: 不存在的输入端口 {}", tr(target_def.label), edge.target_port),
                 False,
+                tr("输入端口不存在"),
             )
-        if source_port.type != target_port.type:
+        if source_port.type != target_port.type and "any" not in (
+            source_port.type,
+            target_port.type,
+        ):
             return ConnectionDiagnostic(
                 edge,
                 tr(
@@ -438,6 +454,7 @@ class WorkflowGraph:
                     target_port.type,
                 ),
                 False,
+                tr("端口类型不匹配"),
             )
         if not edge.enabled and any(
             other.id != edge.id
@@ -450,8 +467,14 @@ class WorkflowGraph:
                 edge,
                 tr("目标输入端口已有活动连接: {}.{}", edge.target_node, edge.target_port),
                 False,
+                tr("输入端口已被占用"),
             )
-        return ConnectionDiagnostic(edge, "", True)
+        return ConnectionDiagnostic(
+            edge,
+            "",
+            True,
+            "" if edge.enabled else tr("连接当前未启用"),
+        )
 
     def digest(self) -> str:
         """Stable digest of execution-relevant graph content."""
@@ -508,27 +531,47 @@ class WorkflowGraph:
         target_node: str,
         target_port: str,
         registry=None,
+        *,
+        definitions: dict[str, NodeDefinition] | None = None,
+        resolver=None,
     ) -> Edge:
+        """Add a connection, retaining type-incompatible edges as inactive.
+
+        Structural problems still raise :class:`GraphError`. Type mismatch is
+        a diagnostic state: the edge is retained with ``enabled=False`` so the
+        editor can show it, while execution keeps using active edges only.
+        """
         if registry is not None:
-            error = check_connection(self, registry, source_node, source_port, target_node, target_port)
+            error = check_connection(
+                self,
+                registry,
+                source_node,
+                source_port,
+                target_node,
+                target_port,
+                resolver=resolver,
+            )
             if error:
                 raise GraphError(error)
         elif source_node not in self.nodes or target_node not in self.nodes:
             raise GraphError(tr("连接引用了不存在的节点"))
-        # One active edge per input port. Disabled edges are retained so a mode
-        # switch can restore them later.
+        candidate = Edge(source_node, source_port, target_node, target_port)
+        compatible = True
+        if registry is not None:
+            diagnostic = self.edge_diagnostic(candidate, registry, definitions)
+            compatible = not diagnostic.reason
+            if not compatible:
+                candidate = replace(candidate, enabled=False)
+        # Like ordinary connections, an input port has one connection record.
+        # A new edge replaces the previous one even when the new edge is
+        # incompatible; variant-specific ports retain their own records.
         self.edges = [
             e
             for e in self.edges
-            if not (
-                e.enabled
-                and e.target_node == target_node
-                and e.target_port == target_port
-            )
+            if not (e.target_node == target_node and e.target_port == target_port)
         ]
-        edge = Edge(source_node, source_port, target_node, target_port)
-        self.edges.append(edge)
-        return edge
+        self.edges.append(candidate)
+        return candidate
 
     def disconnect(self, edge: Edge) -> None:
         if edge in self.edges:
@@ -580,7 +623,7 @@ class WorkflowGraph:
             if current in seen:
                 continue
             seen.add(current)
-            for edge in self.active_edges():
+            for edge in self.edges:
                 if edge.source_node == current:
                     stack.append(edge.target_node)
         return False
@@ -1000,10 +1043,13 @@ def check_connection(
     target_port: str,
     resolver=None,
 ) -> str | None:
-    """Return an error message when a connection is not allowed.
+    """Return a structural error when a connection cannot be stored.
 
-    resolver lets the canvas supply an instance-aware definition for dynamic and
-    editor-only nodes such as Pseudo sources and group input/output boundaries.
+    Type compatibility is intentionally not a blocker: mismatched edges are
+    retained as inactive edges and explained by :meth:`edge_diagnostic`.
+    Resolver lets the canvas supply an instance-aware definition for dynamic
+    and editor-only nodes such as Pseudo sources and group input/output
+    boundaries.
     """
     source = graph.nodes.get(source_node)
     target = graph.nodes.get(target_node)
@@ -1029,8 +1075,6 @@ def check_connection(
         return tr("不存在的输出端口: {}", source_port)
     if in_port is None:
         return tr("不存在的输入端口: {}", target_port)
-    if out_port.type != in_port.type and "any" not in (out_port.type, in_port.type):
-        return tr("端口类型不匹配: {} → {}", out_port.type, in_port.type)
     if graph.would_create_cycle(source_node, target_node):
         return tr("连接会形成循环")
     return None

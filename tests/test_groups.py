@@ -330,6 +330,12 @@ def test_retyped_endpoint_drops_incompatible_outer_edges():
     assert len(graph.edges) == 1
     assert not graph.edges[0].enabled
 
+    graph.groups["g1"] = replace(
+        graph.groups["g1"], nodes=(NodeInstance("n1", "task"),)
+    )
+    assert prune_group_edges(graph, make_registry()) == 0
+    assert graph.edges[0].enabled
+
 
 def test_scheduler_executes_a_group(tmp_path):
     calls: list[str] = []

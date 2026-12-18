@@ -57,7 +57,6 @@ from ..core.settings import Settings, SettingsError, SettingsStore, workspace_pa
 from ..paths import default_workspace, ensure_workspace, logs_dir
 from . import node_text, theme
 from .canvas import NodeCanvas
-from .connections_dialog import ConnectionsDialog
 from .elided_label import ElidedLabel
 from .history import HistoryDialog
 from .notices import NoticeStack, Toast
@@ -497,10 +496,6 @@ class MainWindow(QMainWindow):
         self.action_reset_failed.setEnabled(False)
         self.action_reset_selected.setEnabled(False)
         self.action_history = self._action(self.tr("执行历史…"), self.show_history)
-        self.action_connections = self._action(
-            self.tr("隐藏连接…"), self.show_connections
-        )
-
         self.action_back = self._action(
             self.tr("退出节点组"), self.canvas.exit_group, "Alt+Up"
         )
@@ -541,7 +536,6 @@ class MainWindow(QMainWindow):
         self.theme_group.addAction(self.action_theme_dark)
         self.theme_group.addAction(self.action_theme_light)
         self._sync_theme_actions()
-        self._update_connection_action()
         self._update_edit_actions()
 
     def _sync_theme_actions(self) -> None:
@@ -587,7 +581,6 @@ class MainWindow(QMainWindow):
         edit_menu.addAction(self.action_paste)
         edit_menu.addSeparator()
         edit_menu.addAction(self.action_delete_selected)
-        edit_menu.addAction(self.action_connections)
         edit_menu.addSeparator()
         layout_menu = edit_menu.addMenu(self.tr("对齐与分布"))
         layout_menu.addAction(self.action_align_left)
@@ -778,7 +771,6 @@ class MainWindow(QMainWindow):
     def _on_context_changed(self, breadcrumb: str) -> None:
         self._update_hint()
         self.action_back.setEnabled(bool(self.canvas.path))
-        self._update_connection_action()
         self._update_failure_actions()
         self._update_edit_actions()
         self._update_preview()
@@ -1020,9 +1012,6 @@ class MainWindow(QMainWindow):
         self.action_group_ungroup.setEnabled(editable)
         self.action_group_export.setEnabled(editable)
         self.action_group_import.setEnabled(editable)
-        self.action_connections.setEnabled(
-            editable and bool(self.canvas.inactive_connection_diagnostics())
-        )
         self.action_history.setEnabled(editable)
         self.action_pin_manager.setEnabled(editable)
         self.action_cleanup.setEnabled(editable)
@@ -1045,7 +1034,6 @@ class MainWindow(QMainWindow):
             self.action_paste.setEnabled(False)
         else:
             self._update_edit_actions()
-            self._update_connection_action()
             self._update_failure_actions()
 
     def create_group(self) -> None:
@@ -1397,7 +1385,6 @@ class MainWindow(QMainWindow):
         self._current_path = None
         self.canvas.set_graph(graph)
         self._sync_pseudo_pins()
-        self._update_connection_action()
         self._clear_failure_tracking()
         self._update_preview()
         self._dirty = True
@@ -1407,25 +1394,6 @@ class MainWindow(QMainWindow):
             self.tr("已从运行 {} 恢复工作流副本").format(run.run_id),
         )
         self._show_hint(self.tr("已恢复历史工作流，尚未运行"), "success")
-
-    def _update_connection_action(self) -> None:
-        if not hasattr(self, "action_connections"):
-            return
-        count = len(self.canvas.inactive_connection_diagnostics())
-        self.action_connections.setText(
-            self.tr("隐藏连接… ({})").format(count)
-            if count
-            else self.tr("隐藏连接…")
-        )
-        self.action_connections.setEnabled(bool(count) and not self._running)
-
-    def show_connections(self) -> None:
-        if self._running:
-            self._show_hint(self.tr("运行期间不能管理连接"), "warning")
-            return
-        ConnectionsDialog(self.canvas, self).exec()
-        self._update_connection_action()
-        self.canvas.rebuild()
 
     def _on_run_finished(self, payload: dict) -> None:
         self._running = False
@@ -1728,7 +1696,6 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------------ files
     def _on_graph_changed(self) -> None:
-        self._update_connection_action()
         self._update_edit_actions()
         self._update_preview(delay_source=True)
         if not self._dirty:
@@ -1762,7 +1729,6 @@ class MainWindow(QMainWindow):
         self._current_path = None
         self.canvas.set_graph(WorkflowGraph())
         self._sync_pseudo_pins()
-        self._update_connection_action()
         self._clear_failure_tracking()
         self._update_preview()
         self._dirty = False
@@ -1790,7 +1756,6 @@ class MainWindow(QMainWindow):
         self._current_path = Path(filename)
         self.canvas.set_graph(graph)
         self._sync_pseudo_pins()
-        self._update_connection_action()
         self._clear_failure_tracking()
         self._update_preview()
         self._dirty = False
@@ -1897,7 +1862,6 @@ class MainWindow(QMainWindow):
             self._current_path = path
             self.canvas.set_graph(graph)
             self._sync_pseudo_pins()
-            self._update_connection_action()
             self._clear_failure_tracking()
             self._update_preview()
             self._dirty = False
@@ -1961,7 +1925,6 @@ class MainWindow(QMainWindow):
         self._current_path = None
         self.canvas.set_graph(demo_graph())
         self._sync_pseudo_pins()
-        self._update_connection_action()
         self._clear_failure_tracking()
         self._update_preview()
         self._dirty = False

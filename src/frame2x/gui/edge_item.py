@@ -2,8 +2,16 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QPointF, Qt
-from PySide6.QtGui import QColor, QPainterPath, QPainterPathStroker, QPen
+from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtGui import (
+    QColor,
+    QFont,
+    QFontMetrics,
+    QPainter,
+    QPainterPath,
+    QPainterPathStroker,
+    QPen,
+)
 from PySide6.QtWidgets import QGraphicsItem, QGraphicsPathItem
 
 from . import theme
@@ -55,32 +63,207 @@ def edge_path(
 
 
 class EdgeItem(QGraphicsPathItem):
-    def __init__(self, edge, color: str) -> None:
+    STATE_ACTIVE = "active"
+    STATE_INVALID = "invalid"
+    STATE_INACTIVE = "inactive"
+    ERROR_LINE_WIDTH = 3.0
+    ERROR_LINE_WIDTH_HOVER = 3.6
+    ERROR_LINE_WIDTH_SELECTED = 3.8
+    ERROR_BADGE_RADIUS = 11.0
+
+    def __init__(
+        self,
+        edge,
+        color: str,
+        *,
+        state: str = STATE_ACTIVE,
+        summary: str = "",
+    ) -> None:
         super().__init__()
+        if state not in {
+            self.STATE_ACTIVE,
+            self.STATE_INVALID,
+            self.STATE_INACTIVE,
+        }:
+            raise ValueError(f"unknown edge state: {state}")
         self.edge = edge
         self._color = QColor(color)
+        self._state = state
+        self._summary = summary
+        self._badge_overlay = None
         self.setZValue(-1.0)
         self.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIsSelectable, True)
         self.setAcceptHoverEvents(True)
         self._hover = False
+        if summary and state != self.STATE_ACTIVE:
+            self.setToolTip(summary)
         self._apply_pen()
 
+    @property
+    def state(self) -> str:
+        return self._state
+
+    @property
+    def summary(self) -> str:
+        return self._summary
+
+    def _base_color(self) -> QColor:
+        if self._state == self.STATE_INVALID:
+            return QColor(theme.ERROR)
+        if self._state == self.STATE_INACTIVE:
+            return QColor(theme.TEXT_MUTED)
+        return QColor(self._color)
+
     def _apply_pen(self) -> None:
+        base = self._base_color()
+        style = (
+            Qt.PenStyle.SolidLine
+            if self._state == self.STATE_ACTIVE
+            else Qt.PenStyle.DashLine
+        )
         if self.isSelected():
-            color = QColor(theme.NODE_SELECTED)
-            width = 3.2
+            color = (
+                QColor(theme.NODE_SELECTED)
+                if self._state == self.STATE_ACTIVE
+                else base.lighter(135)
+            )
+            width = (
+                self.ERROR_LINE_WIDTH_SELECTED
+                if self._state == self.STATE_INVALID
+                else 3.2
+            )
         elif self._hover:
-            color = self._color.lighter(135)
-            width = 3.0
+            color = base.lighter(135)
+            width = (
+                self.ERROR_LINE_WIDTH_HOVER
+                if self._state == self.STATE_INVALID
+                else 3.0
+            )
         else:
-            color = self._color
-            width = 2.0
-        self.setPen(QPen(color, width, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            color = base
+            width = (
+                self.ERROR_LINE_WIDTH
+                if self._state == self.STATE_INVALID
+                else 2.0
+            )
+        self.setPen(QPen(color, width, style, Qt.PenCapStyle.RoundCap))
+
+    def _badge_center(self) -> QPointF:
+        if self.path().isEmpty():
+            return QPointF()
+        return self.path().pointAtPercent(0.5)
+
+    def _refresh_badge_overlay(self) -> None:
+        overlay = self._badge_overlay
+        if overlay is None:
+            return
+        try:
+            overlay.update()
+        except RuntimeError:
+            self._badge_overlay = None
+
+    def _label_font(self) -> QFont:
+        font = QFont()
+        font.setPointSizeF(8.5)
+        return font
+
+    def _label_rect(self) -> QRectF:
+        metrics = QFontMetrics(self._label_font())
+        width = min(220.0, float(metrics.horizontalAdvance(self._summary) + 16))
+        height = float(metrics.height() + 8)
+        center = self._badge_center()
+        return QRectF(
+            center.x() - width / 2.0,
+            center.y() - height - (self.ERROR_BADGE_RADIUS + 6.0),
+            width,
+            height,
+        )
+
+    def boundingRect(self) -> QRectF:
+        rect = super().boundingRect()
+        if self._state == self.STATE_INVALID and not self.path().isEmpty():
+            center = self._badge_center()
+            margin = self.ERROR_BADGE_RADIUS + 2.5
+            rect = rect.united(
+                QRectF(
+                    center.x() - margin,
+                    center.y() - margin,
+                    margin * 2.0,
+                    margin * 2.0,
+                )
+            )
+        if self.isSelected() and self._summary:
+            rect = rect.united(self._label_rect())
+        return rect.adjusted(-2.0, -2.0, 2.0, 2.0)
 
     def shape(self) -> QPainterPath:
         stroker = QPainterPathStroker()
         stroker.setWidth(14.0)
-        return stroker.createStroke(self.path())
+        path = stroker.createStroke(self.path())
+        if self._state == self.STATE_INVALID and not self.path().isEmpty():
+            center = self._badge_center()
+            radius = self.ERROR_BADGE_RADIUS + 1.5
+            path.addEllipse(center, radius, radius)
+        if self.isSelected() and self._summary:
+            path.addRect(self._label_rect())
+        return path
+
+    def paint(self, painter: QPainter, option, widget=None) -> None:
+        super().paint(painter, option, widget)
+        if self.path().isEmpty():
+            return
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        if self.isSelected() and self._summary:
+            self._draw_label(painter)
+        painter.restore()
+
+    def draw_badge(self, painter: QPainter) -> None:
+        center = self._badge_center()
+        color = QColor(theme.ERROR)
+        if self.isSelected() or self._hover:
+            color = color.lighter(125)
+        radius = self.ERROR_BADGE_RADIUS
+        painter.setPen(QPen(QColor(theme.BACKGROUND), 1.8))
+        painter.setBrush(color)
+        painter.drawEllipse(center, radius, radius)
+        font = QFont()
+        font.setBold(True)
+        font.setPixelSize(14)
+        painter.setFont(font)
+        painter.setPen(QColor("#ffffff"))
+        text_radius = radius - 1.0
+        painter.drawText(
+            QRectF(
+                center.x() - text_radius,
+                center.y() - text_radius,
+                text_radius * 2.0,
+                text_radius * 2.0,
+            ),
+            Qt.AlignmentFlag.AlignCenter,
+            "!",
+        )
+
+    def _draw_label(self, painter: QPainter) -> None:
+        rect = self._label_rect()
+        border = (
+            theme.ERROR if self._state == self.STATE_INVALID else theme.BORDER
+        )
+        painter.setPen(QPen(QColor(border), 1.0))
+        painter.setBrush(QColor(theme.TOOLTIP_BG))
+        painter.drawRoundedRect(rect, 4.0, 4.0)
+        painter.setFont(self._label_font())
+        painter.setPen(QColor(theme.TEXT))
+        text = QFontMetrics(self._label_font()).elidedText(
+            self._summary,
+            Qt.TextElideMode.ElideRight,
+            int(rect.width() - 16.0),
+        )
+        painter.drawText(
+            rect.adjusted(8.0, 0.0, -8.0, 0.0),
+            Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+            text,
+        )
 
     def set_endpoints(self, start: QPointF, end: QPointF) -> None:
         self.setPath(edge_path(start, end))
@@ -88,14 +271,68 @@ class EdgeItem(QGraphicsPathItem):
     def hoverEnterEvent(self, event) -> None:
         self._hover = True
         self._apply_pen()
+        self._refresh_badge_overlay()
+        self.update()
         super().hoverEnterEvent(event)
 
     def hoverLeaveEvent(self, event) -> None:
         self._hover = False
         self._apply_pen()
+        self._refresh_badge_overlay()
+        self.update()
         super().hoverLeaveEvent(event)
 
     def itemChange(self, change, value):
         if change == QGraphicsItem.GraphicsItemChange.ItemSelectedHasChanged:
+            self.prepareGeometryChange()
             self._apply_pen()
+            self._refresh_badge_overlay()
+            self.update()
         return super().itemChange(change, value)
+
+
+
+class EdgeBadgeOverlay(QGraphicsItem):
+    """Draw invalid-edge badges above nodes but below raised node popups."""
+
+    Z_BADGE = 2.5
+
+    def __init__(self, canvas) -> None:
+        super().__init__()
+        self.canvas = canvas
+        self.setZValue(self.Z_BADGE)
+        self.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
+        self.setAcceptHoverEvents(False)
+
+    def _invalid_edges(self):
+        return [
+            item
+            for item in self.canvas.edge_items
+            if item.state == EdgeItem.STATE_INVALID and not item.path().isEmpty()
+        ]
+
+    def boundingRect(self) -> QRectF:
+        rect = QRectF()
+        margin = EdgeItem.ERROR_BADGE_RADIUS + 3.5
+        for item in self._invalid_edges():
+            center = item._badge_center()
+            rect = rect.united(
+                QRectF(
+                    center.x() - margin,
+                    center.y() - margin,
+                    margin * 2.0,
+                    margin * 2.0,
+                )
+            )
+        return rect
+
+    def paint(self, painter: QPainter, option, widget=None) -> None:
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        for item in self._invalid_edges():
+            item.draw_badge(painter)
+        painter.restore()
+
+    def refresh(self) -> None:
+        self.prepareGeometryChange()
+        self.update()

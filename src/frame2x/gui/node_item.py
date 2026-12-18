@@ -788,7 +788,7 @@ class NodeItem(QGraphicsObject):
         graph = getattr(self.canvas, "graph", None)
         if graph is None:
             return set()
-        return {edge.target_port for edge in graph.edges if edge.target_node == self.node.id}
+        return set(graph.incoming(self.node.id))
 
     def _prefill_template(self) -> None:
         builder = self.definition.template_builder

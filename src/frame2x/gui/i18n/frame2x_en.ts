@@ -13,61 +13,6 @@
     </message>
 </context>
 <context>
-    <name>ConnectionsDialog</name>
-    <message>
-        <source>隐藏连接</source>
-        <translation>Hidden connections</translation>
-    </message>
-    <message>
-        <source>源</source>
-        <translation>Source</translation>
-    </message>
-    <message>
-        <source>目标</source>
-        <translation>Target</translation>
-    </message>
-    <message>
-        <source>原因</source>
-        <translation>Reason</translation>
-    </message>
-    <message>
-        <source>可恢复</source>
-        <translation>Can restore</translation>
-    </message>
-    <message>
-        <source>恢复连接</source>
-        <translation>Restore connection</translation>
-    </message>
-    <message>
-        <source>删除连接</source>
-        <translation>Delete connection</translation>
-    </message>
-    <message>
-        <source>当前输入模式不可用</source>
-        <translation>Unavailable in the current input mode</translation>
-    </message>
-    <message>
-        <source>是</source>
-        <translation>Yes</translation>
-    </message>
-    <message>
-        <source>否</source>
-        <translation>No</translation>
-    </message>
-    <message>
-        <source>共 {} 条隐藏连接；恢复前会再次检查端口和类型。</source>
-        <translation>{} hidden connection(s); ports and types are checked again before restoring.</translation>
-    </message>
-    <message>
-        <source>无法恢复连接</source>
-        <translation>Cannot restore connection</translation>
-    </message>
-    <message>
-        <source>删除后该连接无法从隐藏连接中恢复。确定删除？</source>
-        <translation>This connection cannot be recovered from Hidden connections after deletion. Delete it?</translation>
-    </message>
-</context>
-<context>
     <name>HistoryDialog</name>
     <message>
         <source>空闲</source>
@@ -560,10 +505,6 @@ The file or directory will be deleted and this cannot be undone.</translation>
         <translation>Execution history…</translation>
     </message>
     <message>
-        <source>隐藏连接…</source>
-        <translation>Hidden connections…</translation>
-    </message>
-    <message>
         <source>退出节点组</source>
         <translation>Exit group</translation>
     </message>
@@ -928,10 +869,6 @@ The file or directory will be deleted and this cannot be undone.</translation>
         <translation>Historical workflow restored; it has not been run.</translation>
     </message>
     <message>
-        <source>运行期间不能管理连接</source>
-        <translation>Connections cannot be managed during a run.</translation>
-    </message>
-    <message>
         <source>先选择要清除失败的子图</source>
         <translation>Select a subgraph whose failures to clear first</translation>
     </message>
@@ -966,10 +903,6 @@ The file or directory will be deleted and this cannot be undone.</translation>
     <message>
         <source>已请求取消</source>
         <translation>Cancellation requested</translation>
-    </message>
-    <message>
-        <source>隐藏连接… ({})</source>
-        <translation>Hidden connections… ({})</translation>
     </message>
     <message>
         <source> · {} 个命中缓存</source>
@@ -1319,10 +1252,6 @@ Node-based video split / interpolation / upscaling / encoding workbench.</transl
         <translation>Invalid history node descriptor</translation>
     </message>
     <message>
-        <source>已隐藏 {} 条不兼容连接</source>
-        <translation>{} incompatible connection(s) hidden</translation>
-    </message>
-    <message>
         <source>连接不存在</source>
         <translation>Connection does not exist</translation>
     </message>
@@ -1331,8 +1260,8 @@ Node-based video split / interpolation / upscaling / encoding workbench.</transl
         <translation>This connection cannot be restored currently</translation>
     </message>
     <message>
-        <source>恢复连接</source>
-        <translation>Restore connection</translation>
+        <source>启用连接</source>
+        <translation>Enable connection</translation>
     </message>
     <message>
         <source>删除连接</source>
@@ -1439,6 +1368,10 @@ Node-based video split / interpolation / upscaling / encoding workbench.</transl
         <translation>Connect</translation>
     </message>
     <message>
+        <source>连接当前未启用</source>
+        <translation>Connection is currently inactive</translation>
+    </message>
+    <message>
         <source>正在取消…</source>
         <translation>Cancelling…</translation>
     </message>
@@ -1513,10 +1446,6 @@ Node-based video split / interpolation / upscaling / encoding workbench.</transl
     <message>
         <source>切换输入模式</source>
         <translation>Switch input mode</translation>
-    </message>
-    <message>
-        <source>已隐藏 {} 条与组端口不兼容的连线</source>
-        <translation>{} connection(s) hidden because they are incompatible with group ports</translation>
     </message>
     <message>
         <source>移动节点</source>

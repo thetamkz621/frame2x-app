@@ -33,7 +33,6 @@ from frame2x.gui import node_item as node_item_module
 from frame2x.gui import node_text
 from frame2x.gui import path_list_editor as path_list_editor_module
 from frame2x.gui.canvas import NodeCanvas
-from frame2x.gui.connections_dialog import ConnectionsDialog
 from frame2x.gui.history import HistoryDialog
 from frame2x.gui.layout import available_screen_size
 from frame2x.gui.main_window import MIN_WINDOW_SIZE, MainWindow
@@ -347,9 +346,6 @@ def test_main_window_layout_fits_pseudo_text_at_minimum_size(app, pseudo):
 def test_dialogs_and_preview_fit_pseudo_text(app, pseudo, tmp_path):
     workspace = tmp_path / "workspace"
     workspace.mkdir()
-    graph = WorkflowGraph()
-    graph.add_node("video_source", node_id="source")
-    canvas = NodeCanvas(graph, REGISTRY, workspace=workspace)
     available = available_screen_size()
     assert available is not None
 
@@ -358,7 +354,6 @@ def test_dialogs_and_preview_fit_pseudo_text(app, pseudo, tmp_path):
     dialogs = [
         settings_dialog,
         HistoryDialog(workspace),
-        ConnectionsDialog(canvas),
         PseudoPinManagerDialog(PseudoPinStore(workspace)),
     ]
     for dialog in dialogs:

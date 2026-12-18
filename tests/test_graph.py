@@ -47,17 +47,51 @@ def test_json_format_is_readable(tmp_path):
     assert "groups" not in data
 
 
-def test_connect_rejects_type_mismatch():
+def test_connect_retains_type_mismatch_as_inactive_edge():
     graph = WorkflowGraph()
     source = graph.add_node("video_source")
     extract = graph.add_node("frame_extract")
     # video_source outputs video, frame_extract expects video: valid
     assert check_connection(graph, REGISTRY, source.id, "video", extract.id, "video") is None
-    # encode expects frames on this port
+    # encode expects frames on this port; mismatches are diagnostics, not blockers
     encode = graph.add_node("encode_video")
-    error = check_connection(graph, REGISTRY, source.id, "video", encode.id, "frames")
-    assert error is not None
-    assert "类型" in error
+    assert check_connection(graph, REGISTRY, source.id, "video", encode.id, "frames") is None
+    edge = graph.connect(source.id, "video", encode.id, "frames", REGISTRY)
+    diagnostic = graph.edge_diagnostic(edge, REGISTRY)
+    assert not edge.enabled
+    assert diagnostic.summary == "端口类型不匹配"
+    assert "类型不匹配" in diagnostic.reason
+
+
+def test_connect_replaces_existing_input_edge_even_when_incompatible():
+    graph = WorkflowGraph()
+    video = graph.add_node("video_source", node_id="video")
+    frames = graph.add_node("frame_extract", node_id="frames")
+    encode = graph.add_node("encode_video", node_id="encode")
+    active = graph.connect(frames.id, "frames", encode.id, "frames", REGISTRY)
+    rejected = graph.connect(video.id, "video", encode.id, "frames", REGISTRY)
+
+    assert active.enabled
+    assert not rejected.enabled
+    connections = [
+        edge
+        for edge in graph.edges
+        if edge.target_node == encode.id and edge.target_port == "frames"
+    ]
+    assert connections == [rejected]
+    assert graph.incoming(encode.id) == {}
+    assert graph.edge_diagnostic(rejected, REGISTRY).summary == "端口类型不匹配"
+
+
+def test_repeated_incompatible_connect_keeps_one_edge():
+    graph = WorkflowGraph()
+    video = graph.add_node("video_source", node_id="video")
+    encode = graph.add_node("encode_video", node_id="encode")
+    first = graph.connect(video.id, "video", encode.id, "frames", REGISTRY)
+    second = graph.connect(video.id, "video", encode.id, "frames", REGISTRY)
+
+    assert first.id != second.id
+    assert graph.edges == [second]
 
 
 def test_connect_rejects_cycles():
@@ -66,6 +100,16 @@ def test_connect_rejects_cycles():
     b = graph.add_node("realcugan")
     graph.connect(a.id, "frames", b.id, "frames", REGISTRY)
     error = check_connection(graph, REGISTRY, b.id, "frames", a.id, "frames")
+    assert error is not None
+    assert "循环" in error
+
+
+def test_cycle_check_includes_inactive_edges():
+    graph = WorkflowGraph()
+    a = graph.add_node("rife", node_id="a")
+    b = graph.add_node("realcugan", node_id="b")
+    graph.edges.append(Edge(b.id, "frames", a.id, "frames", enabled=False))
+    error = check_connection(graph, REGISTRY, a.id, "frames", b.id, "frames")
     assert error is not None
     assert "循环" in error
 
@@ -248,7 +292,7 @@ def test_gpu_nodes_declare_resource_requirements():
     assert NodeDefinition(type="cpu", label="CPU").resources == ResourceSpec()
 
 
-def test_disabled_edges_are_retained_but_excluded_from_execution_graph():
+def test_disabled_edges_are_excluded_and_replaced_on_reconnect():
     registry = NodeRegistry()
     definition = NodeDefinition(
         type="passthrough",
@@ -271,8 +315,9 @@ def test_disabled_edges_are_retained_but_excluded_from_execution_graph():
     assert disabled in graph.edges
 
     active = graph.connect(a.id, "out", b.id, "in")
-    assert disabled in graph.edges
+    assert disabled not in graph.edges
     assert graph.incoming(b.id)["in"].id == active.id
+    assert len(graph.edges) == 1
 
 
 def test_definition_versions_resolve_exact_registered_contracts():
@@ -397,8 +442,10 @@ def test_inactive_edge_diagnostic_and_restore_state():
     diagnostic = graph.edge_diagnostic(edge, REGISTRY)
     assert diagnostic.can_enable
     assert diagnostic.reason == ""
+    assert diagnostic.summary == "连接当前未启用"
 
     encode.variant = "frames"
     diagnostic = graph.edge_diagnostic(edge, REGISTRY)
     assert not diagnostic.can_enable
     assert "不存在的输入端口" in diagnostic.reason
+    assert diagnostic.summary == "输入端口不存在"

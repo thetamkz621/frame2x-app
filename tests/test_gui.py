@@ -54,7 +54,6 @@ from frame2x.core.scheduler import NodeRecord, NodeState, RunReport
 from frame2x.core.session import SessionStore
 from frame2x.core.settings import Settings, SettingsStore, UiSettings
 from frame2x.gui import node_info, theme
-from frame2x.gui.connections_dialog import ConnectionsDialog
 from frame2x.gui.history import HistoryDialog
 from frame2x.gui.main_window import MIN_WINDOW_SIZE, MainWindow
 from frame2x.gui.notices import MAX_CARD_WIDTH, MIN_CARD_WIDTH
@@ -605,17 +604,65 @@ def test_video_source_info_panel(app, tmp_path, monkeypatch):
         close_window(window)
 
 
-def test_invalid_connection_is_rejected(app):
+def test_incompatible_connection_is_kept_as_error(app):
     window = MainWindow()
     try:
         graph = window.canvas.graph
         source = next(n for n in graph.nodes.values() if n.type == "video_source")
         encode = next(n for n in graph.nodes.values() if n.type == "encode_video")
+        existing = next(
+            e
+            for e in graph.edges
+            if e.target_node == encode.id and e.target_port == "frames"
+        )
+        assert existing.enabled
         error = window.canvas.connect_ports(source.id, "video", encode.id, "frames")
-        assert error is not None
-        assert "类型" in error
-        edge = next(e for e in graph.edges if e.target_node == encode.id and e.target_port == "frames")
-        assert edge.source_node != source.id
+        assert error is None
+        connections = [
+            e
+            for e in graph.edges
+            if e.target_node == encode.id and e.target_port == "frames"
+        ]
+        assert len(connections) == 1
+        edge = connections[0]
+        assert edge.source_node == source.id
+        assert not edge.enabled
+        assert existing.id not in {item.id for item in graph.edges}
+        first_id = edge.id
+        assert window.canvas.connect_ports(
+            source.id, "video", encode.id, "frames"
+        ) is None
+        connections = [
+            e
+            for e in graph.edges
+            if e.target_node == encode.id and e.target_port == "frames"
+        ]
+        assert len(connections) == 1
+        edge = connections[0]
+        assert edge.id != first_id
+        item = next(
+            candidate
+            for candidate in window.canvas.edge_items
+            if candidate.edge.id == edge.id
+        )
+        assert item.state == "invalid"
+        assert item.summary == "端口类型不匹配"
+        assert item.toolTip() == "端口类型不匹配"
+        assert item.pen().style() == Qt.PenStyle.DashLine
+        assert item.pen().color() == QColor(theme.ERROR)
+        assert item.zValue() < min(
+            window.canvas.node_items[source.id].zValue(),
+            window.canvas.node_items[encode.id].zValue(),
+        )
+        overlay = window.canvas._badge_overlay
+        assert overlay is not None
+        assert overlay.zValue() > max(
+            window.canvas.node_items[source.id].zValue(),
+            window.canvas.node_items[encode.id].zValue(),
+        )
+        item.setSelected(True)
+        assert not item._label_rect().isEmpty()
+        assert item.boundingRect().contains(item._label_rect())
     finally:
         close_window(window)
 
@@ -1402,6 +1449,9 @@ def test_delete_endpoint_drops_outer_connections(app):
         ]
         assert len(retained) == 1
         assert not retained[0].enabled
+        assert all(
+            item.edge.id != retained[0].id for item in canvas.edge_items
+        )
 
         canvas.undo_stack.undo()
         assert canvas.root_graph.groups[group_id].outputs[0].id == "out0"
@@ -1409,11 +1459,18 @@ def test_delete_endpoint_drops_outer_connections(app):
             edge.source_node == group_node and edge.enabled
             for edge in canvas.root_graph.edges
         )
+        assert canvas.exit_group()
+        restored_item = next(
+            item
+            for item in canvas.edge_items
+            if item.edge.source_node == group_node and item.edge.enabled
+        )
+        assert restored_item.state == "active"
     finally:
         close_window(window)
 
 
-def test_typed_input_endpoint_rejects_other_types(app):
+def test_typed_input_endpoint_keeps_incompatible_connection_as_error(app):
     window = MainWindow()
     try:
         canvas = window.canvas
@@ -1421,8 +1478,18 @@ def test_typed_input_endpoint_rejects_other_types(app):
         assert canvas.enter_group("group")
         rife = canvas.add_node("rife")
         error = canvas.connect_ports(GROUP_INPUT_NODE, "video", rife, "frames")
-        assert error is not None
-        assert "类型" in error or "不匹配" in error
+        assert error is None
+        edge = next(
+            edge
+            for edge in canvas.graph.edges
+            if edge.source_node == GROUP_INPUT_NODE
+            and edge.target_node == rife
+            and edge.target_port == "frames"
+        )
+        assert not edge.enabled
+        item = next(item for item in canvas.edge_items if item.edge.id == edge.id)
+        assert item.state == "invalid"
+        assert item.summary == "端口类型不匹配"
     finally:
         close_window(window)
 
@@ -2101,7 +2168,8 @@ def test_encode_variant_switch_preserves_inactive_connection(app):
         assert len(window.canvas.graph.edges) == 1
         assert not window.canvas.graph.edges[0].enabled
         assert window.canvas.graph.edges[0].variant == "video"
-        assert window.canvas.inactive_connection_count(encode.id) == 1
+        assert window.canvas.edge_items == []
+        assert window.canvas._badge_overlay is None
         assert window.canvas.node_items[encode.id]._message == ""
         assert notices == []
 
@@ -2110,6 +2178,9 @@ def test_encode_variant_switch_preserves_inactive_connection(app):
         active = window.canvas.graph.active_edges()
         assert len(active) == 1
         assert active[0].source_node == source.id
+        assert len(window.canvas.edge_items) == 1
+        assert window.canvas.edge_items[0].state == "active"
+        assert window.canvas.edge_items[0].toolTip() == ""
     finally:
         close_window(window)
 
@@ -2155,11 +2226,14 @@ def test_default_variant_connection_restores_after_round_trip(app):
         window.canvas.set_node_variant(encode.id, "video")
         assert window.canvas.graph.active_edges() == ()
         assert window.canvas.graph.edges[0].variant == "frames"
+        assert window.canvas.edge_items == []
 
         window.canvas.set_node_variant(encode.id, "frames")
         active = window.canvas.graph.active_edges()
         assert len(active) == 1
         assert active[0].source_node == source.id
+        assert len(window.canvas.edge_items) == 1
+        assert window.canvas.edge_items[0].state == "active"
     finally:
         close_window(window)
 
@@ -2247,6 +2321,7 @@ def test_unknown_node_is_rendered_as_missing_placeholder(app):
         assert item._status == "missing"
         assert any("未知的节点类型" in error for error in graph.validate(REGISTRY))
         assert window.canvas.edge_items == []
+        assert window.canvas._badge_overlay is None
     finally:
         close_window(window)
 
@@ -4159,7 +4234,7 @@ def test_gpu_selector_matches_field_width_and_aligns_rows(app):
         many.close()
 
 
-def test_connections_dialog_lists_and_restores_hidden_edge(app):
+def test_inactive_valid_edge_can_be_enabled_from_context_menu(app):
     window = MainWindow()
     try:
         graph = WorkflowGraph()
@@ -4171,54 +4246,189 @@ def test_connections_dialog_lists_and_restores_hidden_edge(app):
         window.canvas.set_graph(graph)
         app.processEvents()
 
-        dialog = ConnectionsDialog(window.canvas)
-        try:
-            assert dialog.tree.topLevelItemCount() == 1
-            assert dialog.restore_button.isEnabled()
-            dialog.restore_button.click()
-            assert len(window.canvas.graph.active_edges()) == 1
-            assert dialog.tree.topLevelItemCount() == 0
-        finally:
-            dialog.close()
+        item = window.canvas.edge_items[0]
+        assert item.state == "inactive"
+        assert item.summary == "连接当前未启用"
+        actions = {
+            action.text(): action
+            for action in window.canvas._build_edge_menu(item).actions()
+        }
+        assert list(actions) == ["启用连接", "删除连线"]
+        actions["启用连接"].trigger()
+        assert len(window.canvas.graph.active_edges()) == 1
+        assert window.canvas.edge_items[0].state == "active"
     finally:
         close_window(window)
 
 
-def test_connections_dialog_blocks_incompatible_restore(app):
+def test_warning_badge_stays_above_nodes_but_below_node_popup(app):
     window = MainWindow()
     try:
+        window.show()
+        app.processEvents()
+        canvas = window.canvas
         graph = WorkflowGraph()
         source = graph.add_node("video_source", node_id="source")
         encode = graph.add_node("encode_video", node_id="encode")
-        encode.variant = "video"
-        graph.connect(source.id, "video", encode.id, "video", REGISTRY)
-        window.canvas.set_graph(graph)
-        window.canvas.set_node_variant(encode.id, "frames")
+        graph.connect(source.id, "video", encode.id, "frames", REGISTRY)
+        canvas.set_graph(graph)
         app.processEvents()
 
-        dialog = ConnectionsDialog(window.canvas)
-        try:
-            assert dialog.tree.topLevelItemCount() == 1
-            assert not dialog.restore_button.isEnabled()
-            assert "不存在的输入端口" in dialog.tree.topLevelItem(0).text(2)
-        finally:
-            dialog.close()
+        overlay = canvas._badge_overlay
+        assert overlay is not None
+        assert overlay.zValue() > max(
+            item.zValue() for item in canvas.node_items.values()
+        )
+        encode_item = canvas.node_items[encode.id]
+        combo = encode_item._variant_combo
+        assert combo is not None
+        combo.showPopup()
+        popup = combo._popup_proxy
+        assert popup is not None
+        assert popup.zValue() > overlay.zValue()
+        combo.hidePopup()
     finally:
         close_window(window)
 
 
-def test_hidden_edge_can_be_deleted_from_canvas(app):
+def test_incompatible_error_edge_can_be_deleted_from_canvas(app):
     window = MainWindow()
     try:
         graph = WorkflowGraph()
         source = graph.add_node("video_source", node_id="source")
         encode = graph.add_node("encode_video", node_id="encode")
-        encode.variant = "video"
-        edge = graph.connect(source.id, "video", encode.id, "video", REGISTRY)
+        edge = graph.connect(source.id, "video", encode.id, "frames", REGISTRY)
         window.canvas.set_graph(graph)
-        window.canvas.set_node_variant(encode.id, "frames")
+        app.processEvents()
+
+        item = window.canvas.edge_items[0]
+        assert item.state == "invalid"
+        assert [action.text() for action in window.canvas._build_edge_menu(item).actions()] == [
+            "删除连线"
+        ]
         assert window.canvas.delete_connection(edge.id)
         assert window.canvas.graph.edges == []
+        assert window.canvas.edge_items == []
+    finally:
+        close_window(window)
+
+
+def test_incompatible_edge_disconnects_by_dragging_from_input(app):
+    window = MainWindow()
+    try:
+        canvas = window.canvas
+        graph = WorkflowGraph()
+        source = graph.add_node("video_source", node_id="source")
+        encode = graph.add_node("encode_video", node_id="encode")
+        graph.connect(source.id, "video", encode.id, "frames", REGISTRY)
+        canvas.set_graph(graph)
+        app.processEvents()
+
+        encode_item = canvas.node_items[encode.id]
+        canvas.begin_link(encode_item, "frames", True)
+        assert canvas.link_active
+        assert canvas._link["item"].node.id == source.id
+        assert canvas._link["port"] == "video"
+        assert not canvas._link["is_input"]
+        assert canvas.graph.edges == []
+
+        canvas.finish_link(QPointF(-5000.0, -5000.0))
+        assert canvas.graph.edges == []
+        assert canvas.undo_stack.canUndo()
+        canvas.undo_stack.undo()
+        assert len(canvas.graph.edges) == 1
+        assert not canvas.graph.edges[0].enabled
+    finally:
+        close_window(window)
+
+
+def test_invalid_edge_with_missing_source_port_disconnects_on_input_drag(app):
+    window = MainWindow()
+    try:
+        canvas = window.canvas
+        graph = WorkflowGraph()
+        upscale = graph.add_node("realcugan", node_id="upscale")
+        upscale.variant = "frames"
+        encode = graph.add_node("encode_video", node_id="encode")
+        encode.variant = "frames"
+        graph.connect(upscale.id, "frames", encode.id, "frames", REGISTRY)
+        canvas.set_graph(graph)
+        canvas.set_node_variant(upscale.id, "images")
+        app.processEvents()
+
+        assert len(canvas.graph.inactive_edges()) == 1
+        assert canvas.edge_items == []
+        encode_item = canvas.node_items[encode.id]
+        canvas.begin_link(encode_item, "frames", True)
+        assert not canvas.link_active
+        assert canvas.graph.edges == []
+        assert canvas.undo_stack.canUndo()
+        canvas.undo_stack.undo()
+        assert len(canvas.graph.edges) == 1
+        assert not canvas.graph.edges[0].enabled
+    finally:
+        close_window(window)
+
+
+def test_missing_output_port_hides_edge_until_compatible(app):
+    window = MainWindow()
+    try:
+        graph = WorkflowGraph()
+        upscale = graph.add_node("realcugan", node_id="upscale")
+        upscale.variant = "frames"
+        encode = graph.add_node("encode_video", node_id="encode")
+        encode.variant = "frames"
+        graph.connect(upscale.id, "frames", encode.id, "frames", REGISTRY)
+        window.canvas.set_graph(graph)
+        assert len(window.canvas.edge_items) == 1
+
+        window.canvas.set_node_variant(upscale.id, "images")
+        app.processEvents()
+        assert len(window.canvas.graph.inactive_edges()) == 1
+        assert window.canvas.edge_items == []
+        assert window.canvas._badge_overlay is None
+
+        window.canvas.set_node_variant(upscale.id, "frames")
+        app.processEvents()
+        assert len(window.canvas.edge_items) == 1
+        assert window.canvas.edge_items[0].state == "active"
+    finally:
+        close_window(window)
+
+
+def test_drag_guide_previews_and_keeps_incompatible_connection(app):
+    window = MainWindow()
+    try:
+        canvas = window.canvas
+        graph = WorkflowGraph()
+        source = graph.add_node("video_source", node_id="source", position=(0, 0))
+        encode = graph.add_node("encode_video", node_id="encode", position=(400, 0))
+        canvas.set_graph(graph)
+        app.processEvents()
+        notices: list[tuple[str, str]] = []
+        canvas.status_message.connect(
+            lambda text, level: notices.append((text, level))
+        )
+
+        source_item = canvas.node_items[source.id]
+        encode_item = canvas.node_items[encode.id]
+        canvas.begin_link(source_item, "video", False)
+        target = encode_item.mapToScene(encode_item.port_center("frames", True))
+        canvas.update_link(target)
+        assert canvas._link_item is not None
+        assert canvas._link_item.pen().color() == QColor(theme.ERROR)
+        assert canvas._link_item.path().pointAtPercent(1.0) == target
+        canvas.finish_link(target)
+
+        edge = next(
+            edge
+            for edge in graph.edges
+            if edge.source_node == source.id and edge.target_node == encode.id
+        )
+        assert not edge.enabled
+        assert canvas.edge_items[0].state == "invalid"
+        assert canvas.edge_items[0].summary == "端口类型不匹配"
+        assert notices == []
     finally:
         close_window(window)
 

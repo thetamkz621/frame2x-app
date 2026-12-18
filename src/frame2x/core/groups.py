@@ -280,11 +280,13 @@ def resolve_group_output(
 
 
 def prune_group_edges(graph: WorkflowGraph, registry) -> int:
-    """Disable connections that reference hidden or retyped group ports.
+    """Update connections whose group-derived endpoints changed.
 
     Endpoint types are derived, so an edit inside a group can invalidate an
     outer connection. The same pass runs over every group definition because
-    nested groups expose ports too. Returns the number of newly disabled edges.
+    nested groups expose ports too. Compatible inactive group connections are
+    restored when their target input is free. Returns the number of newly
+    disabled edges.
     """
     dropped_total = 0
     for _ in range(32):
@@ -300,35 +302,51 @@ def prune_group_edges(graph: WorkflowGraph, registry) -> int:
 
         def keep(edges, nodes, defs=definitions):
             nonlocal dropped
-            kept = []
+            pending = []
+            claimed_inputs: set[tuple[str, str]] = set()
             for edge in edges:
                 source = nodes.get(edge.source_node)
                 target = nodes.get(edge.target_node)
-                if source is None or target is None:
-                    kept.append(edge)
-                    continue
-                if source.type not in graph.groups and target.type not in graph.groups:
-                    kept.append(edge)
-                    continue
-                source_def = node_definition(source, defs)
-                target_def = node_definition(target, defs)
-                if source_def is None or target_def is None:
-                    kept.append(edge)
-                    continue
-                source_port = source_def.output_port(edge.source_port)
-                target_port = target_def.input_port(edge.target_port)
+                compatible: bool | None = None
                 if (
-                    source_port is not None
-                    and target_port is not None
-                    and source_port.type == target_port.type
+                    source is not None
+                    and target is not None
+                    and (
+                        source.type in graph.groups
+                        or target.type in graph.groups
+                    )
                 ):
-                    kept.append(edge)
-                    continue
+                    source_def = node_definition(source, defs)
+                    target_def = node_definition(target, defs)
+                    if source_def is not None and target_def is not None:
+                        source_port = source_def.output_port(edge.source_port)
+                        target_port = target_def.input_port(edge.target_port)
+                        compatible = (
+                            source_port is not None
+                            and target_port is not None
+                            and (
+                                source_port.type == target_port.type
+                                or "any" in (source_port.type, target_port.type)
+                            )
+                        )
+                        if not compatible and edge.enabled:
+                            dropped += 1
+                            edge = replace(edge, enabled=False)
                 if edge.enabled:
-                    dropped += 1
-                    kept.append(replace(edge, enabled=False))
-                else:
-                    kept.append(edge)
+                    claimed_inputs.add((edge.target_node, edge.target_port))
+                pending.append((edge, compatible))
+            kept = []
+            for edge, compatible in pending:
+                key = (edge.target_node, edge.target_port)
+                if (
+                    compatible
+                    and not edge.enabled
+                    and edge.variant == ""
+                    and key not in claimed_inputs
+                ):
+                    edge = replace(edge, enabled=True)
+                    claimed_inputs.add(key)
+                kept.append(edge)
             return kept
 
         graph.edges = keep(graph.edges, graph.nodes)
