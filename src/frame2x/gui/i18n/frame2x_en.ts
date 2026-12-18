@@ -705,16 +705,8 @@ The file or directory will be deleted and this cannot be undone.</translation>
         <translation>Settings file error: {}</translation>
     </message>
     <message>
-        <source>，模型 {} 个</source>
-        <translation>, {} models</translation>
-    </message>
-    <message>
-        <source>警告: {} 不可用：{} [{}]</source>
-        <translation>Warning: {} unavailable: {} [{}]</translation>
-    </message>
-    <message>
-        <source>设置文件: {}</source>
-        <translation>Settings file: {}</translation>
+        <source>{} 不可用：{}</source>
+        <translation>{} unavailable: {}</translation>
     </message>
     <message>
         <source>没有选中的节点</source>
@@ -1191,14 +1183,6 @@ Node-based video split / interpolation / upscaling / encoding workbench.</transl
     <message>
         <source>任务仍在运行，退出将取消当前任务。确定退出？</source>
         <translation>A task is still running; quitting will cancel it. Quit anyway?</translation>
-    </message>
-    <message>
-        <source>可用硬件编码器: {}</source>
-        <translation>Available hardware encoders: {}</translation>
-    </message>
-    <message>
-        <source>未检测到可用的硬件编码器</source>
-        <translation>No usable hardware encoders detected</translation>
     </message>
 </context>
 <context>

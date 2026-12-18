@@ -199,6 +199,121 @@ def test_window_builds_demo(app):
         close_window(window)
 
 
+def test_startup_log_omits_ready_environment_and_hardware_probe(
+    app, tmp_path, monkeypatch
+):
+    report = tools.EnvironmentReport(
+        settings_path=tmp_path / "settings.json",
+        settings_error="",
+        tools=(
+            tools.ToolStatus(
+                "ffmpeg",
+                "FFmpeg",
+                tmp_path / "ffmpeg",
+                "app-tools",
+            ),
+            tools.ToolStatus(
+                "rife",
+                "RIFE",
+                tmp_path / "rife",
+                "app-tools",
+                models=(tmp_path / "model",),
+            ),
+        ),
+    )
+    monkeypatch.setattr(tools, "check_environment", lambda refresh=False: report)
+
+    window = MainWindow()
+    try:
+        assert window._environment_report is report
+        assert window.log_view.toPlainText() == ""
+
+        window._on_hardware_probe_finished(
+            tools.HardwareCapabilities(encoders={})
+        )
+        assert window.log_view.toPlainText() == ""
+
+        window._on_hardware_probe_finished(
+            tools.HardwareCapabilities(
+                encoders={"h264_nvenc": frozenset({"yuv420p"})}
+            )
+        )
+        assert window.log_view.toPlainText() == ""
+    finally:
+        close_window(window)
+
+
+def test_startup_log_only_lists_missing_environment_items(
+    app, tmp_path, monkeypatch
+):
+    missing_binary = tools.ToolStatus(
+        "rife",
+        "RIFE",
+        None,
+        "search",
+        error="未找到可执行文件",
+    )
+    missing_models = tools.ToolStatus(
+        "realcugan",
+        "Real-CUGAN",
+        tmp_path / "realcugan",
+        "settings",
+        error="未找到模型目录（需包含 .param）",
+    )
+    invalid_env = tools.ToolStatus(
+        "dain",
+        "DAIN",
+        None,
+        "env",
+        error="环境变量 FRAME2X_DAIN 指定的文件不存在",
+    )
+    report = tools.EnvironmentReport(
+        settings_path=tmp_path / "settings.json",
+        settings_error="无法解析设置文件",
+        tools=(
+            tools.ToolStatus(
+                "ffmpeg",
+                "FFmpeg",
+                tmp_path / "ffmpeg",
+                "app-tools",
+                models=(tmp_path / "models",),
+            ),
+            missing_binary,
+            missing_models,
+            invalid_env,
+        ),
+    )
+    monkeypatch.setattr(tools, "check_environment", lambda refresh=False: report)
+
+    window = MainWindow()
+    try:
+        text = window.log_view.toPlainText()
+        messages = [
+            line.split("[环境] ", 1)[1]
+            for line in text.splitlines()
+            if "[环境] " in line
+        ]
+        assert messages == [
+            "设置文件错误: 无法解析设置文件",
+            "RIFE 不可用：未找到可执行文件",
+            "Real-CUGAN 不可用：未找到模型目录（需包含 .param）",
+            "DAIN 不可用：环境变量 FRAME2X_DAIN 指定的文件不存在",
+        ]
+        assert "FFmpeg" not in text
+        assert str(tmp_path) not in text
+        assert "[search]" not in text
+        assert "[settings]" not in text
+        assert "模型 1 个" not in text
+        assert "设置文件:" not in text
+        assert "工作区:" not in text
+
+        before_refresh = window.log_view.toPlainText()
+        window._refresh_environment()
+        assert window.log_view.toPlainText() == before_refresh
+    finally:
+        close_window(window)
+
+
 def test_node_canvas_parents_parameter_widgets_before_visibility(app, monkeypatch):
     from PySide6.QtWidgets import QWidget
 

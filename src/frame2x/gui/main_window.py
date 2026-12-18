@@ -70,6 +70,23 @@ DEFAULT_WINDOW_SIZE = (1520, 940)
 MIN_WINDOW_SIZE = (1024, 700)
 
 
+def environment_problem_lines(
+    report: tools.EnvironmentReport,
+    settings_template: str,
+    tool_template: str,
+) -> list[str]:
+    """Return concise run-log lines for only the unavailable environment items."""
+    messages: list[str] = []
+    if report.settings_error:
+        messages.append(settings_template.format(report.settings_error))
+    for status in report.tools:
+        if not status.ok:
+            messages.append(
+                tool_template.format(status.label, status.error)
+            )
+    return messages
+
+
 class RunBridge(QObject):
     node_state = Signal(str, str, str)
     node_progress = Signal(str, object)
@@ -182,7 +199,7 @@ class MainWindow(QMainWindow):
         self._create_status_bar()
         set_crash_callback(self._schedule_crash_dialog)
         self._update_title()
-        self._print_environment()
+        self._refresh_environment(log_problems=True)
         self._update_hint()
         if not self._environment_report.ok:
             self._show_hint(
@@ -260,18 +277,6 @@ class MainWindow(QMainWindow):
 
     def _on_hardware_probe_finished(self, _capabilities) -> None:
         self.canvas.refresh_runtime_choices()
-        encoders = sorted(
-            name
-            for name, formats in tools.hardware_capabilities().encoders.items()
-            if formats
-        )
-        if encoders:
-            self._append_log(
-                "硬件",
-                self.tr("可用硬件编码器: {}").format(", ".join(encoders)),
-            )
-        else:
-            self._append_log("硬件", self.tr("未检测到可用的硬件编码器"))
 
     def _on_hardware_probe_failed(self, message: str) -> None:
         LOGGER.warning("hardware capability probe failed: %s", message)
@@ -874,30 +879,16 @@ class MainWindow(QMainWindow):
         self.log_dock.show()
         self.log_dock.raise_()
 
-    def _print_environment(self) -> None:
+    def _refresh_environment(self, *, log_problems: bool = False) -> None:
         report = tools.check_environment()
-        if report.settings_error:
-            self._append_log(
-                "环境", self.tr("设置文件错误: {}").format(report.settings_error)
-            )
-        for status in report.tools:
-            if status.ok:
-                detail = f"{status.label}: {status.path} [{status.source}]"
-                if status.models:
-                    detail += self.tr("，模型 {} 个").format(len(status.models))
-                self._append_log("环境", detail)
-            else:
-                self._append_log(
-                    "环境",
-                    self.tr("警告: {} 不可用：{} [{}]").format(
-                        status.label, status.error, status.source
-                    ),
-                )
-        self._append_log(
-            "环境", self.tr("设置文件: {}").format(report.settings_path)
-        )
-        self._append_log("环境", self.tr("工作区: {}").format(self.workspace))
         self._environment_report = report
+        if log_problems:
+            for message in environment_problem_lines(
+                report,
+                self.tr("设置文件错误: {}"),
+                self.tr("{} 不可用：{}"),
+            ):
+                self._append_log("环境", message)
         log_environment(self.workspace, report)
 
     # ------------------------------------------------------------------ run
@@ -1900,7 +1891,7 @@ class MainWindow(QMainWindow):
         old_workspace = self.workspace
         self.settings = dialog.settings
         tools.clear_tool_cache()
-        self._print_environment()
+        self._refresh_environment()
         self._start_hardware_probe(reload=True)
         self._start_anime4kcpp_probe(reload=True)
 
