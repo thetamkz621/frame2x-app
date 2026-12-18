@@ -70,6 +70,14 @@ _TOOL_LABELS = {
 _EXE_SUFFIX = ".exe" if os.name == "nt" else ""
 _SUBPROCESS_FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 _NCNN_BINARY_SPECS = {
+    "rife": (
+        ("rife",),
+        ("rife-ncnn-vulkan" + _EXE_SUFFIX, "rife-ncnn-vulkan"),
+    ),
+    "realcugan": (
+        ("realcugan", "real-cugan"),
+        ("realcugan-ncnn-vulkan" + _EXE_SUFFIX, "realcugan-ncnn-vulkan"),
+    ),
     "realesrgan": (
         ("realesrgan", "real-esrgan"),
         ("realesrgan-ncnn-vulkan" + _EXE_SUFFIX, "realesrgan-ncnn-vulkan"),
@@ -375,20 +383,6 @@ def _resolve_binary(
     if key == "ffmpeg":
         return _find_binary(
             ("ffmpeg",), ("ffmpeg" + _EXE_SUFFIX, "ffmpeg"), settings, base
-        )
-    if key == "rife":
-        return _find_binary(
-            ("rife",),
-            ("rife-ncnn-vulkan" + _EXE_SUFFIX, "rife-ncnn-vulkan"),
-            settings,
-            base,
-        )
-    if key == "realcugan":
-        return _find_binary(
-            ("realcugan", "real-cugan"),
-            ("realcugan-ncnn-vulkan" + _EXE_SUFFIX, "realcugan-ncnn-vulkan"),
-            settings,
-            base,
         )
     if key == "anime4kcpp":
         names = tuple(
@@ -761,8 +755,6 @@ def check_environment(refresh: bool = False) -> EnvironmentReport:
     tool_keys = (
         "ffmpeg",
         "ffprobe",
-        "rife",
-        "realcugan",
         "anime4kcpp",
         *_NCNN_BINARY_SPECS,
     )
