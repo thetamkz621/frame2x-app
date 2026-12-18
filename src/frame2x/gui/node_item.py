@@ -1241,7 +1241,12 @@ class NodeItem(QGraphicsObject):
             if self.scene() is not None:
                 self.canvas.update_edges()
         elif change == QGraphicsItem.GraphicsItemChange.ItemSelectedHasChanged:
-            self._sync_z_value(selected=bool(value))
+            promote = getattr(self.canvas, "promote_selected_nodes", None)
+            if callable(promote):
+                promote()
+            else:
+                # Read-only provenance canvases keep transient selection raise.
+                self._sync_z_value(selected=bool(value))
         return super().itemChange(change, value)
 
     def mouseDoubleClickEvent(self, event) -> None:

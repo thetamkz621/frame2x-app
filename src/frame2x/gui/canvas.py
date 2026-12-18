@@ -15,6 +15,7 @@ from PySide6.QtCore import (
     QPointF,
     QRectF,
     Qt,
+    QTimer,
     QUrl,
     Signal,
 )
@@ -98,6 +99,9 @@ from .node_item import NodeItem
 
 
 class NodeCanvas(QGraphicsView):
+    NODE_STACK_MIN = NodeItem.Z_BASE
+    NODE_STACK_MAX = 1.9
+
     graph_changed = Signal()
     clipboard_changed = Signal()
     pseudo_source_requested = Signal(str)
@@ -152,6 +156,11 @@ class NodeCanvas(QGraphicsView):
         self._snap_x_line: int | None = None
         self._snap_y_line: int | None = None
         self._snap_selection_rect: QRectF | None = None
+        self._node_stack_orders: dict[tuple[str, ...], list[str]] = {}
+        self._layers_suspended = False
+        self._selected_node_ids: set[str] = set()
+        self._stack_promotion_scheduled = False
+        self._selection_generation = 0
 
         from PySide6.QtWidgets import QGraphicsScene
 
@@ -541,20 +550,31 @@ class NodeCanvas(QGraphicsView):
     def _refresh_boundaries(self) -> None:
         if not self._path:
             return
-        for node_id in (GROUP_INPUT_NODE, GROUP_OUTPUT_NODE):
-            item = self.node_items.get(node_id)
-            if item is None:
-                continue
-            position = item.pos()
-            selected = item.isSelected()
-            self._scene.removeItem(item)
-            fresh = NodeItem(item.node, self.definition_for(node_id), self)
-            fresh.setPos(position)
-            self._scene.addItem(fresh)
-            self.node_items[node_id] = fresh
-            fresh.setSelected(selected)
-        self._rebuild_edges()
-        self._boundary_signature = self._endpoint_signature()
+        was_suspended = self._layers_suspended
+        self._layers_suspended = True
+        try:
+            for node_id in (GROUP_INPUT_NODE, GROUP_OUTPUT_NODE):
+                item = self.node_items.get(node_id)
+                if item is None:
+                    continue
+                position = item.pos()
+                selected = item.isSelected()
+                self._scene.removeItem(item)
+                fresh = NodeItem(item.node, self.definition_for(node_id), self)
+                fresh.setPos(position)
+                self._scene.addItem(fresh)
+                self.node_items[node_id] = fresh
+                fresh.setSelected(selected)
+            self._apply_node_stack_order()
+            self._selected_node_ids = {
+                node_id
+                for node_id, item in self.node_items.items()
+                if item.isSelected()
+            }
+            self._rebuild_edges()
+            self._boundary_signature = self._endpoint_signature()
+        finally:
+            self._layers_suspended = was_suspended
 
     def refresh_theme(self) -> None:
         self.setBackgroundBrush(QColor(theme.BACKGROUND))
@@ -593,6 +613,7 @@ class NodeCanvas(QGraphicsView):
         self.node_states.clear()
         self.node_progress.clear()
         self.node_outputs.clear()
+        self._node_stack_orders.clear()
         self.rebuild()
         self.fit_view()
         self.context_changed.emit(self.breadcrumb())
@@ -607,38 +628,132 @@ class NodeCanvas(QGraphicsView):
         node.parameters = defaults
         node.variant_parameters[interface_id] = dict(defaults)
 
-    def rebuild(self) -> None:
-        self.close_active_popup()
-        self.cancel_link(record=False)
-        self.node_items.clear()
-        self.edge_items.clear()
-        self._badge_overlay = None
-        self._scene.clear()
-        for node in self._graph.nodes.values():
-            definition = self.definition_for_node(node)
-            if definition is None:
+    # ------------------------------------------------------------ node stack
+    def _node_stack_key(self) -> tuple[str, ...]:
+        return tuple(self._instance_path)
+
+    def _node_stack_order(self) -> list[str]:
+        key = self._node_stack_key()
+        live = set(self.node_items)
+        order = [
+            node_id
+            for node_id in self._node_stack_orders.get(key, ())
+            if node_id in live
+        ]
+        seen = set(order)
+        for node_id in self._graph.nodes:
+            if node_id in live and node_id not in seen:
+                order.append(node_id)
+                seen.add(node_id)
+        for node_id in self.node_items:
+            if node_id not in seen:
+                order.append(node_id)
+        self._node_stack_orders[key] = order
+        return order
+
+    def _apply_node_stack_order(self) -> None:
+        order = self._node_stack_order()
+        count = len(order)
+        span = self.NODE_STACK_MAX - self.NODE_STACK_MIN
+        for rank, node_id in enumerate(order):
+            item = self.node_items.get(node_id)
+            if item is None:
                 continue
-            self._activate_node_variant_parameters(node, definition)
-            item = NodeItem(node, definition, self)
-            item.set_run_locked(self._run_locked)
-            item.setPos(QPointF(*node.position))
-            self._scene.addItem(item)
-            self.node_items[node.id] = item
-            state = self.node_states.get(node.id)
-            if state is not None:
-                item.set_status(state[0], state[1])
-            if definition.missing:
-                item.set_status("missing", definition.description)
-            elif node.type == PSEUDO_NODE_TYPE and state is None:
-                snapshot = pseudo_snapshot(node)
-                try:
-                    if snapshot is None:
-                        raise PseudoError(self.tr("历史节点描述无效"))
-                    snapshot.validate_available(workspace=self.workspace)
-                except PseudoError as exc:
-                    item.set_status("missing", str(exc))
-        self._rebuild_edges()
-        self._boundary_signature = self._endpoint_signature()
+            ratio = 0.0 if count <= 1 else rank / (count - 1)
+            item.setZValue(self.NODE_STACK_MIN + span * ratio)
+
+    def _move_node_ids_to_top(self, node_ids: set[str]) -> None:
+        if not node_ids:
+            return
+        order = self._node_stack_order()
+        remaining = [node_id for node_id in order if node_id not in node_ids]
+        raised = [node_id for node_id in order if node_id in node_ids]
+        promoted = remaining + raised
+        if promoted != order:
+            self._node_stack_orders[self._node_stack_key()] = promoted
+        self._apply_node_stack_order()
+
+    def _normalize_selected_node_stack(self, generation: int) -> None:
+        if generation != self._selection_generation:
+            return
+        self._stack_promotion_scheduled = False
+        if self._layers_suspended or not self.node_items:
+            return
+        selected = {
+            node_id
+            for node_id, item in self.node_items.items()
+            if item.isSelected()
+        }
+        self._selected_node_ids = selected
+        self._move_node_ids_to_top(selected)
+
+    def _schedule_node_stack_normalization(self) -> None:
+        if self._stack_promotion_scheduled:
+            return
+        self._stack_promotion_scheduled = True
+        generation = self._selection_generation
+        QTimer.singleShot(
+            0,
+            lambda: self._normalize_selected_node_stack(generation),
+        )
+
+    def promote_selected_nodes(self) -> None:
+        """Raise newly selected nodes now and settle multi-item changes later."""
+        if self._layers_suspended or not self.node_items:
+            return
+        selected = {
+            node_id
+            for node_id, item in self.node_items.items()
+            if item.isSelected()
+        }
+        added = selected - self._selected_node_ids
+        self._selected_node_ids = selected
+        if added:
+            self._move_node_ids_to_top(selected)
+        if selected:
+            self._schedule_node_stack_normalization()
+
+    def rebuild(self) -> None:
+        was_suspended = self._layers_suspended
+        self._layers_suspended = True
+        self._selection_generation += 1
+        self._selected_node_ids.clear()
+        self._stack_promotion_scheduled = False
+        try:
+            self.close_active_popup()
+            self.cancel_link(record=False)
+            self.node_items.clear()
+            self.edge_items.clear()
+            self._badge_overlay = None
+            self._scene.clear()
+            for node in self._graph.nodes.values():
+                definition = self.definition_for_node(node)
+                if definition is None:
+                    continue
+                self._activate_node_variant_parameters(node, definition)
+                item = NodeItem(node, definition, self)
+                item.set_run_locked(self._run_locked)
+                item.setPos(QPointF(*node.position))
+                self._scene.addItem(item)
+                self.node_items[node.id] = item
+                state = self.node_states.get(node.id)
+                if state is not None:
+                    item.set_status(state[0], state[1])
+                if definition.missing:
+                    item.set_status("missing", definition.description)
+                elif node.type == PSEUDO_NODE_TYPE and state is None:
+                    snapshot = pseudo_snapshot(node)
+                    try:
+                        if snapshot is None:
+                            raise PseudoError(self.tr("历史节点描述无效"))
+                        snapshot.validate_available(workspace=self.workspace)
+                    except PseudoError as exc:
+                        item.set_status("missing", str(exc))
+            self._apply_node_stack_order()
+            self._rebuild_edges()
+            self._boundary_signature = self._endpoint_signature()
+        finally:
+            self._layers_suspended = was_suspended
 
     def definition_for(self, node_type: str, definition_version: int | None = None):
         if node_type in (GROUP_INPUT_NODE, GROUP_OUTPUT_NODE):

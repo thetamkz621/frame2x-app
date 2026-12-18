@@ -2067,7 +2067,171 @@ def test_selected_node_stays_on_top_while_dragging(app):
         assert selected.zValue() > other.zValue()
 
         selected.setSelected(False)
-        assert selected.zValue() == other.zValue()
+        assert selected.zValue() > other.zValue()
+    finally:
+        close_window(window)
+
+
+def test_selected_node_raise_persists_across_deselection_and_rebuild(app):
+    from frame2x.gui.node_item import NodeItem
+
+    window = MainWindow()
+    try:
+        canvas = window.canvas
+        graph = WorkflowGraph()
+        graph.add_node("rife", node_id="a", position=(0, 0))
+        graph.add_node("rife", node_id="b", position=(0, 0))
+        graph.add_node("rife", node_id="c", position=(400, 0))
+        canvas.set_graph(graph)
+        window.resize(1200, 800)
+        window.show()
+        app.processEvents()
+
+        a_before = canvas.node_items["a"]
+        b_before = canvas.node_items["b"]
+        c_before = canvas.node_items["c"]
+        assert a_before.zValue() < b_before.zValue() < c_before.zValue()
+        before_graph = json.dumps(canvas.graph.to_dict(), sort_keys=True)
+        undo_count = canvas.undo_stack.count()
+
+        a_before.setSelected(True)
+        a_before.setSelected(False)
+        assert a_before.zValue() > c_before.zValue() > b_before.zValue()
+        point = a_before.mapToScene(QPointF(50, 10))
+        top = next(
+            item
+            for item in canvas.scene().items(point)
+            if isinstance(item, NodeItem)
+        )
+        assert top is a_before
+
+        b_before.setSelected(True)
+        canvas.centerOn(2000, 2000)
+        app.processEvents()
+        QTest.mouseClick(
+            canvas.viewport(),
+            Qt.MouseButton.LeftButton,
+            pos=canvas.viewport().rect().center(),
+        )
+        app.processEvents()
+        assert not b_before.isSelected()
+        assert b_before.zValue() > a_before.zValue() > c_before.zValue()
+
+        canvas.rebuild()
+        a = canvas.node_items["a"]
+        b = canvas.node_items["b"]
+        c = canvas.node_items["c"]
+        assert b.zValue() > a.zValue() > c.zValue()
+        assert canvas.undo_stack.count() == undo_count
+        assert json.dumps(canvas.graph.to_dict(), sort_keys=True) == before_graph
+    finally:
+        close_window(window)
+
+
+def test_clicking_nodes_keeps_raise_history_after_blank_click(app):
+    window = MainWindow()
+    try:
+        canvas = window.canvas
+        graph = WorkflowGraph()
+        graph.add_node("rife", node_id="a", position=(0, 0))
+        graph.add_node("rife", node_id="b", position=(400, 0))
+        graph.add_node("rife", node_id="c", position=(800, 0))
+        window.resize(1200, 800)
+        window.show()
+        canvas.set_graph(graph)
+        app.processEvents()
+
+        def click_node(node_id: str) -> None:
+            item = canvas.node_items[node_id]
+            point = canvas.mapFromScene(item.mapToScene(QPointF(50, 10)))
+            QTest.mouseClick(canvas.viewport(), Qt.MouseButton.LeftButton, pos=point)
+            app.processEvents()
+
+        click_node("a")
+        a, b, c = (canvas.node_items[node_id] for node_id in ("a", "b", "c"))
+        assert a.zValue() > c.zValue() > b.zValue()
+
+        canvas.centerOn(2000, 2000)
+        app.processEvents()
+        QTest.mouseClick(
+            canvas.viewport(),
+            Qt.MouseButton.LeftButton,
+            pos=canvas.viewport().rect().center(),
+        )
+        app.processEvents()
+        assert a.zValue() > c.zValue() > b.zValue()
+
+        canvas.fit_view()
+        app.processEvents()
+        click_node("b")
+        assert b.zValue() > a.zValue() > c.zValue()
+        canvas.scene().clearSelection()
+        app.processEvents()
+        assert b.zValue() > a.zValue() > c.zValue()
+    finally:
+        close_window(window)
+
+
+def test_multi_selection_raises_as_a_persistent_block(app):
+    window = MainWindow()
+    try:
+        canvas = window.canvas
+        graph = WorkflowGraph()
+        for node_id in ("a", "b", "c", "d"):
+            graph.add_node("rife", node_id=node_id)
+        canvas.set_graph(graph)
+        app.processEvents()
+
+        b = canvas.node_items["b"]
+        d = canvas.node_items["d"]
+        b.setSelected(True)
+        d.setSelected(True)
+        selected = {b, d}
+        unselected = {
+            canvas.node_items[node_id] for node_id in ("a", "c")
+        }
+        assert min(item.zValue() for item in selected) > max(
+            item.zValue() for item in unselected
+        )
+        z_values = {node_id: item.zValue() for node_id, item in canvas.node_items.items()}
+
+        canvas.scene().clearSelection()
+        app.processEvents()
+        assert {
+            node_id: item.zValue()
+            for node_id, item in canvas.node_items.items()
+        } == z_values
+    finally:
+        close_window(window)
+
+
+def test_group_view_keeps_its_own_node_stack_order(app):
+    window = MainWindow()
+    try:
+        group = GroupDefinition(
+            id="g",
+            label="组",
+            nodes=(
+                NodeInstance("a", "rife"),
+                NodeInstance("b", "rife"),
+            ),
+        )
+        graph = WorkflowGraph(groups={"g": group})
+        graph.add_node("g", node_id="group")
+        canvas = window.canvas
+        canvas.set_graph(graph)
+        app.processEvents()
+
+        assert canvas.enter_group("group")
+        first_a = canvas.node_items["a"]
+        first_b = canvas.node_items["b"]
+        first_a.setSelected(True)
+        first_a.setSelected(False)
+        assert first_a.zValue() > first_b.zValue()
+
+        assert canvas.exit_group()
+        assert canvas.enter_group("group")
+        assert canvas.node_items["a"].zValue() > canvas.node_items["b"].zValue()
     finally:
         close_window(window)
 
