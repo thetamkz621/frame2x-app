@@ -312,6 +312,11 @@ class ImageSet:
         return tr("{} 张图片 · 尺寸不一", count)
 
 
+def image_path_sort_key(path: str | Path):
+    """Natural frame ordering shared by scanners and incremental previews."""
+    return _sort_key(Path(path))
+
+
 def scan_image_files(
     directory: str | Path,
     *,
@@ -333,7 +338,7 @@ def scan_image_files(
             )
         )
     else:
-        files.sort(key=lambda p: _sort_key(p))
+        files.sort(key=image_path_sort_key)
     return files
 
 

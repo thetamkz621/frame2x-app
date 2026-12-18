@@ -11,7 +11,7 @@ import pytest
 pytest.importorskip("PySide6")
 
 from PySide6.QtCore import QCoreApplication, QEvent, QObject, Qt, Signal
-from PySide6.QtGui import QColor, QPixmap
+from PySide6.QtGui import QColor, QImage, QPixmap
 from PySide6.QtWidgets import QApplication, QWidget
 
 from frame2x import nodes  # noqa: F401
@@ -34,7 +34,7 @@ from frame2x.core.groups import resolve_group_output
 from frame2x.core.registry import REGISTRY
 from frame2x.gui.canvas import NodeCanvas
 from frame2x.gui.main_window import MainWindow
-from frame2x.gui.preview import PreviewPanel
+from frame2x.gui.preview import DecodedImage, PreviewPanel
 from frame2x.gui.preview_controller import PreviewController
 from frame2x.gui.preview_video import (
     NativeVideoBackend,
@@ -260,6 +260,131 @@ def test_preview_panel_navigates_images_and_loads_thumbnails_lazily(app, tmp_pat
         panel.thumbnails.setCurrentIndex(panel._thumb_model.index(2, 0))
         assert wait_until(app, lambda: center_color(panel) == QColor("#669933"))
         assert "3 张图片" in panel.detail.text()
+    finally:
+        panel.close()
+
+
+def test_preview_panel_appends_processing_frames_without_resetting_gallery(
+    app, tmp_path
+):
+    frames = make_frames(tmp_path / "rife", 6, fps=20.0)
+    paths = frames.frame_paths()
+    panel = PreviewPanel()
+    try:
+        panel.resize(320, 420)
+        panel.show()
+        panel.show_processing(
+            "RIFE", "frames", paths[:2], expected=6, fps=20.0
+        )
+        assert wait_until(app, lambda: panel.image.has_image())
+        generation = panel._generation
+        assert panel._thumb_model.rowCount() == 2
+        assert panel.index_label.text() == "2 / 2"
+        assert (generation, 1) in panel._thumb_cache
+
+        panel.show_processing(
+            "RIFE", "frames", paths[:4], expected=6, fps=20.0
+        )
+        assert panel._generation == generation
+        assert panel._thumb_model.rowCount() == 4
+        assert panel.index_label.text() == "4 / 4"
+        assert (generation, 1) in panel._thumb_cache
+        assert wait_until(app, lambda: center_color(panel) == QColor("#993366"))
+
+        panel.step(-1)
+        assert panel._current_index == 2
+        panel.show_processing(
+            "RIFE", "frames", paths, expected=6, fps=20.0
+        )
+        assert panel._generation == generation
+        assert panel._thumb_model.rowCount() == 6
+        assert panel._current_index == 2
+        assert panel.index_label.text() == "3 / 6"
+    finally:
+        panel.close()
+
+
+def test_viewer_decode_serves_current_thumbnail_and_uses_display_size(
+    app, tmp_path, monkeypatch
+):
+    path = make_png(tmp_path / "still.png", "#336699")
+    panel = PreviewPanel()
+    submitted: list[tuple[int, Path, object, object]] = []
+
+    def fake_submit(image_path, maximum, pool):
+        decode_id = 1000 + len(submitted)
+        submitted.append((decode_id, image_path, maximum, pool))
+        return decode_id
+
+    monkeypatch.setattr(panel, "_submit_decode", fake_submit)
+    try:
+        panel.resize(320, 420)
+        panel.show()
+        panel.show_image_paths("图片输入", [path], "1 张图片")
+        assert len(submitted) == 1
+        maximum = submitted[0][2]
+        assert 480 <= maximum.width() <= 800
+        assert 360 <= maximum.height() <= 600
+
+        image = QImage(64, 48, QImage.Format.Format_RGB32)
+        image.fill(QColor("#336699"))
+        panel._on_decoded(
+            submitted[0][0], DecodedImage(image=image, width=64, height=48)
+        )
+        assert panel.image.has_image()
+        assert (panel._generation, 0) in panel._thumb_cache
+        assert len(submitted) == 1
+    finally:
+        panel.close()
+
+
+def test_viewer_coalesces_requests_and_displays_playback_frames(
+    app, tmp_path, monkeypatch
+):
+    paths = [
+        make_png(tmp_path / f"{index:04d}.png", "#336699") for index in range(8)
+    ]
+    panel = PreviewPanel()
+    submitted: list[int] = []
+
+    def fake_submit(image_path, maximum, pool):
+        decode_id = 2000 + len(submitted)
+        submitted.append(decode_id)
+        return decode_id
+
+    monkeypatch.setattr(panel, "_submit_decode", fake_submit)
+    monkeypatch.setattr(panel, "_ensure_thumbnail", lambda _index: None)
+    try:
+        panel.resize(320, 420)
+        panel.show()
+        panel.show_image_paths("帧序列", paths, "8 帧", fps=60.0)
+        assert submitted == [2000]
+
+        panel._play_timer.start(1000)
+        for index in range(1, 6):
+            panel._select_index(index, opportunistic=True)
+        panel._play_timer.stop()
+        assert submitted == [2000]
+
+        red = QImage(64, 48, QImage.Format.Format_RGB32)
+        red.fill(QColor("#ff0000"))
+        panel._on_decoded(2000, DecodedImage(image=red, width=64, height=48))
+        assert center_color(panel) == QColor("#ff0000")
+        assert len(submitted) == 2
+
+        # A manual jump raises the cutoff, so the already-running frame must
+        # not flash before the newly requested frame arrives.
+        panel.step(-1)
+        green = QImage(64, 48, QImage.Format.Format_RGB32)
+        green.fill(QColor("#00ff00"))
+        panel._on_decoded(submitted[1], DecodedImage(image=green, width=64, height=48))
+        assert center_color(panel) == QColor("#ff0000")
+        assert len(submitted) == 3
+
+        blue = QImage(64, 48, QImage.Format.Format_RGB32)
+        blue.fill(QColor("#0000ff"))
+        panel._on_decoded(submitted[2], DecodedImage(image=blue, width=64, height=48))
+        assert center_color(panel) == QColor("#0000ff")
     finally:
         panel.close()
 
@@ -1049,3 +1174,38 @@ def test_stream_scan_reports_only_stable_files_and_coalesces(tmp_path):
     second = make_png(tmp_path / "0002.png", "#996633")
     assert scanner.scan(tmp_path, now=0.25) == (first.resolve(),)
     assert scanner.scan(tmp_path, now=0.4) == (first.resolve(), second.resolve())
+
+
+def test_stream_scanner_does_not_restat_stable_files(tmp_path, monkeypatch):
+    from frame2x.gui.preview_controller import _StableFileScanner
+
+    first = make_png(tmp_path / "0001.png", "#336699")
+    second = make_png(tmp_path / "0002.png", "#996633")
+    scanner = _StableFileScanner(hold_seconds=0.1)
+    scanner.scan(tmp_path, now=0.0)
+    ready = scanner.scan(tmp_path, now=0.2)
+    assert ready == (first.resolve(), second.resolve())
+    assert scanner.scan(tmp_path, now=0.4) == ready
+
+    original_stat = Path.stat
+    stat_calls: list[Path] = []
+
+    def counted_stat(self, *args, **kwargs):
+        stat_calls.append(Path(self))
+        return original_stat(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", counted_stat)
+    assert scanner.scan(tmp_path, now=0.8) is ready
+    assert stat_calls == []
+
+    third = make_png(tmp_path / "0003.png", "#669933")
+    stat_calls.clear()
+    assert scanner.scan(tmp_path, now=0.9) == ready
+    assert [path.resolve() for path in stat_calls] == [third.resolve()]
+    stat_calls.clear()
+    assert scanner.scan(tmp_path, now=1.1) == (
+        first.resolve(),
+        second.resolve(),
+        third.resolve(),
+    )
+    assert [path.resolve() for path in stat_calls] == [third.resolve()]

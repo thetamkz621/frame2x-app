@@ -53,8 +53,10 @@ from . import theme
 from .icons import tinted_standard_icon
 from .preview_video import VideoBackend, create_video_backend
 
-_DECODE_POOL = QThreadPool()
-_DECODE_POOL.setMaxThreadCount(2)
+_VIEWER_POOL = QThreadPool()
+_VIEWER_POOL.setMaxThreadCount(1)
+_THUMBNAIL_POOL = QThreadPool()
+_THUMBNAIL_POOL.setMaxThreadCount(1)
 _THUMBNAIL_CACHE_SIZE = 64
 _THUMBNAIL_SIZE = QSize(96, 72)
 _VIEWER_SIZE = QSize(1600, 1200)
@@ -63,17 +65,36 @@ _VIEWER_SIZE = QSize(1600, 1200)
 class PathSequence:
     """A bounded-size way to look up ordered image paths by index."""
 
-    def __init__(self, count: int, path_at: Callable[[int], Path | None]) -> None:
+    def __init__(
+        self,
+        count: int,
+        path_at: Callable[[int], Path | None],
+        *,
+        values: tuple[Path, ...] | None = None,
+    ) -> None:
         self.count = max(0, int(count))
         self._path_at = path_at
+        self._values = values
 
     @classmethod
     def from_paths(cls, paths: Sequence[Path]) -> PathSequence:
-        values = tuple(Path(path) for path in paths)
+        # Preview streams already own a Path tuple; avoid rebuilding every Path
+        # on the UI thread for large 4K frame sequences.
+        values = tuple(paths)
         return cls(
             len(values),
             lambda index: values[index] if 0 <= index < len(values) else None,
+            values=values,
         )
+
+    def is_prefix_of(self, other: PathSequence) -> bool:
+        if (
+            self._values is None
+            or other._values is None
+            or self.count > other.count
+        ):
+            return False
+        return other._values[: self.count] == self._values
 
     def path_at(self, index: int) -> Path | None:
         if not 0 <= index < self.count:
@@ -185,6 +206,9 @@ class PreviewImage(QLabel):
         self.setPixmap(QPixmap())
         self.setText("")
 
+    def has_image(self) -> bool:
+        return self._source is not None
+
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
         self._rescale()
@@ -234,6 +258,17 @@ class ThumbnailModel(QAbstractListModel):
         if role == Qt.ItemDataRole.UserRole:
             return index.row()
         return None
+
+    def set_paths(
+        self, paths: PathSequence, old_count: int, new_count: int
+    ) -> None:
+        """Extend the model in place while processing appends frames."""
+        if new_count > old_count:
+            self.beginInsertRows(QModelIndex(), old_count, new_count - 1)
+            self._paths = paths
+            self.endInsertRows()
+        else:
+            self._paths = paths
 
     def thumbnail_ready(self, index: int) -> None:
         if 0 <= index < self._paths.count:
@@ -515,7 +550,11 @@ class PreviewPanel(QWidget):
         self._decode_signals.finished.connect(self._on_decoded)
         self._next_decode_id = 1
         self._viewer_request = 0
-        self._viewer_generation = -1
+        self._viewer_cutoff = 0
+        self._viewer_inflight = False
+        self._viewer_inflight_id = 0
+        self._viewer_active: tuple[int, int, int] | None = None
+        self._viewer_pending: tuple[Path, QSize, int, int, int] | None = None
         self._thumb_cache: OrderedDict[tuple[int, int], QIcon] = OrderedDict()
         self._thumb_pending: dict[tuple[int, int], int] = {}
         self._request_target: dict[int, tuple[str, int, int]] = {}
@@ -837,27 +876,34 @@ class PreviewPanel(QWidget):
         self._append_dimensions = append_dimensions
         self.detail.setText(detail)
         self._generation += 1
+        self._viewer_cutoff = 0
+        self._viewer_pending = None
         self._thumb_cache.clear()
         self._thumb_pending.clear()
         self._request_target.clear()
         self._set_status(status, status_kind)
         self.stack.setCurrentWidget(self.image_page)
+        self.image.clear_content()
 
         count = paths.count
         if count <= 0:
             self._hide_gallery_controls()
-            self.image.clear_content()
             self.image.setText(self.tr("没有可预览的图片"))
             self.detail.setText(detail)
             return
-        self._current_index = -1
-        self._replace_thumbnail_model(paths)
+        index = min(max(0, start_index), count - 1)
+        self._current_index = index
+        self.index_label.setText(self.tr("{} / {}").format(index + 1, count))
         self._configure_gallery_controls(count)
         self.frame_slider.blockSignals(True)
         self.frame_slider.setRange(0, max(0, count - 1))
-        self.frame_slider.setValue(min(max(0, start_index), count - 1))
+        self.frame_slider.setValue(index)
         self.frame_slider.blockSignals(False)
-        self._select_index(min(max(0, start_index), count - 1))
+        # Register the viewer decode before the model can request the same
+        # frame as a thumbnail.
+        self._load_current_image(opportunistic=False)
+        self._replace_thumbnail_model(paths)
+        self._sync_thumbnail_selection(index)
 
     def _replace_thumbnail_model(self, paths: PathSequence) -> None:
         old = self._thumb_model
@@ -881,14 +927,19 @@ class PreviewPanel(QWidget):
             old.deleteLater()
 
     def _configure_gallery_controls(self, count: int) -> None:
+        self._sync_gallery_controls(count)
+        self._set_play_state(self.play_button, False)
+
+    def _sync_gallery_controls(self, count: int) -> None:
         is_frames = self._kind == "frames"
         multiple = count > 1
+        if not (is_frames and multiple):
+            self._stop_frame_playback()
         self.navigation.setVisible(multiple)
         self.frame_slider.setVisible(is_frames and multiple)
         self.thumbnails.setVisible(multiple)
         self.play_button.setVisible(is_frames)
         self.play_button.setEnabled(is_frames and multiple)
-        self._set_play_state(self.play_button, False)
         self.previous_button.setEnabled(multiple)
         self.next_button.setEnabled(multiple)
         self._shortcut_previous.setEnabled(multiple)
@@ -1039,6 +1090,54 @@ class PreviewPanel(QWidget):
             status_kind=status_kind,
         )
 
+    def _can_extend_collection(self, kind: str, paths: PathSequence) -> bool:
+        return (
+            self._kind == kind
+            and self._paths is not None
+            and self._paths.count > 0
+            and self._paths.is_prefix_of(paths)
+            and self.stack.currentWidget() is self.image_page
+        )
+
+    def _extend_collection(
+        self,
+        paths: PathSequence,
+        detail: str,
+        *,
+        fps: float = 0.0,
+        append_dimensions: bool = False,
+    ) -> None:
+        """Append newly produced frames without rebuilding the gallery."""
+        old_count = self._paths.count if self._paths is not None else 0
+        new_count = paths.count
+        was_at_end = self._current_index >= max(0, old_count - 1)
+        self._paths = paths
+        if fps and fps > 0:
+            self._fps = float(fps)
+        self._detail_base = detail
+        self._append_dimensions = append_dimensions
+        if self._thumb_model is not None and self.thumbnails.model() is self._thumb_model:
+            self._thumb_model.set_paths(paths, old_count, new_count)
+        self.frame_slider.blockSignals(True)
+        self.frame_slider.setRange(0, max(0, new_count - 1))
+        self.frame_slider.blockSignals(False)
+        self._sync_gallery_controls(new_count)
+        self.detail.setText(detail)
+        if (
+            was_at_end
+            and not self._play_timer.isActive()
+            and self._current_index != new_count - 1
+        ):
+            self._select_index(new_count - 1, opportunistic=True)
+            return
+        if 0 <= self._current_index < new_count:
+            self.index_label.setText(
+                self.tr("{} / {}").format(self._current_index + 1, new_count)
+            )
+            self.frame_slider.blockSignals(True)
+            self.frame_slider.setValue(self._current_index)
+            self.frame_slider.blockSignals(False)
+
     def show_processing(
         self,
         label: str,
@@ -1069,9 +1168,19 @@ class PreviewPanel(QWidget):
             self._paths = None
             return
         self._label = label
+        sequence = PathSequence.from_paths(paths)
+        if self._can_extend_collection(kind, sequence):
+            self._extend_collection(
+                sequence,
+                detail,
+                fps=fps,
+                append_dimensions=append_dimensions,
+            )
+            self._set_status(self.tr("处理中"), "processing")
+            return
         self._show_collection(
             kind,
-            PathSequence.from_paths(paths),
+            sequence,
             detail,
             status=self.tr("处理中"),
             status_kind="processing",
@@ -1083,7 +1192,7 @@ class PreviewPanel(QWidget):
         self._set_status(self.tr("处理中"), "processing")
 
     # --------------------------------------------------------------- gallery
-    def _select_index(self, index: int) -> None:
+    def _select_index(self, index: int, *, opportunistic: bool = False) -> None:
         if self._paths is None:
             return
         if not 0 <= index < self._paths.count:
@@ -1095,24 +1204,31 @@ class PreviewPanel(QWidget):
         self.frame_slider.blockSignals(True)
         self.frame_slider.setValue(index)
         self.frame_slider.blockSignals(False)
-        if self._thumb_model is not None and self.thumbnails.model() is self._thumb_model:
-            model_index = self._thumb_model.index(index, 0)
-            self.thumbnails.setCurrentIndex(model_index)
-            # Select via the selection model to avoid changing the hidden current
-            # item before keyboard navigation and to keep scrolling predictable.
-            selection = self.thumbnails.selectionModel()
-            if selection is not None:
-                from PySide6.QtCore import QItemSelectionModel
+        # Start the viewer request before scrolling the list: QListView then
+        # sees an in-flight viewer decode and does not decode the same frame a
+        # second time as a thumbnail.
+        self._load_current_image(opportunistic=opportunistic)
+        self._sync_thumbnail_selection(index)
 
-                selection.setCurrentIndex(
-                    model_index,
-                    QItemSelectionModel.SelectionFlag.ClearAndSelect
-                    | QItemSelectionModel.SelectionFlag.Rows,
-                )
-            self.thumbnails.scrollTo(
-                model_index, QListView.ScrollHint.EnsureVisible
+    def _sync_thumbnail_selection(self, index: int) -> None:
+        if self._thumb_model is None or self.thumbnails.model() is not self._thumb_model:
+            return
+        model_index = self._thumb_model.index(index, 0)
+        if not model_index.isValid():
+            return
+        self.thumbnails.setCurrentIndex(model_index)
+        # Select via the selection model to avoid changing the hidden current
+        # item before keyboard navigation and to keep scrolling predictable.
+        selection = self.thumbnails.selectionModel()
+        if selection is not None:
+            from PySide6.QtCore import QItemSelectionModel
+
+            selection.setCurrentIndex(
+                model_index,
+                QItemSelectionModel.SelectionFlag.ClearAndSelect
+                | QItemSelectionModel.SelectionFlag.Rows,
             )
-        self._load_current_image()
+        self.thumbnails.scrollTo(model_index, QListView.ScrollHint.EnsureVisible)
 
     def step(self, delta: int) -> None:
         if self._paths is None or self._paths.count <= 0:
@@ -1145,11 +1261,19 @@ class PreviewPanel(QWidget):
         if self._paths is None or self._current_index + 1 >= self._paths.count:
             self._stop_frame_playback()
             return
-        self._select_index(self._current_index + 1)
+        self._select_index(self._current_index + 1, opportunistic=True)
 
     def _stop_frame_playback(self) -> None:
+        was_playing = self._play_timer.isActive()
         self._play_timer.stop()
         self._set_play_state(self.play_button, False)
+        if was_playing and self._paths is not None:
+            # Thumbnail decoding is suppressed while frames advance quickly;
+            # fill the few visible neighbours once playback settles.
+            start = max(0, self._current_index - 2)
+            stop = min(self._paths.count, self._current_index + 3)
+            for index in range(start, stop):
+                self._ensure_thumbnail(index)
 
     def _stop_gallery(self) -> None:
         self._stop_frame_playback()
@@ -1157,8 +1281,18 @@ class PreviewPanel(QWidget):
         self._paths = None
         self._current_index = -1
         self._viewer_request += 1
+        self._viewer_pending = None
 
-    def _load_current_image(self) -> None:
+    def _viewer_target_size(self) -> QSize:
+        dpr = max(1.0, float(self.image.devicePixelRatioF() or 1.0))
+        width = max(480, round(self.image.width() * dpr))
+        height = max(360, round(self.image.height() * dpr))
+        return QSize(
+            min(_VIEWER_SIZE.width(), width),
+            min(_VIEWER_SIZE.height(), height),
+        )
+
+    def _load_current_image(self, *, opportunistic: bool = False) -> None:
         if self._paths is None:
             return
         path = self._paths.path_at(self._current_index)
@@ -1166,55 +1300,58 @@ class PreviewPanel(QWidget):
             self.image.clear_content()
             self.image.setText(self.tr("图片路径无效"))
             return
-        self.image.clear_content()
-        self.image.setText(self.tr("正在载入…"))
+        if not self.image.has_image():
+            self.image.clear_content()
+            self.image.setText(self.tr("正在载入…"))
         self.detail.setText(self._detail_base)
         self._viewer_request += 1
         request_id = self._viewer_request
-        self._viewer_generation = self._generation
-        decode_id = self._request_decode(path, _VIEWER_SIZE, "viewer", request_id)
-        self._request_target[decode_id] = (
-            "viewer",
+        if not opportunistic:
+            # Interactive jumps discard older in-flight results. Playback and
+            # live-frame updates keep showing every completed decode so a slow
+            # 4K decoder advances at its own speed instead of never displaying.
+            self._viewer_cutoff = max(self._viewer_cutoff, request_id)
+        self._viewer_pending = (
+            path,
+            self._viewer_target_size(),
             self._generation,
             request_id,
+            self._current_index,
         )
-        self._ensure_thumbnail(self._current_index)
+        if not self._viewer_inflight:
+            self._start_pending_viewer()
 
-    def _request_decode(
-        self, path: Path, maximum: QSize, kind: str, index: int
-    ) -> int:
+    def _start_pending_viewer(self) -> None:
+        pending = self._viewer_pending
+        if pending is None:
+            return
+        self._viewer_pending = None
+        path, maximum, generation, request_id, index = pending
+        decode_id = self._submit_decode(path, maximum, _VIEWER_POOL)
+        self._viewer_inflight = True
+        self._viewer_inflight_id = decode_id
+        self._viewer_active = (generation, request_id, index)
+
+    def _submit_decode(self, path: Path, maximum: QSize, pool: QThreadPool) -> int:
         decode_id = self._next_decode_id
         self._next_decode_id += 1
         task = _DecodeTask(decode_id, path, maximum, self._decode_signals)
-        _DECODE_POOL.start(task)
-        if kind != "viewer":
-            self._request_target[decode_id] = (kind, 0, index)
+        pool.start(task)
         return decode_id
 
     def _on_decoded(self, decode_id: int, result: DecodedImage) -> None:
+        if decode_id == self._viewer_inflight_id:
+            self._viewer_inflight = False
+            self._viewer_inflight_id = 0
+            active = self._viewer_active
+            self._viewer_active = None
+            self._display_viewer_result(active, result)
+            self._start_pending_viewer()
+            return
         target = self._request_target.pop(decode_id, None)
         if target is None:
             return
         kind, generation, value = target
-        if kind == "viewer":
-            self._viewer_generation = generation
-            if (
-                generation != self._generation
-                or value != self._viewer_request
-                or self._kind not in {"images", "frames"}
-            ):
-                return
-            if result.image is None or result.image.isNull():
-                self.image.clear_content()
-                self.image.setText(self.tr("图片文件无法读取"))
-                return
-            self.image.set_source(result.image)
-            detail = self._detail_base
-            if self._append_dimensions and result.width and result.height:
-                dimensions = f"{result.width}x{result.height}"
-                detail = f"{detail} · {dimensions}" if detail else dimensions
-            self.detail.setText(detail)
-            return
         if (
             kind != "thumbnail"
             or generation != self._generation
@@ -1224,11 +1361,61 @@ class PreviewPanel(QWidget):
             return
         key = (generation, value)
         self._thumb_pending.pop(key, None)
-        self._thumb_cache[key] = QIcon(QPixmap.fromImage(result.image))
+        self._remember_thumbnail(key, result.image)
+
+    def _display_viewer_result(
+        self,
+        active: tuple[int, int, int] | None,
+        result: DecodedImage,
+    ) -> None:
+        if active is None:
+            return
+        generation, request_id, index = active
+        if (
+            generation != self._generation
+            or self._kind not in {"images", "frames"}
+            or request_id < self._viewer_cutoff
+        ):
+            return
+        if result.image is None or result.image.isNull():
+            if request_id == self._viewer_request and self._viewer_pending is None:
+                self.image.clear_content()
+                self.image.setText(self.tr("图片文件无法读取"))
+            return
+        self.image.set_source(result.image)
+        detail = self._detail_base
+        if self._append_dimensions and result.width and result.height:
+            dimensions = f"{result.width}x{result.height}"
+            detail = f"{detail} · {dimensions}" if detail else dimensions
+        self.detail.setText(detail)
+        self._remember_thumbnail((generation, index), result.image)
+
+    def _remember_thumbnail(self, key: tuple[int, int], image: QImage) -> None:
+        self._thumb_pending.pop(key, None)
+        if key not in self._thumb_cache:
+            thumbnail = image.scaled(
+                _THUMBNAIL_SIZE,
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+            self._thumb_cache[key] = QIcon(QPixmap.fromImage(thumbnail))
+        else:
+            self._thumb_cache.move_to_end(key)
         while len(self._thumb_cache) > _THUMBNAIL_CACHE_SIZE:
             self._thumb_cache.popitem(last=False)
         if self._thumb_model is not None:
-            self._thumb_model.thumbnail_ready(value)
+            self._thumb_model.thumbnail_ready(key[1])
+
+    def _viewer_covers(self, index: int) -> bool:
+        if self._viewer_pending is not None:
+            _path, _maximum, generation, _request, pending_index = self._viewer_pending
+            if generation == self._generation and pending_index == index:
+                return True
+        if self._viewer_active is not None:
+            generation, _request, active_index = self._viewer_active
+            if generation == self._generation and active_index == index:
+                return True
+        return False
 
     def _thumbnail_icon(self, generation: int, index: int) -> QIcon:
         key = (generation, index)
@@ -1244,6 +1431,8 @@ class PreviewPanel(QWidget):
             self._paths is None
             or not 0 <= index < self._paths.count
             or self._kind not in {"images", "frames"}
+            or self._play_timer.isActive()
+            or self._viewer_covers(index)
         ):
             return
         key = (self._generation, index)
@@ -1252,14 +1441,9 @@ class PreviewPanel(QWidget):
         path = self._paths.path_at(index)
         if path is None:
             return
-        self._thumb_pending[key] = self._request_decode(
-            path, _THUMBNAIL_SIZE, "thumbnail", index
-        )
-        self._request_target[self._thumb_pending[key]] = (
-            "thumbnail",
-            self._generation,
-            index,
-        )
+        decode_id = self._submit_decode(path, _THUMBNAIL_SIZE, _THUMBNAIL_POOL)
+        self._thumb_pending[key] = decode_id
+        self._request_target[decode_id] = ("thumbnail", self._generation, index)
 
     # ----------------------------------------------------------------- video
     def _set_video_controls_enabled(self, enabled: bool) -> None:

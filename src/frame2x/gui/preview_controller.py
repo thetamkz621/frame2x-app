@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import threading
 import time
 from dataclasses import dataclass
@@ -13,6 +14,7 @@ from ..core.data_types import DATA_TYPES
 from ..core.executor import PreviewStream
 from ..core.graph import NodeInstance
 from ..core.groups import resolve_group_output
+from ..core.media_formats import IMAGE_EXTENSIONS
 from ..core.pseudo import PSEUDO_NODE_TYPE
 from ..core.source_inputs import (
     frame_sequence_source_settings,
@@ -96,39 +98,117 @@ class _TaskWorker(QObject):
 
 
 class _StableFileScanner:
-    """Expose files only after their size and mtime survive two scans."""
+    """Expose files only after their size and mtime survive two scans.
+
+    Processing directories are append-only, so known stable files are never
+    stat'ed or sorted again.  Large 4K sequences can contain tens of thousands
+    of frames; re-walking and re-sorting the whole directory every poll made
+    the preview compete with the encoder while producing no new information.
+    """
 
     def __init__(self, hold_seconds: float = 0.16) -> None:
         self._hold_seconds = hold_seconds
-        self._seen: dict[Path, tuple[int, int, float]] = {}
+        self._directory: Path | None = None
+        self._paths_by_name: dict[str, Path] = {}
+        self._pending: dict[Path, tuple[int, int, float]] = {}
+        self._stable: list[Path] = []
+        self._stable_set: set[Path] = set()
+        self._ready_tuple: tuple[Path, ...] = ()
+
+    def _reset(self, directory: Path | None = None) -> None:
+        self._directory = directory
+        self._paths_by_name.clear()
+        self._pending.clear()
+        self._stable.clear()
+        self._stable_set.clear()
+        self._ready_tuple = ()
 
     def scan(self, directory: Path, now: float | None = None) -> tuple[Path, ...]:
         timestamp = time.monotonic() if now is None else now
+        directory = Path(directory)
+        if self._directory != directory:
+            self._reset(directory)
+        known_present = 0
+        present_names: list[str] = []
+        new_paths: list[Path] = []
         try:
-            from ..core.data import scan_image_files
-
-            files = scan_image_files(directory)
+            with os.scandir(directory) as entries:
+                for entry in entries:
+                    name = entry.name
+                    if name in self._paths_by_name:
+                        known_present += 1
+                        present_names.append(name)
+                        continue
+                    if Path(name).suffix.lower() not in IMAGE_EXTENSIONS:
+                        continue
+                    try:
+                        if not entry.is_file():
+                            continue
+                    except OSError:
+                        continue
+                    path = Path(entry.path)
+                    self._paths_by_name[name] = path
+                    present_names.append(name)
+                    new_paths.append(path)
         except OSError:
-            self._seen.clear()
+            self._reset(directory)
             return ()
-        current: dict[Path, tuple[int, int, float]] = {}
-        ready: list[Path] = []
-        for path in files:
+
+        old_known = len(self._paths_by_name) - len(new_paths)
+        if known_present != old_known:
+            # A file disappeared (or the directory was replaced). Rebuild once
+            # so the incremental cache never displays stale paths.
+            self._reset(directory)
+            new_paths = []
+            for name in present_names:
+                path = directory / name
+                self._paths_by_name[name] = path
+                new_paths.append(path)
+
+        pending_before = list(self._pending.items())
+        for path in new_paths:
             try:
                 stat = path.stat()
             except OSError:
                 continue
+            self._pending[path] = (
+                stat.st_size,
+                stat.st_mtime_ns,
+                timestamp,
+            )
+
+        newly_stable: list[Path] = []
+        for path, previous in pending_before:
+            try:
+                stat = path.stat()
+            except OSError:
+                self._pending.pop(path, None)
+                continue
             signature = (stat.st_size, stat.st_mtime_ns)
-            previous = self._seen.get(path)
-            if previous is not None and previous[:2] == signature:
-                first_seen = previous[2]
+            if previous[:2] != signature:
+                self._pending[path] = (signature[0], signature[1], timestamp)
+                continue
+            if timestamp - previous[2] >= self._hold_seconds:
+                self._pending.pop(path, None)
+                if path not in self._stable_set:
+                    newly_stable.append(path)
+
+        if newly_stable:
+            from ..core.data import image_path_sort_key
+
+            newly_stable.sort(key=image_path_sort_key)
+            if (
+                not self._stable
+                or image_path_sort_key(self._stable[-1])
+                <= image_path_sort_key(newly_stable[0])
+            ):
+                self._stable.extend(newly_stable)
             else:
-                first_seen = timestamp
-            current[path] = (signature[0], signature[1], first_seen)
-            if timestamp - first_seen >= self._hold_seconds:
-                ready.append(path)
-        self._seen = current
-        return tuple(ready)
+                self._stable.extend(newly_stable)
+                self._stable.sort(key=image_path_sort_key)
+            self._stable_set.update(newly_stable)
+            self._ready_tuple = tuple(self._stable)
+        return self._ready_tuple
 
 
 class PreviewStreamWatcher(QObject):
@@ -187,7 +267,10 @@ class PreviewStreamWatcher(QObject):
     def _on_scan_complete(self, generation: int, result, error: str) -> None:
         if error or generation != self._generation or not isinstance(result, StreamScan):
             return
-        if result.paths == self._last_paths:
+        # The incremental scanner returns its cached tuple when nothing became
+        # stable, so identity is enough and avoids comparing tens of thousands
+        # of paths on the GUI thread on every poll.
+        if result.paths is self._last_paths:
             return
         self._last_paths = result.paths
         self.updated.emit(result)
