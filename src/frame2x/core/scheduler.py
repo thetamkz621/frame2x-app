@@ -621,6 +621,20 @@ class Scheduler:
                         self.hooks.state(node_id, NodeState.BLOCKED, snapshot_error)
                         propagate_blocked(node_id)
                         continue
+                    format_error = subset.input_format_error(
+                        node_id, inputs, self.registry
+                    )
+                    if format_error:
+                        record.state = NodeState.FAILED
+                        record.error = format_error
+                        record.message = format_error
+                        failures[node_id] = format_error
+                        self._emit_log(
+                            node_id, record.label, tr("失败: {}", format_error)
+                        )
+                        self.hooks.state(node_id, NodeState.FAILED, format_error)
+                        propagate_blocked(node_id)
+                        continue
                     context["inputs"] = dict(inputs)
                     if node.type == PSEUDO_NODE_TYPE:
                         snapshot = pseudo_snapshot(node)

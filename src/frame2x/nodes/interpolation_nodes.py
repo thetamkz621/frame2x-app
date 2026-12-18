@@ -15,6 +15,7 @@ from ..core.executor import (
     run_process,
 )
 from ..core.i18n import tr
+from ..core.media_formats import ImageFormatParameter
 from ..core.registry import (
     CATEGORY_COLORS,
     FRAME_SEQUENCE,
@@ -362,7 +363,14 @@ def _register_interpolator(executor, spec: InterpolationSpec) -> None:
             category="插帧",
             description=spec.description,
             inputs=(PortDef("frames", "帧序列", FRAME_SEQUENCE),),
-            outputs=(PortDef("frames", "帧序列", FRAME_SEQUENCE),),
+            outputs=(
+                PortDef(
+                    "frames",
+                    "帧序列",
+                    FRAME_SEQUENCE,
+                    formats=ImageFormatParameter("image_format"),
+                ),
+            ),
             params=tuple(params),
             executor=executor,
             lifetime="temporary",

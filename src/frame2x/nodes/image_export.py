@@ -10,6 +10,7 @@ from pathlib import Path
 from ..core.data import ImageItem, ImageSet, resolve_path
 from ..core.executor import ExecutionContext, ExecutionError, NodeExecutor
 from ..core.i18n import tr
+from ..core.media_formats import FormatRule
 from ..core.registry import (
     CATEGORY_COLORS,
     IMAGE_SET,
@@ -114,7 +115,14 @@ REGISTRY.register(
         category="输入 / 输出",
         description="把图片集复制到持久目录，并按顺序安全命名。",
         inputs=(PortDef("images", "图片集", IMAGE_SET),),
-        outputs=(PortDef("images", "图片集", IMAGE_SET),),
+        outputs=(
+            PortDef(
+                "images",
+                "图片集",
+                IMAGE_SET,
+                formats=FormatRule.follow("images"),
+            ),
+        ),
         params=(
             ParamDef(
                 id="output_dir",

@@ -25,6 +25,7 @@ from ..core.executor import (
     run_process,
 )
 from ..core.i18n import tr
+from ..core.media_formats import FormatRule, ImageFormatParameter
 from ..core.registry import (
     CATEGORY_COLORS,
     FRAME_SEQUENCE,
@@ -42,6 +43,8 @@ from .common import as_str
 _BATCH_SIZE = 64
 _SUPPORTED_INPUT_SUFFIXES = {".png", ".jpg", ".jpeg"}
 _OUTPUT_SUFFIXES = {"png": ".png", "jpg": ".jpg"}
+_INPUT_FORMATS = FormatRule.known(("png", "jpg"))
+_OUTPUT_FORMATS = ImageFormatParameter("image_format")
 
 _PROGRESS_LINE = re.compile(r"^\[.*?\]\s*(\d+(?:\.\d+)?)\s*%")
 _FINISHED_LINE = re.compile(r":\s*Finished in \d+(?:\.\d+)?s\b")
@@ -536,20 +539,57 @@ def _register() -> None:
             label="Anime4KCPP",
             category="超分",
             description="使用 Anime4KCPP 对帧序列或图片集进行超分辨率。",
-            inputs=(PortDef("frames", "帧序列", FRAME_SEQUENCE),),
-            outputs=(PortDef("frames", "帧序列", FRAME_SEQUENCE),),
+            inputs=(
+                PortDef("frames", "帧序列", FRAME_SEQUENCE, formats=_INPUT_FORMATS),
+            ),
+            outputs=(
+                PortDef(
+                    "frames",
+                    "帧序列",
+                    FRAME_SEQUENCE,
+                    formats=_OUTPUT_FORMATS,
+                ),
+            ),
             interfaces=(
                 NodeInterface(
                     id="frames",
                     label="帧序列",
-                    inputs=(PortDef("frames", "帧序列", FRAME_SEQUENCE),),
-                    outputs=(PortDef("frames", "帧序列", FRAME_SEQUENCE),),
+                    inputs=(
+                        PortDef(
+                            "frames",
+                            "帧序列",
+                            FRAME_SEQUENCE,
+                            formats=_INPUT_FORMATS,
+                        ),
+                    ),
+                    outputs=(
+                        PortDef(
+                            "frames",
+                            "帧序列",
+                            FRAME_SEQUENCE,
+                            formats=_OUTPUT_FORMATS,
+                        ),
+                    ),
                 ),
                 NodeInterface(
                     id="images",
                     label="图片集",
-                    inputs=(PortDef("images", "图片集", IMAGE_SET),),
-                    outputs=(PortDef("images", "图片集", IMAGE_SET),),
+                    inputs=(
+                        PortDef(
+                            "images",
+                            "图片集",
+                            IMAGE_SET,
+                            formats=_INPUT_FORMATS,
+                        ),
+                    ),
+                    outputs=(
+                        PortDef(
+                            "images",
+                            "图片集",
+                            IMAGE_SET,
+                            formats=_OUTPUT_FORMATS,
+                        ),
+                    ),
                 ),
             ),
             default_interface="frames",

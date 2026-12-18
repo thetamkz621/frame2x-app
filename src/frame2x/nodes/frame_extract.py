@@ -14,6 +14,11 @@ from ..core.executor import (
     run_process,
 )
 from ..core.i18n import tr
+from ..core.media_formats import (
+    IMAGE_FORMAT_IDS,
+    ImageFormatParameter,
+    normalise_image_format,
+)
 from ..core.registry import (
     AUDIO,
     CATEGORY_COLORS,
@@ -32,7 +37,7 @@ from .template import TemplateError, render_commands
 # also usable as an input for common output containers.
 _MP4_AUDIO_CODECS = {"aac", "alac", "mp3"}
 _VFR_POLICIES = {"cfr", "passthrough", "reject"}
-_IMAGE_FORMATS = {"png", "jpg", "jpeg", "webp"}
+_IMAGE_FORMATS = set(IMAGE_FORMAT_IDS)
 
 
 def _frame_rate_policy(video: VideoData, policy: str) -> tuple[float, str]:
@@ -71,11 +76,9 @@ def _expected_frames(video: VideoData, start: float, duration: float, fps: float
 
 
 def _normalise_format(value: object) -> str:
-    image_format = str(value or "png").lower()
-    if image_format == "jpeg":
-        image_format = "jpg"
-    if image_format not in _IMAGE_FORMATS:
-        raise ExecutionError(tr("未知的图像格式: {}", image_format))
+    image_format = normalise_image_format(value or "png")
+    if image_format is None or image_format not in _IMAGE_FORMATS:
+        raise ExecutionError(tr("未知的图像格式: {}", value or ""))
     return image_format
 
 
@@ -385,7 +388,12 @@ REGISTRY.register(
         description="将视频拆分为帧序列与独立音轨",
         inputs=(PortDef("video", "视频", VIDEO),),
         outputs=(
-            PortDef("frames", "帧序列", FRAME_SEQUENCE),
+            PortDef(
+                "frames",
+                "帧序列",
+                FRAME_SEQUENCE,
+                formats=ImageFormatParameter("format"),
+            ),
             PortDef("audio", "音频", AUDIO, optional=True),
         ),
         sections=("main", "command"),

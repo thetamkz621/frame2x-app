@@ -22,6 +22,7 @@ from ..core.executor import (
     run_process,
 )
 from ..core.i18n import tr
+from ..core.media_formats import ImageFormatParameter
 from ..core.registry import (
     CATEGORY_COLORS,
     FRAME_SEQUENCE,
@@ -336,19 +337,40 @@ REGISTRY.register(
         category="超分",
         description="使用 realcugan-ncnn-vulkan 对帧序列或图片集进行超分辨率。",
         inputs=(PortDef("frames", "帧序列", FRAME_SEQUENCE),),
-        outputs=(PortDef("frames", "帧序列", FRAME_SEQUENCE),),
+        outputs=(
+            PortDef(
+                "frames",
+                "帧序列",
+                FRAME_SEQUENCE,
+                formats=ImageFormatParameter("image_format"),
+            ),
+        ),
         interfaces=(
             NodeInterface(
                 id="frames",
                 label="帧序列",
                 inputs=(PortDef("frames", "帧序列", FRAME_SEQUENCE),),
-                outputs=(PortDef("frames", "帧序列", FRAME_SEQUENCE),),
+                outputs=(
+                    PortDef(
+                        "frames",
+                        "帧序列",
+                        FRAME_SEQUENCE,
+                        formats=ImageFormatParameter("image_format"),
+                    ),
+                ),
             ),
             NodeInterface(
                 id="images",
                 label="图片集",
                 inputs=(PortDef("images", "图片集", IMAGE_SET),),
-                outputs=(PortDef("images", "图片集", IMAGE_SET),),
+                outputs=(
+                    PortDef(
+                        "images",
+                        "图片集",
+                        IMAGE_SET,
+                        formats=ImageFormatParameter("image_format"),
+                    ),
+                ),
             ),
         ),
         default_interface="frames",

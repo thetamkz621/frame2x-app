@@ -15,7 +15,9 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
+from .data_types import DATA_TYPES
 from .i18n import tr
+from .media_formats import FormatRule, format_list, resolve_format_rule
 from .migrations import (
     MigrationError,
     backup_if_older,
@@ -258,6 +260,7 @@ class ConnectionDiagnostic:
     reason: str
     can_enable: bool
     summary: str = ""
+    code: str = ""
 
 
 @dataclass(frozen=True)
@@ -366,6 +369,172 @@ class WorkflowGraph:
     def inactive_edges(self) -> tuple[Edge, ...]:
         return tuple(edge for edge in self.edges if not edge.enabled)
 
+    @staticmethod
+    def _definition_parameters(registry, definition, node) -> dict[str, Any]:
+        if node is None:
+            return {}
+        current = getattr(registry, "current_parameters", None)
+        if callable(current):
+            try:
+                return dict(current(definition, node))
+            except (KeyError, TypeError, ValueError):
+                pass
+        return dict(getattr(node, "parameters", {}) or {})
+
+    @staticmethod
+    def _port_format_rule(port, parameters: dict[str, Any]) -> FormatRule:
+        if port is None:
+            return FormatRule()
+        return resolve_format_rule(getattr(port, "formats", None), parameters)
+
+    def _output_format_rule(
+        self,
+        node_id: str,
+        port_id: str,
+        registry,
+        definitions: dict[str, NodeDefinition] | None = None,
+        visiting: set[tuple[str, str]] | None = None,
+    ) -> FormatRule:
+        """Resolve an output's format rule through pass-through connections."""
+        key = (node_id, port_id)
+        seen = set() if visiting is None else visiting
+        if key in seen:
+            return FormatRule()
+        seen.add(key)
+
+        override = definitions or {}
+        node = self.nodes.get(node_id)
+        definition = override.get(node_id)
+        if definition is None and node is not None:
+            definition = self.definition_for(
+                node.type, registry, node.definition_version, node=node
+            )
+        if definition is None or getattr(definition, "missing", False):
+            return FormatRule()
+        port = definition.output_port(
+            port_id, node.variant if node is not None else ""
+        )
+        parameters = self._definition_parameters(registry, definition, node)
+        rule = self._port_format_rule(port, parameters)
+        if rule.formats is not None:
+            return rule
+        if rule.follows and node is not None:
+            incoming = next(
+                (
+                    edge
+                    for edge in self.active_edges()
+                    if edge.target_node == node_id
+                    and edge.target_port == rule.follows
+                ),
+                None,
+            )
+            if incoming is not None:
+                return self._output_format_rule(
+                    incoming.source_node,
+                    incoming.source_port,
+                    registry,
+                    definitions,
+                    seen,
+                )
+        return FormatRule()
+
+    def output_formats(
+        self,
+        node_id: str,
+        port_id: str,
+        registry,
+        definitions: dict[str, NodeDefinition] | None = None,
+    ) -> frozenset[str] | None:
+        """Return known possible formats for an output, or None if unknown."""
+        return self._output_format_rule(
+            node_id, port_id, registry, definitions
+        ).formats
+
+    def input_accepted_formats(
+        self,
+        node_id: str,
+        port_id: str,
+        registry,
+        definitions: dict[str, NodeDefinition] | None = None,
+    ) -> frozenset[str] | None:
+        """Return formats accepted by an input port, or None if unconstrained."""
+        override = definitions or {}
+        node = self.nodes.get(node_id)
+        definition = override.get(node_id)
+        if definition is None and node is not None:
+            definition = self.definition_for(
+                node.type, registry, node.definition_version, node=node
+            )
+        if definition is None or getattr(definition, "missing", False):
+            return None
+        port = definition.input_port(
+            port_id, node.variant if node is not None else ""
+        )
+        parameters = self._definition_parameters(registry, definition, node)
+        rule = self._port_format_rule(port, parameters)
+        return rule.formats
+
+    def _format_conflict(
+        self,
+        source_node: str,
+        source_port: str,
+        target_node: str,
+        target_port: str,
+        registry,
+        definitions: dict[str, NodeDefinition] | None = None,
+    ) -> tuple[frozenset[str], frozenset[str], frozenset[str]] | None:
+        produced = self.output_formats(
+            source_node, source_port, registry, definitions
+        )
+        accepted = self.input_accepted_formats(
+            target_node, target_port, registry, definitions
+        )
+        if produced is None or accepted is None:
+            return None
+        unsupported = produced - accepted
+        if not unsupported:
+            return None
+        return produced, accepted, unsupported
+
+    def input_format_error(
+        self,
+        node_id: str,
+        values: dict[str, Any],
+        registry,
+        definitions: dict[str, NodeDefinition] | None = None,
+    ) -> str | None:
+        """Validate concrete image values against a node's accepted formats."""
+        override = definitions or {}
+        node = self.nodes.get(node_id)
+        definition = override.get(node_id)
+        if definition is None and node is not None:
+            definition = self.definition_for(
+                node.type, registry, node.definition_version, node=node
+            )
+        if definition is None or getattr(definition, "missing", False):
+            return None
+        parameters = self._definition_parameters(registry, definition, node)
+        for port_id, value in values.items():
+            port = definition.input_port(
+                port_id, node.variant if node is not None else ""
+            )
+            accepted = self._port_format_rule(port, parameters).formats
+            if accepted is None:
+                continue
+            spec = DATA_TYPES.for_value(value)
+            actual = spec.concrete_formats(value) if spec is not None else None
+            if actual is None:
+                continue
+            unsupported = actual - accepted
+            if unsupported:
+                return tr(
+                    "{} 收到不支持的图片格式: {}（仅支持 {}）",
+                    tr(definition.label),
+                    format_list(unsupported),
+                    format_list(accepted),
+                )
+        return None
+
     def edge_diagnostic(
         self,
         edge: Edge,
@@ -388,6 +557,7 @@ class WorkflowGraph:
                 tr("连接引用了不存在的源节点"),
                 False,
                 tr("源节点不存在"),
+                "missing_source",
             )
         if target is None and edge.target_node not in override:
             return ConnectionDiagnostic(
@@ -395,6 +565,7 @@ class WorkflowGraph:
                 tr("连接引用了不存在的目标节点"),
                 False,
                 tr("目标节点不存在"),
+                "missing_target",
             )
         source_def = override.get(edge.source_node)
         if source_def is None and source is not None:
@@ -412,6 +583,7 @@ class WorkflowGraph:
                 tr("源节点定义不可用: {}", source.type if source else edge.source_node),
                 False,
                 tr("节点定义缺失"),
+                "missing_definition",
             )
         if target_def is None or getattr(target_def, "missing", False):
             return ConnectionDiagnostic(
@@ -419,6 +591,7 @@ class WorkflowGraph:
                 tr("目标节点定义不可用: {}", target.type if target else edge.target_node),
                 False,
                 tr("节点定义缺失"),
+                "missing_definition",
             )
         source_port = source_def.output_port(
             edge.source_port, source.variant if source else ""
@@ -432,6 +605,7 @@ class WorkflowGraph:
                 tr("{}: 不存在的输出端口 {}", tr(source_def.label), edge.source_port),
                 False,
                 tr("输出端口不存在"),
+                "missing_port",
             )
         if target_port is None:
             return ConnectionDiagnostic(
@@ -439,6 +613,7 @@ class WorkflowGraph:
                 tr("{}: 不存在的输入端口 {}", tr(target_def.label), edge.target_port),
                 False,
                 tr("输入端口不存在"),
+                "missing_port",
             )
         if source_port.type != target_port.type and "any" not in (
             source_port.type,
@@ -455,6 +630,7 @@ class WorkflowGraph:
                 ),
                 False,
                 tr("端口类型不匹配"),
+                "port_type",
             )
         if not edge.enabled and any(
             other.id != edge.id
@@ -468,12 +644,41 @@ class WorkflowGraph:
                 tr("目标输入端口已有活动连接: {}.{}", edge.target_node, edge.target_port),
                 False,
                 tr("输入端口已被占用"),
+                "occupied",
+            )
+        conflict = self._format_conflict(
+            edge.source_node,
+            edge.source_port,
+            edge.target_node,
+            edge.target_port,
+            registry,
+            definitions,
+        )
+        if conflict is not None:
+            produced, accepted, unsupported = conflict
+            return ConnectionDiagnostic(
+                edge,
+                tr(
+                    "{} → {}: 图片格式不兼容（上游可能输出 {}；下游仅接受 {}）",
+                    tr(source_def.label),
+                    tr(target_def.label),
+                    format_list(produced),
+                    format_list(accepted),
+                ),
+                False,
+                tr(
+                    "{} 不支持 {} 输入",
+                    tr(target_def.label),
+                    format_list(unsupported),
+                ),
+                "input_format",
             )
         return ConnectionDiagnostic(
             edge,
             "",
             True,
             "" if edge.enabled else tr("连接当前未启用"),
+            "" if edge.enabled else "inactive",
         )
 
     def digest(self) -> str:
@@ -560,7 +765,7 @@ class WorkflowGraph:
         if registry is not None:
             diagnostic = self.edge_diagnostic(candidate, registry, definitions)
             compatible = not diagnostic.reason
-            if not compatible:
+            if not compatible and diagnostic.code != "input_format":
                 candidate = replace(candidate, enabled=False)
         # Like ordinary connections, an input port has one connection record.
         # A new edge replaces the previous one even when the new edge is
@@ -692,25 +897,123 @@ class WorkflowGraph:
     def _group_definition(
         self, group: GroupDefinition, registry, stack: frozenset[str]
     ) -> NodeDefinition:
-        """Build the external definition from typed endpoints.
+        """Build the external definition from typed endpoints and format rules.
 
         An endpoint is exposed only when its internal connections determine a
-        single port type.
+        single port type. Input endpoints intersect every known internal
+        consumer constraint, following pass-through nodes. Output endpoints
+        follow the internal producer, retaining a symbolic reference when the
+        group itself is a pass-through.
         """
+
+        def parameters_for(node, definition) -> dict[str, Any]:
+            return self._definition_parameters(registry, definition, node)
+
+        def definition_for(node):
+            return self._definition_for(
+                node.type,
+                registry,
+                stack,
+                node.definition_version,
+                node=node,
+            )
+
+        def internal_output_rule(
+            node_id: str,
+            port_id: str,
+            visiting: set[tuple[str, str]] | None = None,
+        ) -> FormatRule:
+            key = (node_id, port_id)
+            seen = set() if visiting is None else visiting
+            if key in seen:
+                return FormatRule()
+            seen.add(key)
+            if node_id == GROUP_INPUT_NODE:
+                return FormatRule.follow(port_id)
+            node = next((item for item in group.nodes if item.id == node_id), None)
+            if node is None:
+                return FormatRule()
+            definition = definition_for(node)
+            port = (
+                definition.output_port(port_id, node.variant)
+                if definition is not None
+                else None
+            )
+            rule = self._port_format_rule(
+                port, parameters_for(node, definition) if definition else {}
+            )
+            if rule.formats is not None:
+                return rule
+            if rule.follows:
+                incoming = next(
+                    (
+                        edge
+                        for edge in group.active_edges()
+                        if edge.target_node == node_id
+                        and edge.target_port == rule.follows
+                    ),
+                    None,
+                )
+                if incoming is not None:
+                    return internal_output_rule(
+                        incoming.source_node,
+                        incoming.source_port,
+                        seen,
+                    )
+            return FormatRule()
+
+        def internal_input_formats(
+            node_id: str,
+            port_id: str,
+            visiting: set[tuple[str, str]] | None = None,
+        ) -> frozenset[str] | None:
+            """Accepted formats for an internal input, including pass-through."""
+            key = (node_id, port_id)
+            seen = set() if visiting is None else visiting
+            if key in seen:
+                return None
+            seen.add(key)
+            node = next((item for item in group.nodes if item.id == node_id), None)
+            if node is None:
+                return None
+            definition = definition_for(node)
+            if definition is None:
+                return None
+            port = definition.input_port(port_id, node.variant)
+            parameters = parameters_for(node, definition)
+            constraints: list[frozenset[str]] = []
+            accepted = self._port_format_rule(port, parameters).formats
+            if accepted is not None:
+                constraints.append(accepted)
+            for edge in group.active_edges():
+                if edge.source_node != node_id:
+                    continue
+                out_port = definition.output_port(edge.source_port, node.variant)
+                out_rule = self._port_format_rule(out_port, parameters)
+                if out_rule.follows != port_id:
+                    continue
+                if edge.target_node == GROUP_OUTPUT_NODE:
+                    continue
+                downstream = internal_input_formats(
+                    edge.target_node,
+                    edge.target_port,
+                    seen,
+                )
+                if downstream is not None:
+                    constraints.append(downstream)
+            if not constraints:
+                return None
+            return frozenset.intersection(*constraints)
+
         inputs: list[PortDef] = []
         for endpoint in group.inputs:
             types: set[str] = set()
+            accepted: list[frozenset[str]] = []
             for node_id, port_id in group.input_targets(endpoint.id):
                 node = next((node for node in group.nodes if node.id == node_id), None)
                 if node is None:
                     continue
-                definition = self._definition_for(
-                    node.type,
-                    registry,
-                    stack,
-                    node.definition_version,
-                    node=node,
-                )
+                definition = definition_for(node)
                 port = (
                     definition.input_port(port_id, node.variant)
                     if definition is not None
@@ -718,8 +1021,24 @@ class WorkflowGraph:
                 )
                 if port is not None:
                     types.add(port.type)
-            if len(types) == 1:
-                inputs.append(PortDef(endpoint.id, endpoint.label, types.pop()))
+                    constraint = internal_input_formats(node_id, port_id)
+                    if constraint is not None:
+                        accepted.append(constraint)
+            if len(types) != 1:
+                continue
+            if accepted:
+                allowed = frozenset.intersection(*accepted)
+                format_rule: FormatRule | None = FormatRule.known(allowed)
+            else:
+                format_rule = None
+            inputs.append(
+                PortDef(
+                    endpoint.id,
+                    endpoint.label,
+                    types.pop(),
+                    formats=format_rule,
+                )
+            )
         outputs: list[PortDef] = []
         for endpoint in group.outputs:
             source = group.output_source(endpoint.id)
@@ -728,20 +1047,25 @@ class WorkflowGraph:
             node = next((node for node in group.nodes if node.id == source[0]), None)
             if node is None:
                 continue
-            definition = self._definition_for(
-                node.type,
-                registry,
-                stack,
-                node.definition_version,
-                node=node,
-            )
+            definition = definition_for(node)
             port = (
                 definition.output_port(source[1], node.variant)
                 if definition is not None
                 else None
             )
             if port is not None:
-                outputs.append(PortDef(endpoint.id, endpoint.label, port.type))
+                rule = internal_output_rule(source[0], source[1])
+                format_rule = (
+                    rule if rule.formats is not None or rule.follows else None
+                )
+                outputs.append(
+                    PortDef(
+                        endpoint.id,
+                        endpoint.label,
+                        port.type,
+                        formats=format_rule,
+                    )
+                )
         return NodeDefinition(
             type=group.id,
             label=group.label,

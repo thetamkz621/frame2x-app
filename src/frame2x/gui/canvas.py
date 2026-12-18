@@ -1508,6 +1508,7 @@ class NodeCanvas(QGraphicsView):
         if not self._edit_allowed():
             return
         self._refresh_execution_states()
+        self._refresh_edge_diagnostics()
         current = self.node_states.get(node_id)
         if (
             current is not None
@@ -1897,6 +1898,39 @@ class NodeCanvas(QGraphicsView):
         spec = DATA_TYPES.get(port.type)
         color_key = spec.color_key if spec is not None else port.type
         return theme.PORT_COLORS.get(color_key, theme.TEXT_MUTED)
+
+    def _refresh_edge_diagnostics(self) -> None:
+        """Re-evaluate parameter-dependent diagnostics without rebuilding items."""
+        definitions = self._edge_definitions()
+        has_invalid = False
+        for item in self.edge_items:
+            diagnostic = self._graph.edge_diagnostic(
+                item.edge, self._registry, definitions
+            )
+            if diagnostic.reason:
+                state = EdgeItem.STATE_INVALID
+                summary = diagnostic.summary or diagnostic.reason
+                has_invalid = True
+            elif not item.edge.enabled:
+                state = EdgeItem.STATE_INACTIVE
+                summary = diagnostic.summary or self.tr("连接当前未启用")
+            else:
+                state = EdgeItem.STATE_ACTIVE
+                summary = ""
+            item.set_diagnostic(state, summary)
+        if has_invalid:
+            if self._badge_overlay is None:
+                overlay = EdgeBadgeOverlay(self)
+                self._scene.addItem(overlay)
+                self._badge_overlay = overlay
+            for item in self.edge_items:
+                item._badge_overlay = self._badge_overlay
+            self._badge_overlay.refresh()
+        elif self._badge_overlay is not None:
+            self._scene.removeItem(self._badge_overlay)
+            self._badge_overlay = None
+            for item in self.edge_items:
+                item._badge_overlay = None
 
     def update_edges(self) -> None:
         for item in self.edge_items:

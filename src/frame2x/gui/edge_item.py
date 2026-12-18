@@ -158,7 +158,7 @@ class EdgeItem(QGraphicsPathItem):
         if overlay is None:
             return
         try:
-            overlay.update()
+            overlay.refresh()
         except RuntimeError:
             self._badge_overlay = None
 
@@ -169,7 +169,7 @@ class EdgeItem(QGraphicsPathItem):
 
     def _label_rect(self) -> QRectF:
         metrics = QFontMetrics(self._label_font())
-        width = min(220.0, float(metrics.horizontalAdvance(self._summary) + 16))
+        width = float(metrics.horizontalAdvance(self._summary) + 16)
         height = float(metrics.height() + 8)
         center = self._badge_center()
         return QRectF(
@@ -211,6 +211,8 @@ class EdgeItem(QGraphicsPathItem):
     def paint(self, painter: QPainter, option, widget=None) -> None:
         super().paint(painter, option, widget)
         if self.path().isEmpty():
+            return
+        if self._state == self.STATE_INVALID:
             return
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
@@ -254,16 +256,22 @@ class EdgeItem(QGraphicsPathItem):
         painter.drawRoundedRect(rect, 4.0, 4.0)
         painter.setFont(self._label_font())
         painter.setPen(QColor(theme.TEXT))
-        text = QFontMetrics(self._label_font()).elidedText(
-            self._summary,
-            Qt.TextElideMode.ElideRight,
-            int(rect.width() - 16.0),
-        )
         painter.drawText(
             rect.adjusted(8.0, 0.0, -8.0, 0.0),
             Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
-            text,
+            self._summary,
         )
+
+    def set_diagnostic(self, state: str, summary: str) -> None:
+        if state == self._state and summary == self._summary:
+            return
+        self.prepareGeometryChange()
+        self._state = state
+        self._summary = summary
+        self.setToolTip(summary if summary and state != self.STATE_ACTIVE else "")
+        self._apply_pen()
+        self._refresh_badge_overlay()
+        self.update()
 
     def set_endpoints(self, start: QPointF, end: QPointF) -> None:
         self.setPath(edge_path(start, end))
@@ -324,12 +332,18 @@ class EdgeBadgeOverlay(QGraphicsItem):
                     margin * 2.0,
                 )
             )
+            if item.isSelected() and item.summary:
+                rect = rect.united(item._label_rect().adjusted(-2.0, -2.0, 2.0, 2.0))
         return rect
 
     def paint(self, painter: QPainter, option, widget=None) -> None:
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        for item in self._invalid_edges():
+        invalid = self._invalid_edges()
+        for item in invalid:
+            if item.isSelected() and item.summary:
+                item._draw_label(painter)
+        for item in invalid:
             item.draw_badge(painter)
         painter.restore()
 

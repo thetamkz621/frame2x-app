@@ -17,6 +17,7 @@ from typing import Any
 
 from .data_types import DATA_TYPES
 from .i18n import tr
+from .media_formats import FormatRuleSource
 
 # Port types. Only exact matches are connectable in the first version.
 VIDEO = "video"
@@ -74,6 +75,7 @@ class PortDef:
     type: str
     optional: bool = False
     section: str = ""
+    formats: FormatRuleSource = None
 
     def __post_init__(self) -> None:
         spec = DATA_TYPES.get(self.type)

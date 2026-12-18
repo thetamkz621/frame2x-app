@@ -15,6 +15,7 @@ from ..core.executor import (
     run_process,
 )
 from ..core.i18n import tr
+from ..core.media_formats import ImageFormatParameter
 from ..core.registry import (
     CATEGORY_COLORS,
     FRAME_SEQUENCE,
@@ -209,7 +210,14 @@ REGISTRY.register(
         category="插帧",
         description="使用 rife-ncnn-vulkan 对帧序列进行插帧",
         inputs=(PortDef("frames", "帧序列", FRAME_SEQUENCE),),
-        outputs=(PortDef("frames", "帧序列", FRAME_SEQUENCE),),
+        outputs=(
+            PortDef(
+                "frames",
+                "帧序列",
+                FRAME_SEQUENCE,
+                formats=ImageFormatParameter("image_format"),
+            ),
+        ),
         params=(
             ParamDef(
                 id="multiplier",

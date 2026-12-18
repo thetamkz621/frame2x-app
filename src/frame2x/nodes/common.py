@@ -8,6 +8,8 @@ from pathlib import Path
 
 from ..core.executor import ExecutionContext, ExecutionError
 from ..core.i18n import tr
+from ..core.media_formats import IMAGE_FORMATS as IMAGE_FORMAT_IDS
+from ..core.media_formats import normalise_image_format
 from ..vulkan import gpu_indices
 
 
@@ -40,14 +42,16 @@ def as_bool(value) -> bool:
     return str(value).strip().lower() in {"1", "true", "yes", "on"}
 
 
-IMAGE_FORMATS = {"png", "jpg", "webp"}
+IMAGE_FORMATS = set(IMAGE_FORMAT_IDS)
 
 
 def output_image_format(parameters: dict) -> str:
     """Validate the image format selected for the ncnn output frames."""
-    text = as_str(parameters.get("image_format"), "png").lower()
-    if text not in IMAGE_FORMATS:
-        raise ExecutionError(tr("不支持的输出图片格式: {}", text))
+    text = normalise_image_format(as_str(parameters.get("image_format"), "png"))
+    if text is None or text not in IMAGE_FORMATS:
+        raise ExecutionError(
+            tr("不支持的输出图片格式: {}", parameters.get("image_format", ""))
+        )
     return text
 
 

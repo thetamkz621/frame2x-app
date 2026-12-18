@@ -18,6 +18,7 @@ from .data import (
     VideoData,
     scan_image_files,
 )
+from .media_formats import formats_from_paths
 
 
 @dataclass(frozen=True)
@@ -36,6 +37,7 @@ class DataTypeSpec:
     artifact_kind: str = ""
     present: Callable[[Any], bool] | None = None
     paths_of: Callable[[Any], tuple[Path, ...]] | None = None
+    formats_of: Callable[[Any], frozenset[str] | None] | None = None
     open_path: Callable[[Any], Path | None] | None = None
 
     def __post_init__(self) -> None:
@@ -72,6 +74,11 @@ class DataTypeSpec:
         if self.open_path is not None:
             return self.open_path(value)
         return self.path_of(value)
+
+    def concrete_formats(self, value: Any) -> frozenset[str] | None:
+        if self.formats_of is None:
+            return None
+        return self.formats_of(value)
 
     @staticmethod
     def summary_of(value: Any) -> str:
@@ -146,6 +153,18 @@ def _images_present(value: ImageSet) -> bool:
     return bool(value.items) and all(item.path.is_file() for item in value.items)
 
 
+def _image_set_formats(value: ImageSet) -> frozenset[str] | None:
+    return formats_from_paths(item.path for item in value.items)
+
+
+def _frame_sequence_formats(value: FrameSequence) -> frozenset[str] | None:
+    try:
+        paths = value.frame_paths()
+    except OSError:
+        return None
+    return formats_from_paths(paths)
+
+
 DATA_TYPES = DataTypeRegistry()
 DATA_TYPES.register(
     DataTypeSpec(
@@ -184,6 +203,7 @@ DATA_TYPES.register(
         artifact_kind="image_set",
         present=_images_present,
         paths_of=lambda value: value.paths(),
+        formats_of=_image_set_formats,
         open_path=lambda value: (
             value.root
             or (value.first().path.parent if value.first() is not None else None)
@@ -202,6 +222,7 @@ DATA_TYPES.register(
         is_directory=True,
         artifact_kind="frame_sequence",
         present=_frames_present,
+        formats_of=_frame_sequence_formats,
     )
 )
 DATA_TYPES.register(

@@ -4588,3 +4588,46 @@ def test_encode_tune_menu_follows_encoder_support(app, monkeypatch):
         assert tune.findData("uhq") < 0
     finally:
         close_window(window)
+
+
+def test_format_diagnostic_refreshes_when_output_format_changes(app):
+    window = MainWindow()
+    try:
+        canvas = window.canvas
+        graph = WorkflowGraph()
+        graph.add_node("frame_extract", node_id="extract", position=(0, 0))
+        graph.add_node("anime4kcpp", node_id="anime", position=(360, 0))
+        canvas.set_graph(graph)
+
+        assert canvas.connect_ports("extract", "frames", "anime", "frames") is None
+        item = canvas.edge_items[0]
+        edge = item.edge
+        assert item.state == "active"
+        assert canvas._badge_overlay is None
+
+        canvas.node_items["extract"]._set_param("format", "webp")
+
+        assert canvas.edge_items[0] is item
+        assert item.state == "invalid"
+        assert item.summary == "Anime4KCPP 不支持 WebP 输入"
+        assert item.toolTip() == item.summary
+        assert canvas._badge_overlay is not None
+        assert edge.enabled
+
+        item.setSelected(True)
+        assert canvas._badge_overlay.boundingRect().contains(item._label_rect())
+
+        long_summary = "Anime4KCPP 不支持 WebP / PNG / JPEG / 其他图片格式 输入"
+        item.set_diagnostic("invalid", long_summary)
+        assert item._label_rect().width() > 220
+        assert canvas._badge_overlay.boundingRect().contains(item._label_rect())
+
+        canvas.node_items["extract"]._set_param("format", "jpg")
+
+        assert item.state == "active"
+        assert item.summary == ""
+        assert item.toolTip() == ""
+        assert canvas._badge_overlay is None
+        assert edge.enabled
+    finally:
+        close_window(window)

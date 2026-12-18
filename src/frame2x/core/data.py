@@ -16,8 +16,8 @@ from pathlib import Path
 from .. import tools
 from .executor import ExecutionError
 from .i18n import tr
+from .media_formats import IMAGE_EXTENSIONS
 
-IMAGE_EXTENSIONS = (".png", ".jpg", ".jpeg", ".webp")
 _NAME_RE = re.compile(r"^(?P<prefix>.*?)(?P<number>\d+)\.(?P<ext>png|jpe?g|webp)$", re.IGNORECASE)
 
 
