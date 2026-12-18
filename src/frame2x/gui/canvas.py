@@ -2208,6 +2208,10 @@ class NodeCanvas(QGraphicsView):
         self.reset_failure_requested.emit(node_id)
 
     # ------------------------------------------------------------------ view
+    def visible_scene_rect(self) -> QRectF:
+        """Return the visible viewport area in scene coordinates."""
+        return self.mapToScene(self.viewport().rect()).boundingRect()
+
     def fit_view(self) -> None:
         rect = self._scene.itemsBoundingRect()
         if rect.isEmpty():

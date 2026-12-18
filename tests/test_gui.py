@@ -10,7 +10,7 @@ import time
 from dataclasses import replace
 from pathlib import Path
 
-from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QPointF, Qt
+from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QContextMenuEvent, QPalette, QPixmap, QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
@@ -4629,5 +4629,106 @@ def test_format_diagnostic_refreshes_when_output_format_changes(app):
         assert item.toolTip() == ""
         assert canvas._badge_overlay is None
         assert edge.enabled
+    finally:
+        close_window(window)
+
+
+
+def test_long_combo_popup_scrolls_and_flips_without_splitting(app):
+    window = MainWindow()
+    try:
+        graph = WorkflowGraph()
+        definition = REGISTRY.require("encode_video")
+        graph.add_node(
+            "encode_video",
+            node_id="encode",
+            parameters=REGISTRY.default_parameters(definition),
+            position=(0.0, 0.0),
+        )
+        window.resize(1200, 800)
+        window.show()
+        canvas = window.canvas
+        canvas.set_graph(graph)
+        canvas.resetTransform()
+        canvas.setSceneRect(QRectF(-1000.0, -1000.0, 2000.0, 2000.0))
+        app.processEvents()
+
+        item = canvas.node_items["encode"]
+        combo = item.param_editor("codec")
+        assert combo is not None
+        combo.clear()
+        for index in range(100):
+            combo.addItem(f"Codec item {index:03d}", f"codec-{index}")
+        combo.setCurrentIndex(0)
+        app.processEvents()
+
+        def center_anchor(fraction: float) -> None:
+            anchor = combo._scene_anchor_rect()
+            visible = canvas.visible_scene_rect()
+            canvas.centerOn(
+                anchor.center().x(),
+                anchor.center().y()
+                - (fraction - 0.5) * visible.height(),
+            )
+            app.processEvents()
+
+        center_anchor(0.20)
+        anchor = combo._scene_anchor_rect()
+        visible = canvas.visible_scene_rect()
+        combo.showPopup()
+        app.processEvents()
+
+        popup = combo._popup_proxy
+        view = combo.view()
+        scrollbar = view.verticalScrollBar()
+        popup_rect = popup.sceneBoundingRect()
+
+        assert popup_rect.top() >= anchor.bottom()
+        assert visible.contains(popup_rect)
+        assert scrollbar.isVisible()
+        assert scrollbar.maximum() > 0
+        rows = combo.maxVisibleItems()
+        row_height = view.sizeHintForRow(0)
+        assert view.viewport().height() <= rows * row_height + 1
+
+        scale = canvas.transform().m11()
+        previous = scrollbar.value()
+        send_wheel(canvas, canvas.mapFromScene(popup_rect.center()))
+        assert scrollbar.value() > previous
+        assert canvas.transform().m11() == pytest.approx(scale)
+
+        window.resize(1100, 740)
+        app.processEvents()
+        app.processEvents()
+        assert canvas.visible_scene_rect().contains(
+            combo._popup_proxy.sceneBoundingRect()
+        )
+
+        combo.hidePopup()
+        combo.setCurrentIndex(80)
+        combo.showPopup()
+        app.processEvents()
+        selected_rect = view.visualRect(combo.model().index(80, 0))
+        assert view.viewport().rect().intersects(selected_rect)
+        assert scrollbar.value() > 0
+
+        combo.hidePopup()
+        center_anchor(0.88)
+        anchor = combo._scene_anchor_rect()
+        visible = canvas.visible_scene_rect()
+        combo.showPopup()
+        app.processEvents()
+        popup_rect = combo._popup_proxy.sceneBoundingRect()
+        assert popup_rect.bottom() <= anchor.top()
+        assert visible.contains(popup_rect)
+
+        combo.hidePopup()
+        combo.clear()
+        combo.addItems(("A", "B", "C"))
+        combo.showPopup()
+        app.processEvents()
+        assert not scrollbar.isVisible()
+        assert scrollbar.maximum() == 0
+        combo.hidePopup()
     finally:
         close_window(window)

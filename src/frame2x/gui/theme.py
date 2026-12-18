@@ -225,6 +225,16 @@ QComboBox QAbstractItemView {
 }
 QComboBox QAbstractItemView::item { min-height: 22px; padding: 2px 6px; color: @text; }
 QComboBox QAbstractItemView::item:selected { background: @selection_bg; color: @selection_text; }
+QAbstractItemView#comboBoxPopupView QScrollBar:vertical {
+    background: @field_bg; width: 10px; margin: 2px 1px 2px 0;
+}
+QAbstractItemView#comboBoxPopupView QScrollBar::handle:vertical {
+    background: @scroll_handle; min-height: 24px; border-radius: 4px;
+}
+QAbstractItemView#comboBoxPopupView QScrollBar::add-line:vertical,
+QAbstractItemView#comboBoxPopupView QScrollBar::sub-line:vertical { height: 0; }
+QAbstractItemView#comboBoxPopupView QScrollBar::add-page:vertical,
+QAbstractItemView#comboBoxPopupView QScrollBar::sub-page:vertical { background: transparent; }
 QAbstractItemView {
     background: @field_bg; color: @text; border: 1px solid @border;
     selection-background-color: @selection_bg; selection-color: @selection_text;
