@@ -1,91 +1,120 @@
 # 开发
 
-## 1. 环境
+## 1. 环境与依赖
 
-- Python 3.10+
-- 运行 GUI 需要 PySide6
-- 端到端测试需要 FFmpeg、RIFE、Real-CUGAN 及模型
+- Python 3.10+（打包校验使用 Python 3.12）
+- PySide6 6.12
+- 测试与检查使用 pytest、pytest-xdist 和 ruff
+- 真实工具端到端测试需要可用的 FFmpeg、RIFE、Real-CUGAN 等外部工具，准备方法见 [外部工具与模型](tools.md)
+
+Linux
 
 ```bash
 python3 -m venv .venv
-.venv/bin/python -m pip install -r requirements-dev.lock
-.venv/bin/python -m pip install -e . --no-deps
+source activate
+python3 -m pip install -r requirements-dev.lock
+python3 -m pip install -e . --no-deps
 ```
 
-依赖版本在 `pyproject.toml` 中固定；`requirements.lock` 和
-`requirements-dev.lock` 提供完整依赖闭包。
+Windows
 
-发行名是 `frame2x-app`，import 包是 `frame2x`（模块名不能包含连字符）。
+```powershell
+py -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements-dev.lock
+python -m pip install -e . --no-deps
+```
+
+> 请根据平台自行替换后续示例命令
+>
+> (Windows) `python` <-> `python3` (Linux)
+
+发行名是 `frame2x-app`，导入包是 `frame2x`；GUI 命令为 `frame2x-app`（兼容别名 `frame2x`），无界面命令为 `frame2x-run`。
+
+依赖声明位于 `pyproject.toml`，三个锁文件提供完整固定版本，修改依赖时需同步更新：
+
+| 文件 | 用途 |
+|---|---|
+| `requirements.lock` | 运行时依赖闭包 |
+| `requirements-dev.lock` | 引入运行时依赖，并加入 pytest、pytest-xdist 和 ruff |
+| `requirements-package.lock` | 引入运行时依赖，并加入 PyInstaller、setuptools 和平台打包依赖 |
 
 ## 2. 运行
 
 ```bash
-.venv/bin/python -m frame2x      # GUI
-.venv/bin/frame2x-run flow.json  # 无界面运行
+frame2x-app                     # GUI
+frame2x-run workflow.json       # 无界面运行
+frame2x-run --check-env         # 检查工具与模型
 ```
 
-GUI 的发行命令是 `frame2x-app`；`frame2x` 是兼容别名。
+直接运行 GUI 时可用 `QT_QPA_PLATFORM=offscreen` 做无显示验证；`tests/conftest.py` 已为测试默认设置该变量，并使用临时设置、日志、翻译缓存和工作区隔离用户环境。
 
-## 3. 测试
+## 3. 测试与检查
 
 ```bash
-.venv/bin/python -m pytest -n auto   # 按 CPU 数并行
-.venv/bin/python -m pytest           # 单进程，便于调试
-FRAME2X_E2E=1 .venv/bin/python -m pytest tests/test_e2e.py
+pytest
+ruff check src tests scripts packaging
+python3 scripts/update_translations.py --check --no-compile
 ```
 
-`pytest-xdist` 把用例分发到多个进程，适合日常全量回归；调试单个用例时改用
-`-n 0` 或直接指定测试文件。真实工具的端到端测试建议串行运行，避免多个实例争用 GPU。
+Qt/GUI 测试应保持单进程，建议不使用 `pytest -n auto`；跨进程启动 Qt 时可能出现偶发的段错误。
 
-- `test_graph.py`：图模型、JSON、校验、拓扑排序。
-- `test_clipboard.py`：复制快照、ID 重映射、组定义克隆与剪贴板校验。
-- `test_execution_signature.py`：输出参数、上游依赖、非缓存参数和连接变化的执行签名。
-- `test_history.py`：history v6 图/输出快照、运行日志、产物状态与缓存复现。
-- `test_pseudo.py`：历史节点来源、组内回放、pin owner 状态、会话归属和孤立 pin 清理。
-- `test_scheduler.py`：执行顺序、失败传播、取消、无效图。
-- `test_gui.py`：offscreen 窗口、节点编辑、参数、主题、信息面板。
-- `test_vulkan.py`：设备选项、延迟求值、探测开关与超时回退。
-- `test_e2e.py`：真实 FFmpeg / RIFE / Real-CUGAN 链路，默认跳过。
+真实工具端到端测试默认跳过，需要显式启用：
 
-`tests/conftest.py` 设置 `QT_QPA_PLATFORM=offscreen`，GUI 测试不需要显示器。
-GUI 测试关闭窗口前会清除 dirty 状态，避免未保存对话框阻塞；关闭后立即
-`deleteLater()`，防止隐藏窗口在整轮测试中累积拖慢后续用例。
+```bash
+FRAME2X_E2E=1 pytest tests/test_e2e.py
+```
 
-## 4. 目录
+测试按领域组织：核心图与调度、数据对象与格式校验、缓存与历史、节点组与 Pseudo 节点、各内置节点、工具发现、i18n 与布局、GUI offscreen 行为和打包守卫。外部工具测试会在工具不可用时自动跳过。
+
+## 4. 项目结构
 
 ```text
 src/frame2x/
-  core/      graph, groups, registry, data, executor, scheduler, demo
-  nodes/     内置节点定义与执行器
-  gui/       main_window, canvas, node_item, node_info, edge_item, theme
-  app.py     GUI 入口
-  cli.py     无界面入口
-  tools.py   外部程序与模型发现
-  vulkan.py  Vulkan 设备枚举
-tests/       单元、节点组、GUI、端到端测试
-docs/        架构与开发文档
+├─core/             图模型、注册表、数据、调度、缓存、历史、Pseudo、插件与 i18n
+├─nodes/            内置节点定义与执行器
+├─gui/              PySide6 画布、节点/连线图元、主窗口、设置、历史、预览与主题
+├─app.py            GUI 入口
+├─cli.py            无界面入口
+├─paths.py          用户数据、设置、日志与翻译缓存路径
+├─tools.py          外部程序、模型目录与能力探测
+├─vulkan.py         Vulkan 设备枚举
+├─anime4kcpp.py     Anime4KCPP 能力探测与选项
+└─i18n_pseudo.py    伪本地化辅助
+scripts/            检查、翻译、打包、产物守卫与冒烟脚本
+packaging/          PyInstaller spec、入口脚本、桌面文件与分发说明
+presets/            内置节点组预设
+tests/              单元、节点、GUI offscreen 与端到端测试
+docs/               使用、工具、架构、开发、本地化与插件文档
 ```
 
 ## 5. 新增节点
 
-1. 在 `src/frame2x/nodes/` 新建模块，定义执行器和 `NodeDefinition`。
-2. 执行器实现 `run(node, parameters, inputs, ctx)`，返回输出端口到数据对象的字典。
-3. 在 `src/frame2x/nodes/__init__.py` 导入模块，触发注册。
-4. 添加单元测试；调用外部工具时添加端到端测试。
-5. 调用外部程序时在 `NodeDefinition.tools` 中声明键名（`ffmpeg`、`rife` 等），
-   缓存键会包含该程序的大小与修改时间；替换工具后旧结果自动失效。
+1. 在 `src/frame2x/nodes/` 中新增模块，定义执行器和 `NodeDefinition`。
+2. 执行器实现 `run(node, parameters, inputs, ctx)`，返回 `{输出端口: 数据对象}`。
+3. 在 `src/frame2x/nodes/__init__.py` 导入模块以注册节点。
+4. 为执行逻辑、参数校验和外部命令参数生成添加测试；调用外部工具时添加受 `FRAME2X_E2E` 保护的端到端测试。
 
 ```python
 from ..core.executor import ExecutionContext, NodeExecutor
+from ..core.i18n import tr
 from ..core.registry import FRAME_SEQUENCE, REGISTRY, NodeDefinition, PortDef
 
 
 class MyExecutor(NodeExecutor):
-    def run(self, node, parameters, inputs, ctx: ExecutionContext) -> dict:
+    def run(
+        self,
+        node,
+        parameters: dict,
+        inputs: dict,
+        ctx: ExecutionContext,
+    ) -> dict:
         frames = inputs["frames"]
-        ctx.log("start")
+        ctx.log(tr("开始处理"))
         ctx.progress(0.0)
-        # 处理输入，写入 ctx.work_dir
+        ctx.check_cancel()
+        # 示例直接透传输入；实际节点应将产物写入 ctx.work_dir，
+        # 并返回相应的类型化数据对象。
         ctx.progress(1.0)
         return {"frames": frames}
 
@@ -94,60 +123,65 @@ REGISTRY.register(
     NodeDefinition(
         type="my_node",
         label="我的节点",
-        category="处理",
+        category="帧序列",
+        description="示例处理节点",
         inputs=(PortDef("frames", "帧序列", FRAME_SEQUENCE),),
         outputs=(PortDef("frames", "帧序列", FRAME_SEQUENCE),),
         executor=MyExecutor,
-        color="#4f7a80",
-        tools=("ffmpeg",),
     )
 )
 ```
 
-执行器约定：
+### 执行器约定
 
-- 参数和输入是提交时的快照，不修改 `NodeInstance`。
-- 文件写入 `ctx.work_dir` 或显式解析后的路径。启用缓存时 `ctx.work_dir` 指向
-  `cache/<key>/products/`，不要假设它在 `runs/` 下。
-- 长任务检查 `ctx.check_cancel()`，外部命令优先使用 `run_process`。
-- 可预期失败抛 `ExecutionError`；不要抛出裸异常。
-- GPU 节点设置 `gpu = True`，调度器会串行化。
-- 输出应可重复：缓存按参数、输入、程序版本与工具指纹判断是否复用。
-- 不在工作线程操作 Qt。
+- 参数和输入在提交时已快照，执行器不得修改 `NodeInstance` 或上游数据对象。
+- 产物写入 `ctx.work_dir`，或通过 `ctx.resolve()` 解析到工作区内的目标路径；启用缓存时 `ctx.work_dir` 指向缓存 staging 目录。
+- 长任务检查 `ctx.check_cancel()`，外部命令优先使用 `run_process()`。
+- 可预期失败抛出 `ExecutionError`，消息面向用户；进度和日志通过 `ctx.progress()`、`ctx.log()` 上报。
+- 需要独占 GPU 的执行器设置 `gpu = True`，由调度器的 GPU 信号量串行化。
+- 不在工作线程中操作 Qt。
 
-## 6. 参数与端口
+### 参数与节点能力
 
-`ParamDef.kind` 支持：
+- `ParamDef.kind` 支持 `text`、`path`、`path_list`、`int`、`float`、`choice`、`multi_choice` 和 `bool`。
+- `choices` 可为静态元组或回调；`visible_when`、`validator`、`depends_on`、`affects_cache`、`required` 和 `section` 等字段控制可见性、校验、依赖与缓存语义。
+- `NodeInterface` 用于声明多种输入形态，`sections` 用于多段布局；`template_builder` 和 `template_active_params` 用于命令模板；`cacheable_when` 可按参数跳过缓存。
+- 声明式 JSON 插件的字段较少且仍属实验性，见 [声明式节点插件](plugins.md)。
 
-| kind | 控件 | 存储值 |
-|---|---|---|
-| text | QLineEdit | str |
-| path | QLineEdit + 浏览按钮 | str |
-| int | QSpinBox | int |
-| float | QDoubleSpinBox | float |
-| choice | QComboBox | str |
-| bool | QCheckBox | bool |
+### 新增端口类型
 
-`choices` 可以是静态元组，也可以是返回元组的函数。函数形式用于延迟昂贵求值，
-由 GUI 在构建设备下拉框时调用。
+1. 在 `core/registry.py` 定义类型常量。
+2. 在 `core/data_types.py` 注册 `DataTypeSpec`（序列化 ID、预览类别、路径与格式信息等）。
+3. 在 `gui/theme.py` 补充端口颜色。
+4. 为数据对象、连接校验和执行器补充测试。
 
-新增端口类型：
+## 6. 打包
 
-1. 在 `core/registry.py` 增加类型常量。
-2. 在 `gui/theme.py` 的 `PORT_COLORS` 增加颜色。
-3. 定义不可变数据对象；连接校验要求类型完全相等。
-4. 如需打开输出，在 `gui/canvas.py` 的 `open_output()` 增加分支。
+当前打包流程用于本地构建和验证，不依赖 CI：
+
+```bash
+pip install -r requirements-package.lock
+pip install -e . --no-deps
+python3 scripts/build_package.py --clean --archive
+python3 scripts/smoke_bundle.py dist/frame2x-app --gui-smoke
+```
+
+`build_package.py` 会校验并编译 `.ts`，使用 `packaging/frame2x.spec` 构建 onedir 包（GUI 与无界面 CLI），复制 `LICENSE`、`README.md`、第三方许可、工具说明和 Linux desktop 文件，写入 `build-info.json`，并默认运行产物守卫。`--archive` 会生成当前平台的 `.zip` / `.tar.gz` 和 `.sha256`。
+
+- `--clean`：清理旧的 bundle、PyInstaller 工作目录和当前平台归档。
+- `--prepare-only`：只校验和编译翻译，不运行 PyInstaller。
+- `--strict-python`：要求当前 Python 与打包版本（3.12）一致。
+- `--skip-translations-check`、`--no-guard`：仅用于本地调试时跳过对应检查。
+- `scripts/package_guard.py <bundle>`：单独复核分发文档、资源、翻译和禁止打包的文件。
+- `scripts/smoke_bundle.py <bundle> --gui-smoke`：在隔离设置和工作区下验证 CLI、Vulkan 探测与 GUI 启动。
+- `scripts/check_release_version.py vX.Y.Z`：可选地校验发布 tag 与 `frame2x.__version__` 一致。
 
 ## 7. 代码约定
 
-- `core/`、`nodes/` 不导入 PySide6。
-- 工作流 JSON 只保存实例；节点定义由程序注册表提供。
-- 参数读取使用 `effective_parameters()`，缺失参数回落到默认值。
-- 相对路径基于工作区解析，日志打印绝对路径。
-- 修改调度语义、线程模型或状态机时同步更新 `docs/architecture.md`。
-- 图编辑必须通过 `gui/canvas.py` 的方法修改 `WorkflowGraph`，撤销历史在那里以
-  快照命令记录；直接改图会绕过 Undo/Redo。
-- 节点组运行时，内部节点 id 为 `<实例id>::<内部id>`；组内连线使用
-  `__group_input__` / `__group_output__` 哨兵节点和端点 ID。修改展开语义或组格式时
-  同步更新 `docs/architecture.md` 和工作流格式版本。
-- 修改画布交互、节点布局或主题时同步更新本文档或架构文档。
+- `core/`、`nodes/`、`tools.py`、`paths.py`、`vulkan.py` 和 `anime4kcpp.py` 不依赖 PySide6；GUI、CLI 和测试共用同一套图模型与执行引擎。
+- 参数读取使用 `effective_parameters()` / `current_parameters()`，缺失值回落到定义中的默认值；执行器不要直接修改节点实例。
+- 节点参数和输出中的相对路径以工作区为基准解析，日志记录绝对路径。
+- 画布编辑通过 `NodeCanvas` / `gui/commands.py` 的快照命令修改 `WorkflowGraph`，不要在界面外直接改图。
+- 修改图格式、组格式、历史格式、缓存键或调度语义时，同步更新格式版本、迁移和 `docs/architecture.md`。
+- 新增或修改用户可见文本时，按 [本地化](i18n.md) 更新源文本与 `.ts`，并运行翻译校验。
+- 修改核心行为或界面交互时补充对应测试；提交前运行测试、ruff 和 `git diff --check`。
