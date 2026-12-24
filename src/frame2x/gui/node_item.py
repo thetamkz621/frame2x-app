@@ -78,6 +78,7 @@ class NodeItem(QGraphicsObject):
         self._params = definition.params_for(node.variant)
         self._defaults = NodeRegistry.default_parameters(definition, node.variant)
         self._variant_combo: NodeComboBox | None = None
+        self._variant_label: QLabel | None = None
         self._pseudo = node.type == PSEUDO_NODE_TYPE
         self._pseudo_snapshot = pseudo_snapshot(node) if self._pseudo else None
         self._run_locked = False
@@ -88,29 +89,7 @@ class NodeItem(QGraphicsObject):
         )
         self.setAcceptHoverEvents(True)
         self.setZValue(self.Z_BASE)
-        tooltip = " · ".join(
-            part
-            for part in (
-                node_text.translate(definition.label),
-                node_text.translate(definition.category),
-                node_text.translate(definition.description),
-            )
-            if part
-        )
-        if self._pseudo_snapshot is not None:
-            tooltip = " · ".join(
-                part
-                for part in (
-                    tooltip,
-                    self.tr("来源运行 {}").format(
-                        self._pseudo_snapshot.source_run_id
-                    ),
-                    self.tr("只读历史产物"),
-                )
-                if part
-            )
-        if tooltip:
-            self.setToolTip(tooltip)
+        self._refresh_tooltip()
 
         self._sections = definition.sections_for(node.variant)
         self.WIDTH = self._preferred_width()
@@ -118,6 +97,7 @@ class NodeItem(QGraphicsObject):
         self._param_proxies: list[QGraphicsProxyWidget] = []
         self._param_editors: dict[str, QWidget] = {}
         self._param_labels: dict[str, QLabel] = {}
+        self._browse_buttons: dict[str, QPushButton] = {}
         self._param_rows: dict[str, tuple[QWidget, ...]] = {}
         self._multi_toggle_available: dict[str, bool] = {}
         self._info_panel: NodeInfoPanel | None = None
@@ -357,10 +337,10 @@ class NodeItem(QGraphicsObject):
         layout = container.layout()
         if layout is None:
             return
-        label_text = self.tr("输入模式")
-        label = QLabel(label_text)
+        label = QLabel("")
         label.setWordWrap(True)
-        label.setToolTip(label_text)
+        self._variant_label = label
+        self._refresh_variant_selector()
         label.setStyleSheet(
             f"color:{theme.TEXT_MUTED}; font-size:11px; background:transparent;"
         )
@@ -380,6 +360,23 @@ class NodeItem(QGraphicsObject):
         self._variant_combo = combo
         layout.insertWidget(0, label)
         layout.insertWidget(1, combo)
+
+    def _refresh_variant_selector(self) -> None:
+        if self._variant_label is not None:
+            label_text = self.tr("输入模式")
+            self._variant_label.setText(label_text)
+            self._variant_label.setToolTip(label_text)
+        combo = self._variant_combo
+        if combo is None:
+            return
+        current = combo.currentData()
+        combo.blockSignals(True)
+        for index, interface in enumerate(self.definition.interfaces):
+            display = node_text.translate(interface.label)
+            combo.setItemText(index, display)
+            combo.setItemData(index, display, Qt.ItemDataRole.ToolTipRole)
+        combo.setCurrentIndex(max(combo.findData(current), 0))
+        combo.blockSignals(False)
 
     def _build_parameters(self, params: tuple[ParamDef, ...]) -> QWidget | None:
         if not params:
@@ -519,6 +516,7 @@ class NodeItem(QGraphicsObject):
             button.setObjectName("pathBrowse")
             button.setFixedSize(28, edit.sizeHint().height())
             button.setToolTip(self.tr("浏览文件"))
+            self._browse_buttons[param.id] = button
 
             def browse(_checked=False, edit=edit, param=param) -> None:
                 current = edit.text().strip()
@@ -699,6 +697,41 @@ class NodeItem(QGraphicsObject):
                 editor.setItemData(index, display, Qt.ItemDataRole.ToolTipRole)
             editor.setCurrentIndex(max(editor.findData(current), 0))
             editor.blockSignals(False)
+        elif isinstance(editor, QCheckBox):
+            label_text = node_text.translate(param.label)
+            editor.setText(label_text)
+            editor.setToolTip(label_text)
+        elif isinstance(editor, GpuSelector):
+            editor.retranslate_ui()
+        elif isinstance(editor, PathListEditor):
+            editor.retranslate_ui(
+                file_filter=(
+                    node_text.translate(param.file_filter)
+                    if param.file_filter
+                    else ""
+                ),
+                dialog_title=node_text.translate(param.label),
+            )
+        elif param.kind == "path":
+            path_edit = editor.findChild(QLineEdit)
+            if path_edit is not None:
+                placeholder = node_text.translate(param.placeholder)
+                path_edit.setPlaceholderText(placeholder)
+                path_edit.setToolTip(placeholder)
+        elif isinstance(editor, QPlainTextEdit):
+            placeholder = node_text.translate(param.placeholder)
+            editor.setPlaceholderText(placeholder)
+            tooltip = node_text.translate(param.help) or placeholder
+            editor.setToolTip(tooltip)
+        elif isinstance(editor, QLineEdit):
+            placeholder = node_text.translate(param.placeholder)
+            editor.setPlaceholderText(placeholder)
+            tooltip = (
+                placeholder
+                if param.kind == "path"
+                else node_text.translate(param.help) or placeholder
+            )
+            editor.setToolTip(tooltip)
         elif isinstance(editor, (QSpinBox, QDoubleSpinBox)):
             minimum = param.resolved_minimum(values)
             maximum = param.resolved_maximum(values)
@@ -722,6 +755,53 @@ class NodeItem(QGraphicsObject):
             label.setText(label_text)
             label.setToolTip(label_text)
         self._apply_param_visibility(param.id)
+
+    def _refresh_tooltip(self) -> None:
+        tooltip = " · ".join(
+            part
+            for part in (
+                node_text.translate(self.definition.label),
+                node_text.translate(self.definition.category),
+                node_text.translate(self.definition.description),
+            )
+            if part
+        )
+        if self._pseudo_snapshot is not None:
+            tooltip = " · ".join(
+                part
+                for part in (
+                    tooltip,
+                    self.tr("来源运行 {}").format(
+                        self._pseudo_snapshot.source_run_id
+                    ),
+                    self.tr("只读历史产物"),
+                )
+                if part
+            )
+        self.setToolTip(tooltip)
+
+    def retranslate_ui(self) -> None:
+        """Refresh node-owned text while retaining controls and their values."""
+        self._refresh_tooltip()
+        width = self._preferred_width()
+        if width != self.WIDTH:
+            self.prepareGeometryChange()
+            self.WIDTH = width
+            for layout in self._section_layout.values():
+                widget = layout.get("widget")
+                if widget is not None:
+                    widget.setFixedWidth(int(self.WIDTH) - 20)
+        self._refresh_variant_selector()
+        for param in self._params:
+            self._refresh_param_ui(param.id)
+            button = self._browse_buttons.get(param.id)
+            if button is not None:
+                button.setToolTip(self.tr("浏览文件"))
+        if self._info_panel is not None:
+            self._info_panel.setFixedWidth(int(self.WIDTH) - 20)
+            self._info_panel.retranslate_ui()
+        self._relayout()
+        self.update()
 
     def _refresh_dependents(self, param_id: str) -> None:
         """Refresh choices, ranges, labels and visibility after a dependency."""

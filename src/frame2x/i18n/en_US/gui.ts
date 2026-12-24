@@ -605,6 +605,14 @@ The file or directory will be deleted and this cannot be undone.</translation>
         <translation>Historical artifact pins…</translation>
     </message>
     <message>
+        <source>撤销 {}</source>
+        <translation>Undo {}</translation>
+    </message>
+    <message>
+        <source>重做 {}</source>
+        <translation>Redo {}</translation>
+    </message>
+    <message>
         <source>对齐与分布</source>
         <translation>Align and distribute</translation>
     </message>
@@ -2704,10 +2712,6 @@ This will not delete artifacts, cache, run directories, or execution history. Co
         <translation>Follow system</translation>
     </message>
     <message>
-        <source>*重启后生效</source>
-        <translation>*Restart required</translation>
-    </message>
-    <message>
         <source>界面语言</source>
         <translation>Interface language</translation>
     </message>
@@ -2898,6 +2902,14 @@ This will not delete artifacts, cache, run directories, or execution history. Co
         <translation>Detected automatically</translation>
     </message>
     <message>
+        <source>无法切换语言</source>
+        <translation>Unable to switch language</translation>
+    </message>
+    <message>
+        <source>无法加载语言资源：{}</source>
+        <translation>Unable to load language resources: {}</translation>
+    </message>
+    <message>
         <source>保存设置失败</source>
         <translation>Failed to save settings</translation>
     </message>
@@ -2994,6 +3006,10 @@ This will not delete artifacts, cache, run directories, or execution history. Co
     <message>
         <source>运行结束后会自动刷新当前结果。</source>
         <translation>The latest result will appear here when the run finishes.</translation>
+    </message>
+    <message>
+        <source>播放</source>
+        <translation>Play</translation>
     </message>
 </context>
 <context>

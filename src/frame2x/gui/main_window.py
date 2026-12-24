@@ -5,6 +5,7 @@ from __future__ import annotations
 import shutil
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 from PySide6.QtCore import QObject, QSize, Qt, QTimer, Signal
@@ -63,7 +64,9 @@ from .notices import NoticeStack, Toast
 from .preview import PreviewPanel
 from .preview_controller import PreviewController
 from .pseudo import PseudoPinManagerDialog, PseudoProvenanceDialog
+from .retranslation import TranslationBindings
 from .settings_dialog import SettingsDialog
+from .translations import language_controller, subscribe_language_changes
 
 APP_TITLE = "frame2x-app"
 DEFAULT_WINDOW_SIZE = (1520, 940)
@@ -109,6 +112,11 @@ class MainWindow(QMainWindow):
 
     def __init__(self) -> None:
         super().__init__()
+        self._translations = TranslationBindings()
+        self._language_controller = language_controller()
+        self._language_subscription = subscribe_language_changes(
+            self._language_controller, self, "_retranslate_ui"
+        )
         self.registry = REGISTRY
         self.settings_store = SettingsStore()
         self.settings_error = ""
@@ -381,9 +389,16 @@ class MainWindow(QMainWindow):
             )
 
     # ------------------------------------------------------------------ setup
-    def _action(self, text: str, slot, shortcut: str | None = None, icon=None) -> QAction:
-        action = QAction(text, self)
-        action.setToolTip(text)
+    def _action(
+        self,
+        text: Callable[[], str],
+        slot,
+        shortcut: str | None = None,
+        icon=None,
+    ) -> QAction:
+        action = QAction("", self)
+        self._translations.bind(action.setText, text)
+        self._translations.bind(action.setToolTip, text)
         if icon is not None:
             action.setIcon(self.style().standardIcon(icon))
         if shortcut:
@@ -394,7 +409,7 @@ class MainWindow(QMainWindow):
     def _create_actions(self) -> None:
         style = QStyle.StandardPixmap
         self.action_new = self._action(
-            self.tr("新建"),
+            lambda: self.tr("新建"),
             lambda: self._request_document_action(
                 self.tr("新建"), self.new_workflow
             ),
@@ -402,7 +417,7 @@ class MainWindow(QMainWindow):
             style.SP_FileIcon,
         )
         self.action_open = self._action(
-            self.tr("打开…"),
+            lambda: self.tr("打开…"),
             lambda: self._request_document_action(
                 self.tr("打开工作流"), self.open_workflow
             ),
@@ -410,130 +425,154 @@ class MainWindow(QMainWindow):
             style.SP_DialogOpenButton,
         )
         self.action_demo = self._action(
-            self.tr("载入示例工作流"),
+            lambda: self.tr("载入示例工作流"),
             lambda: self._request_document_action(
                 self.tr("载入示例工作流"), self.load_demo
             ),
         )
-        self.action_save = self._action(self.tr("保存"), self.save_workflow, "Ctrl+S", style.SP_DialogSaveButton)
-        self.action_save_as = self._action(self.tr("另存为…"), self.save_workflow_as, "Ctrl+Shift+S")
-        self.action_quit = self._action(self.tr("退出"), self.close, "Ctrl+Q")
+        self.action_save = self._action(lambda: self.tr("保存"), self.save_workflow, "Ctrl+S", style.SP_DialogSaveButton)
+        self.action_save_as = self._action(lambda: self.tr("另存为…"), self.save_workflow_as, "Ctrl+Shift+S")
+        self.action_quit = self._action(lambda: self.tr("退出"), self.close, "Ctrl+Q")
 
-        self.action_undo = self.canvas.undo_stack.createUndoAction(self, self.tr("撤销"))
+        self.action_undo = self._action(
+            lambda: self._undo_action_text(),
+            self.canvas.undo_stack.undo,
+        )
         self.action_undo.setShortcut(QKeySequence(QKeySequence.StandardKey.Undo))
-        self.action_redo = self.canvas.undo_stack.createRedoAction(self, self.tr("重做"))
+        self.action_redo = self._action(
+            lambda: self._redo_action_text(),
+            self.canvas.undo_stack.redo,
+        )
         self.action_redo.setShortcut(QKeySequence(QKeySequence.StandardKey.Redo))
         self.action_copy = self._action(
-            self.tr("复制"), lambda: self.canvas.copy_selection()
+            lambda: self.tr("复制"), lambda: self.canvas.copy_selection()
         )
         self.action_paste = self._action(
-            self.tr("粘贴"), lambda: self.canvas.paste_clipboard()
+            lambda: self.tr("粘贴"), lambda: self.canvas.paste_clipboard()
         )
         self.action_delete_selected = self._action(
-            self.tr("删除选中"), self.canvas.delete_selected
+            lambda: self.tr("删除选中"), self.canvas.delete_selected
         )
         self.action_align_left = self._action(
-            self.tr("左对齐"), lambda: self.canvas.align_selected("left")
+            lambda: self.tr("左对齐"), lambda: self.canvas.align_selected("left")
         )
         self.action_align_hcenter = self._action(
-            self.tr("水平居中"), lambda: self.canvas.align_selected("hcenter")
+            lambda: self.tr("水平居中"), lambda: self.canvas.align_selected("hcenter")
         )
         self.action_align_right = self._action(
-            self.tr("右对齐"), lambda: self.canvas.align_selected("right")
+            lambda: self.tr("右对齐"), lambda: self.canvas.align_selected("right")
         )
         self.action_align_top = self._action(
-            self.tr("上对齐"), lambda: self.canvas.align_selected("top")
+            lambda: self.tr("上对齐"), lambda: self.canvas.align_selected("top")
         )
         self.action_align_vcenter = self._action(
-            self.tr("垂直居中"), lambda: self.canvas.align_selected("vcenter")
+            lambda: self.tr("垂直居中"), lambda: self.canvas.align_selected("vcenter")
         )
         self.action_align_bottom = self._action(
-            self.tr("下对齐"), lambda: self.canvas.align_selected("bottom")
+            lambda: self.tr("下对齐"), lambda: self.canvas.align_selected("bottom")
         )
         self.action_distribute_h = self._action(
-            self.tr("水平等距"), lambda: self.canvas.distribute_selected("horizontal")
+            lambda: self.tr("水平等距"), lambda: self.canvas.distribute_selected("horizontal")
         )
         self.action_distribute_v = self._action(
-            self.tr("垂直等距"), lambda: self.canvas.distribute_selected("vertical")
+            lambda: self.tr("垂直等距"), lambda: self.canvas.distribute_selected("vertical")
         )
-        self.action_run = self._action(self.tr("运行全部"), self.run_all, "F5", style.SP_MediaPlay)
+        self.action_run = self._action(lambda: self.tr("运行全部"), self.run_all, "F5", style.SP_MediaPlay)
         self.action_run_selected = self._action(
-            self.tr("运行选中节点"), self.run_selected, "Shift+F5"
+            lambda: self.tr("运行选中节点"), self.run_selected, "Shift+F5"
         )
         self.action_rerun_selected = self._action(
-            self.tr("重跑选中节点（忽略缓存）"), self.rerun_selected, "Ctrl+Shift+F5"
+            lambda: self.tr("重跑选中节点（忽略缓存）"), self.rerun_selected, "Ctrl+Shift+F5"
         )
         self.action_run_skip = self._action(
-            self.tr("跳过选中并运行"), self.run_skipping_selected
+            lambda: self.tr("跳过选中并运行"), self.run_skipping_selected
         )
         self.action_group_create = self._action(
-            self.tr("创建节点组…"), self.create_group, "Ctrl+G"
+            lambda: self.tr("创建节点组…"), self.create_group, "Ctrl+G"
         )
         self.action_group_ungroup = self._action(
-            self.tr("解散节点组"), self.ungroup_selected
+            lambda: self.tr("解散节点组"), self.ungroup_selected
         )
         self.action_group_export = self._action(
-            self.tr("另存为节点组预设…"), self.export_group_preset
+            lambda: self.tr("另存为节点组预设…"), self.export_group_preset
         )
         self.action_group_import = self._action(
-            self.tr("添加节点组预设…"), self.import_group_preset
+            lambda: self.tr("添加节点组预设…"), self.import_group_preset
         )
         self.action_cancel = self._action(
-            self.tr("取消运行"), self.cancel_run, "Ctrl+.", style.SP_MediaStop
+            lambda: self.tr("取消运行"), self.cancel_run, "Ctrl+.", style.SP_MediaStop
         )
-        self.action_settings = self._action(self.tr("设置…"), self.open_settings, "Ctrl+,")
+        self.action_settings = self._action(lambda: self.tr("设置…"), self.open_settings, "Ctrl+,")
         self.action_cancel.setEnabled(False)
         self.action_retry_failed = self._action(
-            self.tr("重试失败分支"), lambda: self.retry_failed_branch()
+            lambda: self.tr("重试失败分支"), lambda: self.retry_failed_branch()
         )
         self.action_retry_failed_upstream = self._action(
-            self.tr("重试失败分支并重跑上游"),
+            lambda: self.tr("重试失败分支并重跑上游"),
             lambda: self.retry_failed_branch(include_upstream=True),
         )
         self.action_reset_failed = self._action(
-            self.tr("清除全部失败状态"), lambda: self.reset_failure_state()
+            lambda: self.tr("清除全部失败状态"), lambda: self.reset_failure_state()
         )
         self.action_reset_selected = self._action(
-            self.tr("清除选中子图失败状态"), self.reset_selected_failure_state
+            lambda: self.tr("清除选中子图失败状态"), self.reset_selected_failure_state
         )
         self.action_retry_failed.setEnabled(False)
         self.action_retry_failed_upstream.setEnabled(False)
         self.action_reset_failed.setEnabled(False)
         self.action_reset_selected.setEnabled(False)
-        self.action_history = self._action(self.tr("执行历史…"), self.show_history)
+        self.action_history = self._action(lambda: self.tr("执行历史…"), self.show_history)
         self.action_back = self._action(
-            self.tr("退出节点组"), self.canvas.exit_group, "Alt+Up"
+            lambda: self.tr("退出节点组"), self.canvas.exit_group, "Alt+Up"
         )
         self.action_back.setEnabled(False)
-        self.action_fit = self._action(self.tr("适应视图"), self.canvas.fit_view, "Ctrl+0")
-        self.action_snap_to_nodes = QAction(self.tr("节点吸附"), self)
+        self.action_fit = self._action(lambda: self.tr("适应视图"), self.canvas.fit_view, "Ctrl+0")
+        self.action_snap_to_nodes = QAction("", self)
+        self._translations.bind(
+            self.action_snap_to_nodes.setText, lambda: self.tr("节点吸附")
+        )
+        self._translations.bind(
+            self.action_snap_to_nodes.setToolTip, lambda: self.tr("节点吸附")
+        )
         self.action_snap_to_nodes.setCheckable(True)
         snap_enabled = bool(self.settings.ui.snap_to_nodes)
         self.action_snap_to_nodes.setChecked(snap_enabled)
         self.canvas.set_snap_enabled(snap_enabled)
         self.action_snap_to_nodes.toggled.connect(self._set_snapping_enabled)
-        self.action_zoom_in = self._action(self.tr("放大"), self.canvas.zoom_in, "Ctrl+=")
-        self.action_zoom_out = self._action(self.tr("缩小"), self.canvas.zoom_out, "Ctrl+-")
+        self.action_zoom_in = self._action(lambda: self.tr("放大"), self.canvas.zoom_in, "Ctrl+=")
+        self.action_zoom_out = self._action(lambda: self.tr("缩小"), self.canvas.zoom_out, "Ctrl+-")
         self.action_open_workspace = self._action(
-            self.tr("打开工作区"), self.open_workspace
+            lambda: self.tr("打开工作区"), self.open_workspace
         )
         self.action_open_logs = self._action(
-            self.tr("打开日志目录"), self.open_log_directory
+            lambda: self.tr("打开日志目录"), self.open_log_directory
         )
         self.action_pin_manager = self._action(
-            self.tr("历史产物固定…"), self.show_pin_manager
+            lambda: self.tr("历史产物固定…"), self.show_pin_manager
         )
         self.action_cleanup = self._action(
-            self.tr("清理旧的中间产物…"), self.cleanup_runs
+            lambda: self.tr("清理旧的中间产物…"), self.cleanup_runs
         )
         self.action_cleanup_cache = self._action(
-            self.tr("清理输出缓存…"), self.cleanup_cache
+            lambda: self.tr("清理输出缓存…"), self.cleanup_cache
         )
 
-        self.action_theme_dark = QAction(self.tr("深色模式"), self)
+        self.action_theme_dark = QAction("", self)
+        self._translations.bind(
+            self.action_theme_dark.setText, lambda: self.tr("深色模式")
+        )
+        self._translations.bind(
+            self.action_theme_dark.setToolTip, lambda: self.tr("深色模式")
+        )
         self.action_theme_dark.setCheckable(True)
         self.action_theme_dark.triggered.connect(lambda: self.set_theme("dark"))
-        self.action_theme_light = QAction(self.tr("浅色模式"), self)
+        self.action_theme_light = QAction("", self)
+        self._translations.bind(
+            self.action_theme_light.setText, lambda: self.tr("浅色模式")
+        )
+        self._translations.bind(
+            self.action_theme_light.setToolTip, lambda: self.tr("浅色模式")
+        )
         self.action_theme_light.setCheckable(True)
         self.action_theme_light.triggered.connect(lambda: self.set_theme("light"))
         self.theme_group = QActionGroup(self)
@@ -542,6 +581,18 @@ class MainWindow(QMainWindow):
         self.theme_group.addAction(self.action_theme_light)
         self._sync_theme_actions()
         self._update_edit_actions()
+
+    def _undo_action_text(self) -> str:
+        command = self.canvas.undo_stack.undoText()
+        if command:
+            return self.tr("撤销 {}").format(command)
+        return self.tr("撤销")
+
+    def _redo_action_text(self) -> str:
+        command = self.canvas.undo_stack.redoText()
+        if command:
+            return self.tr("重做 {}").format(command)
+        return self.tr("重做")
 
     def _sync_theme_actions(self) -> None:
         light = theme.current_mode() == "light"
@@ -563,7 +614,13 @@ class MainWindow(QMainWindow):
 
     def _create_menus(self) -> None:
         bar = self.menuBar()
-        file_menu = bar.addMenu(self.tr("文件"))
+
+        def add_menu(parent, render: Callable[[], str]) -> QMenu:
+            menu = parent.addMenu("")
+            self._translations.bind(menu.setTitle, render)
+            return menu
+
+        file_menu = add_menu(bar, lambda: self.tr("文件"))
         file_menu.addAction(self.action_new)
         file_menu.addAction(self.action_open)
         file_menu.addAction(self.action_demo)
@@ -578,7 +635,7 @@ class MainWindow(QMainWindow):
         file_menu.addSeparator()
         file_menu.addAction(self.action_quit)
 
-        edit_menu = bar.addMenu(self.tr("编辑"))
+        edit_menu = add_menu(bar, lambda: self.tr("编辑"))
         edit_menu.addAction(self.action_undo)
         edit_menu.addAction(self.action_redo)
         edit_menu.addSeparator()
@@ -587,7 +644,7 @@ class MainWindow(QMainWindow):
         edit_menu.addSeparator()
         edit_menu.addAction(self.action_delete_selected)
         edit_menu.addSeparator()
-        layout_menu = edit_menu.addMenu(self.tr("对齐与分布"))
+        layout_menu = add_menu(edit_menu, lambda: self.tr("对齐与分布"))
         layout_menu.addAction(self.action_align_left)
         layout_menu.addAction(self.action_align_hcenter)
         layout_menu.addAction(self.action_align_right)
@@ -607,7 +664,7 @@ class MainWindow(QMainWindow):
         edit_menu.addSeparator()
         edit_menu.addAction(self.action_settings)
 
-        self.view_menu = bar.addMenu(self.tr("视图"))
+        self.view_menu = add_menu(bar, lambda: self.tr("视图"))
         self.view_menu.addAction(self.action_back)
         self.view_menu.addSeparator()
         self.view_menu.addAction(self.action_fit)
@@ -616,11 +673,11 @@ class MainWindow(QMainWindow):
         self.view_menu.addSeparator()
         self.view_menu.addAction(self.action_snap_to_nodes)
         self.view_menu.addSeparator()
-        appearance_menu = self.view_menu.addMenu(self.tr("外观"))
+        appearance_menu = add_menu(self.view_menu, lambda: self.tr("外观"))
         appearance_menu.addAction(self.action_theme_dark)
         appearance_menu.addAction(self.action_theme_light)
 
-        run_menu = bar.addMenu(self.tr("运行"))
+        run_menu = add_menu(bar, lambda: self.tr("运行"))
         run_menu.addAction(self.action_run)
         run_menu.addAction(self.action_run_selected)
         run_menu.addAction(self.action_rerun_selected)
@@ -634,14 +691,21 @@ class MainWindow(QMainWindow):
         run_menu.addSeparator()
         run_menu.addAction(self.action_history)
 
-        help_menu = bar.addMenu(self.tr("帮助"))
+        help_menu = add_menu(bar, lambda: self.tr("帮助"))
         help_menu.addAction(self.action_open_logs)
         help_menu.addSeparator()
-        about = help_menu.addAction(self.tr("关于 frame2x-app"))
+        about = QAction("", self)
+        self._translations.bind(
+            about.setText, lambda: self.tr("关于 frame2x-app")
+        )
+        help_menu.addAction(about)
         about.triggered.connect(self._show_about)
 
     def _create_toolbar(self) -> None:
-        toolbar = QToolBar(self.tr("主工具栏"), self)
+        toolbar = QToolBar("", self)
+        self._translations.bind(
+            toolbar.setWindowTitle, lambda: self.tr("主工具栏")
+        )
         toolbar.setObjectName("main_toolbar")
         toolbar.setMovable(False)
         toolbar.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
@@ -653,7 +717,9 @@ class MainWindow(QMainWindow):
         toolbar.addSeparator()
 
         self.add_button = QToolButton()
-        self.add_button.setText(self.tr("＋ 添加节点"))
+        self._translations.bind(
+            self.add_button.setText, lambda: self.tr("＋ 添加节点")
+        )
         self.add_menu = QMenu(self)
         self.add_menu.aboutToShow.connect(self._populate_add_menu)
         self.add_button.setMenu(self.add_menu)
@@ -694,7 +760,10 @@ class MainWindow(QMainWindow):
         self.log_view.setFont(theme.editor_font())
         self.log_view.setReadOnly(True)
         self.log_view.setMaximumBlockCount(6000)
-        self.log_dock = QDockWidget(self.tr("运行日志"), self)
+        self.log_dock = QDockWidget("", self)
+        self._translations.bind(
+            self.log_dock.setWindowTitle, lambda: self.tr("运行日志")
+        )
         self.log_dock.setObjectName("log_dock")
         self.log_dock.setWidget(self.log_view)
         self.log_dock.setFeatures(
@@ -705,13 +774,16 @@ class MainWindow(QMainWindow):
         self.addDockWidget(Qt.DockWidgetArea.BottomDockWidgetArea, self.log_dock)
         self.log_dock.resize(self.log_dock.width(), 160)
         toggle = self.log_dock.toggleViewAction()
-        toggle.setText(self.tr("运行日志"))
+        self._translations.bind(toggle.setText, lambda: self.tr("运行日志"))
         self.view_menu.addSeparator()
         self.view_menu.addAction(toggle)
 
     def _create_preview_dock(self) -> None:
         self.preview_panel = PreviewPanel()
-        self.preview_dock = QDockWidget(self.tr("预览"), self)
+        self.preview_dock = QDockWidget("", self)
+        self._translations.bind(
+            self.preview_dock.setWindowTitle, lambda: self.tr("预览")
+        )
         self.preview_dock.setObjectName("preview_dock")
         self.preview_dock.setWidget(self.preview_panel)
         self.preview_dock.setFeatures(
@@ -726,7 +798,7 @@ class MainWindow(QMainWindow):
         )
         self.preview_dock.visibilityChanged.connect(self._on_preview_visibility)
         toggle = self.preview_dock.toggleViewAction()
-        toggle.setText(self.tr("预览"))
+        self._translations.bind(toggle.setText, lambda: self.tr("预览"))
         self.view_menu.addAction(toggle)
 
     def _on_preview_visibility(self, visible: bool) -> None:
@@ -786,21 +858,24 @@ class MainWindow(QMainWindow):
         self.hint_label.setSizePolicy(
             QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
         )
-        self.status_label = ElidedLabel(self.tr("就绪"))
+        self.status_label = ElidedLabel("")
         self.status_label.setObjectName("runStatus")
         self.status_label.setSizePolicy(
             QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred
         )
         self.status_label.setMinimumWidth(120)
         self.status_label.setMaximumWidth(320)
+        self._set_run_status(self.tr("就绪"), "idle")
         self.progress_bar = QProgressBar()
         self.progress_bar.setMinimumWidth(120)
         self.progress_bar.setMaximumWidth(220)
         self.progress_bar.setFixedHeight(14)
         self.progress_bar.setTextVisible(True)
         self.progress_bar.hide()
-        self.workspace_label = ElidedLabel(
-            self.tr("工作区: {}").format(self.workspace)
+        self.workspace_label = ElidedLabel("")
+        self._translations.bind(
+            self.workspace_label.setText,
+            lambda: self.tr("工作区: {}").format(self.workspace),
         )
         self.workspace_label.setObjectName("workspaceLabel")
         self.workspace_label.setSizePolicy(
@@ -875,6 +950,16 @@ class MainWindow(QMainWindow):
         style.unpolish(self.status_label)
         style.polish(self.status_label)
 
+    def _retranslate_ui(self, _language: str | None = None) -> None:
+        """Refresh persistent GUI text without rebuilding editors or the graph."""
+        self._translations.refresh()
+        self._update_title()
+        self._update_hint()
+        if self.status_label.property("state") == "idle":
+            self._set_run_status(self.tr("就绪"), "idle")
+        self.canvas.retranslate_ui()
+        self.preview_controller.retranslate_current()
+
     def _show_log(self) -> None:
         self.log_dock.show()
         self.log_dock.raise_()
@@ -942,6 +1027,12 @@ class MainWindow(QMainWindow):
             if node_id not in (GROUP_INPUT_NODE, GROUP_OUTPUT_NODE)
         ]
         editable = not self._running and not self.canvas.run_locked
+        undo_text = self._undo_action_text()
+        redo_text = self._redo_action_text()
+        self.action_undo.setText(undo_text)
+        self.action_undo.setToolTip(undo_text)
+        self.action_redo.setText(redo_text)
+        self.action_redo.setToolTip(redo_text)
         self.action_copy.setEnabled(editable and bool(selected))
         self.action_paste.setEnabled(
             editable and self.canvas.has_clipboard_payload()
@@ -1007,7 +1098,9 @@ class MainWindow(QMainWindow):
         self.action_pin_manager.setEnabled(editable)
         self.action_cleanup.setEnabled(editable)
         self.action_cleanup_cache.setEnabled(editable)
-        self.action_settings.setEnabled(editable)
+        # Settings remain available during a run so the interface language can
+        # change without waiting for the workflow to finish.
+        self.action_settings.setEnabled(True)
         self.add_button.setEnabled(editable)
         for action in (
             self.action_align_left,
@@ -2112,6 +2205,8 @@ class MainWindow(QMainWindow):
         self._release_session_pins()
         self.preview_controller.shutdown()
         self.canvas.close_active_popup()
+        self._language_subscription.disconnect()
+        self._translations.clear()
         set_crash_callback(None)
         self.session.finish()
         LOGGER.info("main window closed")

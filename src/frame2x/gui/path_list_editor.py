@@ -77,6 +77,11 @@ class PathListEditor(QWidget):
         add_button = QPushButton(self.tr("添加文件…"))
         remove_button = QPushButton(self.tr("移除"))
         clear_button = QPushButton(self.tr("清空"))
+        self._translated_buttons = (
+            (add_button, "添加文件…"),
+            (remove_button, "移除"),
+            (clear_button, "清空"),
+        )
         add_button.clicked.connect(self._choose_files)
         remove_button.clicked.connect(self._remove_selected)
         clear_button.clicked.connect(self._clear)
@@ -95,6 +100,19 @@ class PathListEditor(QWidget):
         layout.addWidget(self.list_widget)
         layout.addLayout(buttons)
         self.set_paths(paths)
+
+    def retranslate_ui(
+        self,
+        *,
+        file_filter: str | None = None,
+        dialog_title: str | None = None,
+    ) -> None:
+        if file_filter is not None:
+            self._file_filter = file_filter
+        if dialog_title is not None:
+            self._dialog_title = dialog_title
+        for button, source in self._translated_buttons:
+            button.setText(self.tr(source))
 
     def paths(self) -> tuple[str, ...]:
         return tuple(

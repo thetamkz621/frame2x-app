@@ -41,6 +41,9 @@ class NodeInfoPanel(QWidget):
     def on_parameters_changed(self, param_id: str) -> None:
         """React to a parameter edit; most panels only care about one field."""
 
+    def retranslate_ui(self) -> None:
+        """Refresh translated labels while retaining displayed data."""
+
     def _notify_layout(self) -> None:
         layout = self.layout()
         if layout is not None:
@@ -55,6 +58,10 @@ class VideoSourceInfoPanel(NodeInfoPanel):
     def __init__(self, item: NodeItem) -> None:
         super().__init__(item)
         self._last_key: tuple[str, int, int] | None = None
+        self._display_state = "empty"
+        self._display_video: VideoData | None = None
+        self._display_path: Path | None = None
+        self._display_error = ""
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.setInterval(300)
@@ -84,23 +91,25 @@ class VideoSourceInfoPanel(NodeInfoPanel):
         grid.setHorizontalSpacing(8)
         grid.setVerticalSpacing(2)
         self._values: dict[str, QLabel] = {}
+        self._key_labels: list[tuple[QLabel, str]] = []
         rows = (
             (
-                ("resolution", node_text.translate("分辨率")),
-                ("fps", node_text.translate("帧率")),
+                ("resolution", "分辨率"),
+                ("fps", "帧率"),
             ),
             (
-                ("frames", node_text.translate("帧数")),
-                ("duration", node_text.translate("时长")),
+                ("frames", "帧数"),
+                ("duration", "时长"),
             ),
             (
-                ("codec", node_text.translate("视频")),
-                ("audio", node_text.translate("音频")),
+                ("codec", "视频"),
+                ("audio", "音频"),
             ),
         )
         for row, pair in enumerate(rows):
             for column, (key, label) in enumerate(pair):
-                key_label = QLabel(label)
+                key_label = QLabel("")
+                self._key_labels.append((key_label, label))
                 key_label.setStyleSheet(f"color:{theme.TEXT_MUTED}; font-size:10px;")
                 key_label.setMinimumWidth(32)
                 value_label = QLabel("—")
@@ -173,6 +182,10 @@ class VideoSourceInfoPanel(NodeInfoPanel):
 
     def _show_empty(self) -> None:
         self._last_key = None
+        self._display_state = "empty"
+        self._display_video = None
+        self._display_path = None
+        self._display_error = ""
         self._set_editor_error(None)
         self._set_panel_error(False)
         self.name.setText(node_text.translate("未选择视频"))
@@ -184,6 +197,10 @@ class VideoSourceInfoPanel(NodeInfoPanel):
         self._notify_layout()
 
     def _show_video(self, video: VideoData, path: Path) -> None:
+        self._display_state = "video"
+        self._display_video = video
+        self._display_path = path
+        self._display_error = ""
         self._set_editor_error(None)
         self._set_panel_error(False)
         self.name.setText(path.name)
@@ -212,6 +229,10 @@ class VideoSourceInfoPanel(NodeInfoPanel):
         self._notify_layout()
 
     def _show_error(self, message: str) -> None:
+        self._display_state = "error"
+        self._display_video = None
+        self._display_path = None
+        self._display_error = message
         self._set_editor_error(message)
         self._set_panel_error(True)
         self.name.setText(node_text.translate("无法解析视频"))
@@ -276,6 +297,18 @@ class VideoSourceInfoPanel(NodeInfoPanel):
             self._show_error(text)
             return
         self._show_video(video, path)
+
+    def retranslate_ui(self) -> None:
+        for label, source in self._key_labels:
+            label.setText(node_text.translate(source))
+        if self._display_state == "video" and self._display_video is not None:
+            if self._display_path is not None:
+                self._show_video(self._display_video, self._display_path)
+            return
+        if self._display_state == "error":
+            self._show_error(self._display_error)
+            return
+        self._show_empty()
 
 
 def create_node_info(item: NodeItem) -> NodeInfoPanel | None:

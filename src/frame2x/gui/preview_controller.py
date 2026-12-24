@@ -316,6 +316,10 @@ class PreviewController(QObject):
             return
         self._refresh_now()
 
+    def retranslate_current(self) -> None:
+        """Refresh preview chrome without resolving or reloading its media."""
+        self.panel.retranslate_ui()
+
     def selected_is_live_source(self) -> bool:
         item = self._selected_single()
         return item is not None and item.node.type in SOURCE_NODE_TYPES

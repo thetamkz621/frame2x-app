@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -62,6 +63,44 @@ def test_legacy_language_code_is_not_an_alias():
     i18n.set_language("en")
     assert i18n.current_language() == "zh_CN"
     assert i18n.tr("等待执行") == "等待执行"
+
+
+def test_each_message_uses_one_language_snapshot(monkeypatch):
+    i18n.set_language("en_US")
+    original = i18n.core_catalog
+    switched = False
+
+    def delayed_lookup(language: str) -> dict[str, str]:
+        nonlocal switched
+        if not switched:
+            switched = True
+            assert language == "en_US"
+            i18n.set_language("zh_CN")
+        return original(language)
+
+    monkeypatch.setattr(i18n, "core_catalog", delayed_lookup)
+
+    assert i18n.tr("等待执行") == "Queued"
+    assert i18n.current_language() == "zh_CN"
+    assert i18n.tr("等待执行") == "等待执行"
+
+
+def test_language_switch_is_safe_for_concurrent_messages():
+    def worker() -> set[str]:
+        values: set[str] = set()
+        for _ in range(500):
+            values.add(i18n.tr("等待执行"))
+        return values
+
+    with ThreadPoolExecutor(max_workers=4) as executor:
+        futures = [executor.submit(worker) for _ in range(4)]
+        for index in range(100):
+            i18n.set_language("en_US" if index % 2 else "zh_CN")
+        seen: set[str] = set()
+        for future in futures:
+            seen.update(future.result())
+
+    assert seen <= {"等待执行", "Queued"}
 
 
 def test_graph_errors_follow_language():

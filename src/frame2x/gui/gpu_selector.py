@@ -48,6 +48,7 @@ class GpuSelector(QWidget):
         self._value = str(value or "auto")
         self._multi = False
         self._rows: list[tuple[str, QCheckBox]] = []
+        self._device_labels: dict[str, QLabel] = {}
 
         self._combo = NodeComboBox()
         self._combo.setSizeAdjustPolicy(
@@ -86,6 +87,7 @@ class GpuSelector(QWidget):
             line.setSpacing(6)
             box = QCheckBox()
             label = _ClickableLabel(display)
+            self._device_labels[stored] = label
             label.setWordWrap(True)
             label.setAlignment(
                 Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop
@@ -130,6 +132,19 @@ class GpuSelector(QWidget):
         layout.addWidget(self._scroll)
 
         self.set_multi(bool(multi) and bool(self._devices), seed_all=False)
+
+    def retranslate_ui(self) -> None:
+        """Refresh choice text without changing the selected device values."""
+        for index, (label, _stored) in enumerate(self._choices):
+            display = node_text.translate(label)
+            self._combo.setItemText(index, display)
+            self._combo.setItemData(
+                index, display, Qt.ItemDataRole.ToolTipRole
+            )
+        for label, stored in self._choices:
+            widget = self._device_labels.get(stored)
+            if widget is not None:
+                widget.setText(node_text.translate(label))
 
     def device_count(self) -> int:
         return len(self._devices)

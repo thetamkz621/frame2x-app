@@ -398,6 +398,7 @@ class VideoFallback(QFrame):
         self._title = ""
         self._description = ""
         self._detail = ""
+        self._state = "empty"
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(22, 20, 22, 20)
@@ -428,6 +429,7 @@ class VideoFallback(QFrame):
         self.refresh_theme()
 
     def show_ready(self, play_label: str = "") -> None:
+        self._state = "ready"
         self._show_state(
             unavailable=False,
             clickable=True,
@@ -438,6 +440,7 @@ class VideoFallback(QFrame):
         )
 
     def show_unavailable(self, technical: str = "") -> None:
+        self._state = "unavailable"
         self._show_state(
             unavailable=True,
             title=self.tr("无法播放视频"),
@@ -448,6 +451,7 @@ class VideoFallback(QFrame):
         )
 
     def show_error(self, technical: str = "") -> None:
+        self._state = "error"
         self._show_state(
             unavailable=True,
             title=self.tr("无法播放此视频"),
@@ -456,6 +460,7 @@ class VideoFallback(QFrame):
         )
 
     def show_paused(self) -> None:
+        self._state = "paused"
         self._show_state(
             unavailable=False,
             title=self.tr("预览已暂停"),
@@ -498,9 +503,21 @@ class VideoFallback(QFrame):
         )
 
     def setText(self, message: str) -> None:
+        self._state = "message"
         self._show_state(
             unavailable=True, title=str(message), description="", detail=""
         )
+
+    def retranslate_ui(self) -> None:
+        """Refresh fallback copy without changing the video backend state."""
+        if self._state == "ready":
+            self.show_ready(self.tr("播放"))
+        elif self._state == "unavailable":
+            self.show_unavailable(self._detail)
+        elif self._state == "error":
+            self.show_error(self._detail)
+        elif self._state == "paused":
+            self.show_paused()
 
     def refresh_theme(self) -> None:
         self.setStyleSheet(
@@ -1620,6 +1637,27 @@ class PreviewPanel(QWidget):
     # ----------------------------------------------------------------- events
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
+
+    def retranslate_ui(self) -> None:
+        """Refresh chrome and control labels while preserving media state."""
+        self.title.setText(self.tr("预览"))
+        self._configure_icon_button(
+            self.previous_button,
+            QStyle.StandardPixmap.SP_ArrowLeft,
+            self.tr("上一项"),
+            width=32,
+        )
+        self._configure_icon_button(
+            self.next_button,
+            QStyle.StandardPixmap.SP_ArrowRight,
+            self.tr("下一项"),
+            width=32,
+        )
+        self._set_play_state(self.play_button, self._play_timer.isActive())
+        self._set_play_state(self.video_play_button, self._video_playing)
+        self._set_mute_state(self.mute_button.isChecked())
+        self.volume_slider.setToolTip(self.tr("音量"))
+        self.video_fallback.retranslate_ui()
 
     def refresh_theme(self) -> None:
         self.setStyleSheet(f"background:{theme.PANEL};")

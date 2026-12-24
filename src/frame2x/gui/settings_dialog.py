@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+from collections.abc import Callable
 from pathlib import Path
 
 from PySide6.QtCore import QObject, Qt, Signal
@@ -46,7 +47,14 @@ from ..paths import app_root, default_workspace_root, user_data_root
 from .elided_label import ElidedLabel
 from .formatting import format_timestamp
 from .layout import fit_dialog_to_screen
-from .translations import LANGUAGES
+from .retranslation import TranslationBindings
+from .translations import (
+    LANGUAGES,
+    LanguageController,
+    TranslationResourceError,
+    language_controller,
+    subscribe_language_changes,
+)
 
 _TOOL_GROUPS = (
     ("基础", ("ffmpeg", "ffprobe")),
@@ -94,8 +102,11 @@ class DefaultSpinBox(QSpinBox):
         super().__init__(parent)
         self._default = default
         self.setRange(minimum, maximum)
-        self.lineEdit().setPlaceholderText(placeholder)
+        self.set_placeholder(placeholder)
         self.setValue(default)
+
+    def set_placeholder(self, placeholder: str) -> None:
+        self.lineEdit().setPlaceholderText(placeholder)
 
     def textFromValue(self, value):
         if value == self._default:
@@ -130,6 +141,11 @@ class SettingsDialog(QDialog):
         parent=None,
     ) -> None:
         super().__init__(parent)
+        self._translations = TranslationBindings()
+        self._language_controller: LanguageController = language_controller()
+        self._language_subscription = subscribe_language_changes(
+            self._language_controller, self, "_retranslate_ui"
+        )
         self.store = store
         self.settings = settings
         self._original = settings
@@ -150,33 +166,63 @@ class SettingsDialog(QDialog):
         self._anime4kcpp_bridge.finished.connect(self._on_anime4kcpp_probe_finished)
         self._anime4kcpp_bridge.failed.connect(self._on_anime4kcpp_probe_failed)
 
-        self.setWindowTitle(self.tr("设置"))
+        self._translations.bind(self.setWindowTitle, lambda: self.tr("设置"))
 
         layout = QVBoxLayout(self)
-        tabs = QTabWidget()
-        layout.addWidget(tabs, 1)
+        self.tabs = QTabWidget()
+        layout.addWidget(self.tabs, 1)
 
-        tabs.addTab(self._build_general_tab(), self.tr("常规"))
-        tabs.addTab(self._build_tools_tab(), self.tr("工具"))
-        tabs.addTab(self._build_runtime_tab(), self.tr("运行"))
-        tabs.addTab(self._build_about_tab(), self.tr("关于"))
+        tabs = (
+            (self._build_general_tab, lambda: self.tr("常规")),
+            (self._build_tools_tab, lambda: self.tr("工具")),
+            (self._build_runtime_tab, lambda: self.tr("运行")),
+            (self._build_about_tab, lambda: self.tr("关于")),
+        )
+        for builder, render in tabs:
+            index = self.tabs.addTab(builder(), "")
+            self._translations.bind(
+                lambda text, i=index: self.tabs.setTabText(i, text), render
+            )
 
         buttons = QHBoxLayout()
         buttons.addStretch(1)
-        self.ok_button = QPushButton(self.tr("确定"))
+        self.ok_button = QPushButton()
+        self._translations.bind(self.ok_button.setText, lambda: self.tr("确定"))
         self.ok_button.setDefault(True)
         self.ok_button.clicked.connect(self._save)
-        self.cancel_button = QPushButton(self.tr("取消"))
+        self.cancel_button = QPushButton()
+        self._translations.bind(
+            self.cancel_button.setText, lambda: self.tr("取消")
+        )
         self.cancel_button.clicked.connect(self.reject)
-        self.apply_button = QPushButton(self.tr("应用"))
+        self.apply_button = QPushButton()
+        self._translations.bind(self.apply_button.setText, lambda: self.tr("应用"))
         self.apply_button.clicked.connect(self._apply)
         buttons.addWidget(self.ok_button)
         buttons.addWidget(self.cancel_button)
         buttons.addWidget(self.apply_button)
         layout.addLayout(buttons)
 
-        self._refresh_status()
+        self._retranslate_ui()
         self._fit_initial_size()
+
+    def _retranslate_ui(self, _language: str | None = None) -> None:
+        """Refresh the open dialog after its saved language setting changes."""
+        self._translations.refresh()
+        self._refresh_language_combo()
+        self.tool_tree.setHeaderLabels(
+            (self.tr("工具"), self.tr("状态"))
+        )
+        for index, (source, _keys) in enumerate(_TOOL_GROUPS):
+            group = self.tool_tree.topLevelItem(index)
+            if group is not None:
+                group.setText(0, self._tool_group_label(source))
+        column0, column1 = self._tool_column_widths()
+        self.tool_tree.setColumnWidth(0, column0)
+        self.tool_tree.setColumnWidth(1, column1)
+        self.tool_tree.setMinimumWidth(min(520, column0 + column1 + 40))
+        self._refresh_general_notes()
+        self._refresh_status()
 
     def _fit_initial_size(self) -> None:
         self.ensurePolished()
@@ -186,6 +232,11 @@ class SettingsDialog(QDialog):
         )
         fit_dialog_to_screen(self, preferred, minimum=(520, 360))
 
+    def done(self, result: int) -> None:
+        self._language_subscription.disconnect()
+        self._translations.clear()
+        super().done(result)
+
     # ------------------------------------------------------------------ tabs
     def _build_general_tab(self) -> QWidget:
         page = QWidget()
@@ -193,17 +244,20 @@ class SettingsDialog(QDialog):
         form.setVerticalSpacing(10)
         self.workspace_edit = QLineEdit(self._original.workspace or "")
         self.workspace_edit.setPlaceholderText(str(default_workspace_root()))
-        self.workspace_note = QLabel(
-            self.tr("*重启后生效；旧工作区文件不会被自动迁移")
+        self.workspace_note = QLabel("")
+        self._translations.bind(
+            self.workspace_note.setText,
+            lambda: self.tr("*重启后生效；旧工作区文件不会被自动迁移"),
         )
         self.workspace_note.setObjectName("hintLabel")
-        form.addRow(
-            self.tr("工作区"),
+        self._add_form_row(
+            form,
+            lambda: self.tr("工作区"),
             self._setting_block(
                 self._path_row(
                     self.workspace_edit,
                     directory=True,
-                    caption=self.tr("选择工作区"),
+                    caption=lambda: self.tr("选择工作区"),
                 ),
                 self.workspace_note,
             ),
@@ -211,20 +265,13 @@ class SettingsDialog(QDialog):
 
         self.language_combo = QComboBox()
         for code, label in LANGUAGES.items():
-            if code == "system":
-                label = self.tr("跟随系统")
             self.language_combo.addItem(label, code)
         index = self.language_combo.findData(self._original.ui.language)
         self.language_combo.setCurrentIndex(max(0, index))
-        self.language_note = QLabel(self.tr("*重启后生效"))
-        self.language_note.setObjectName("hintLabel")
-        form.addRow(
-            self.tr("界面语言"),
-            self._setting_block(self.language_combo, self.language_note),
-        )
+        self._refresh_language_combo()
+        self._add_form_row(form, lambda: self.tr("界面语言"), self.language_combo)
 
         self.workspace_edit.textChanged.connect(self._refresh_general_notes)
-        self.language_combo.currentIndexChanged.connect(self._refresh_general_notes)
         self._refresh_general_notes()
 
         path_label = ElidedLabel(
@@ -232,8 +279,21 @@ class SettingsDialog(QDialog):
         )
         path_label.setToolTip(str(self.store.path))
         path_label.setMinimumWidth(220)
-        form.addRow(self.tr("设置文件"), path_label)
+        self._add_form_row(form, lambda: self.tr("设置文件"), path_label)
         return page
+
+    def _add_form_row(self, form: QFormLayout, render, field: QWidget) -> None:
+        label = QLabel("")
+        self._translations.bind(label.setText, render)
+        form.addRow(label, field)
+
+    def _refresh_language_combo(self) -> None:
+        for index in range(self.language_combo.count()):
+            code = self.language_combo.itemData(index)
+            if code == "system":
+                self.language_combo.setItemText(index, self.tr("跟随系统"))
+            else:
+                self.language_combo.setItemText(index, LANGUAGES.get(code, code))
 
     @staticmethod
     def _setting_block(field: QWidget, note: QWidget) -> QWidget:
@@ -251,17 +311,21 @@ class SettingsDialog(QDialog):
         self.workspace_note.setVisible(
             workspace != (self._original.workspace or "").strip()
         )
-        language = self.language_combo.currentData() or "system"
-        self.language_note.setVisible(language != self._original.ui.language)
 
     def _build_tools_tab(self) -> QWidget:
         page = QWidget()
         layout = QVBoxLayout(page)
 
-        search_box = QGroupBox(self.tr("搜索设置"))
+        search_box = QGroupBox("")
+        self._translations.bind(
+            search_box.setTitle, lambda: self.tr("搜索设置")
+        )
         search_layout = QFormLayout(search_box)
         self.tool_root_edit = QLineEdit(self._original.tool_root)
-        self.tool_root_edit.setPlaceholderText(self.tr("自动搜索 tools/"))
+        self._translations.bind(
+            self.tool_root_edit.setPlaceholderText,
+            lambda: self.tr("自动搜索 tools/"),
+        )
         roots: list[Path] = []
         seen: set[Path] = set()
         for candidate in (
@@ -273,17 +337,20 @@ class SettingsDialog(QDialog):
             if resolved not in seen:
                 seen.add(resolved)
                 roots.append(resolved)
-        self.tool_root_edit.setToolTip(
-            self.tr("留空时搜索以下位置：\n{}").format(
-                "\n".join(str(path) for path in roots)
-            )
+        self._tool_roots = tuple(roots)
+        self._translations.bind(
+            self.tool_root_edit.setToolTip,
+            lambda: self.tr("留空时搜索以下位置：\n{}").format(
+                "\n".join(str(path) for path in self._tool_roots)
+            ),
         )
-        search_layout.addRow(
-            self.tr("工具根目录"),
+        self._add_form_row(
+            search_layout,
+            lambda: self.tr("工具根目录"),
             self._path_row(
                 self.tool_root_edit,
                 directory=True,
-                caption=self.tr("选择工具根目录"),
+                caption=lambda: self.tr("选择工具根目录"),
             ),
         )
         layout.addWidget(search_box)
@@ -295,12 +362,15 @@ class SettingsDialog(QDialog):
         browser_layout = QVBoxLayout(browser)
         browser_layout.setContentsMargins(0, 0, 0, 0)
         self.tool_filter_edit = QLineEdit()
-        self.tool_filter_edit.setPlaceholderText(self.tr("筛选工具…"))
+        self._translations.bind(
+            self.tool_filter_edit.setPlaceholderText,
+            lambda: self.tr("筛选工具…"),
+        )
         self.tool_filter_edit.setClearButtonEnabled(True)
         browser_layout.addWidget(self.tool_filter_edit)
 
         self.tool_tree = QTreeWidget()
-        self.tool_tree.setHeaderLabels((self.tr("工具"), self.tr("状态")))
+        self.tool_tree.setHeaderLabels(("", ""))
         self.tool_tree.setRootIsDecorated(True)
         self.tool_tree.setIndentation(14)
         self.tool_tree.setSelectionMode(
@@ -364,20 +434,7 @@ class SettingsDialog(QDialog):
                 lambda _text, tool_key=key: self._refresh_tool_status(tool_key)
             )
 
-        metrics = QFontMetrics(self.tool_tree.font())
-        group_width = max(
-            metrics.horizontalAdvance(self._tool_group_label(group_label))
-            for group_label, _keys in _TOOL_GROUPS
-        )
-        tool_width = max(
-            metrics.horizontalAdvance(label) for label in _TOOL_LABELS.values()
-        )
-        status_width = max(
-            metrics.horizontalAdvance(self.tr(label))
-            for label in ("状态", "自动", "正常", "需检查", "缺少")
-        )
-        column0 = min(340, max(150, max(group_width, tool_width) + 36))
-        column1 = min(180, max(72, status_width + 28))
+        column0, column1 = self._tool_column_widths()
         self.tool_tree.setColumnWidth(0, column0)
         self.tool_tree.setColumnWidth(1, column1)
         self.tool_tree.setMinimumWidth(min(520, column0 + column1 + 40))
@@ -395,6 +452,23 @@ class SettingsDialog(QDialog):
 
         self._select_tool("ffmpeg")
         return page
+
+    def _tool_column_widths(self) -> tuple[int, int]:
+        metrics = QFontMetrics(self.tool_tree.font())
+        group_width = max(
+            metrics.horizontalAdvance(self._tool_group_label(group_label))
+            for group_label, _keys in _TOOL_GROUPS
+        )
+        tool_width = max(
+            metrics.horizontalAdvance(label) for label in _TOOL_LABELS.values()
+        )
+        status_width = max(
+            metrics.horizontalAdvance(self.tr(label))
+            for label in ("状态", "自动", "正常", "需检查", "缺少")
+        )
+        column0 = min(340, max(150, max(group_width, tool_width) + 36))
+        column1 = min(180, max(72, status_width + 28))
+        return column0, column1
 
     def _tool_group_label(self, label: str) -> str:
         return {
@@ -417,29 +491,37 @@ class SettingsDialog(QDialog):
 
         form = QFormLayout()
         edit = QLineEdit(getattr(self._original.tools, key, ""))
-        edit.setPlaceholderText(self.tr("自动查找"))
+        self._translations.bind(
+            edit.setPlaceholderText, lambda: self.tr("自动查找")
+        )
         edit.setClearButtonEnabled(True)
         self.tool_edits[key] = edit
-        form.addRow(
-            self.tr("可执行文件"),
+        self._add_form_row(
+            form,
+            lambda: self.tr("可执行文件"),
             self._path_row(
                 edit,
                 directory=False,
-                caption=self.tr("选择 {}").format(label),
+                caption=lambda tool=label: self.tr("选择 {}").format(tool),
             ),
         )
 
         if key in _MODEL_TOOLS:
             model_edit = QLineEdit(getattr(self._original.models, key, ""))
-            model_edit.setPlaceholderText(self.tr("自动查找"))
+            self._translations.bind(
+                model_edit.setPlaceholderText, lambda: self.tr("自动查找")
+            )
             model_edit.setClearButtonEnabled(True)
             self.model_edits[key] = model_edit
-            form.addRow(
-                self.tr("模型目录"),
+            self._add_form_row(
+                form,
+                lambda: self.tr("模型目录"),
                 self._path_row(
                     model_edit,
                     directory=True,
-                    caption=self.tr("选择 {} 模型目录").format(label),
+                    caption=lambda tool=label: self.tr(
+                        "选择 {} 模型目录"
+                    ).format(tool),
                 ),
             )
         layout.addLayout(form)
@@ -451,13 +533,20 @@ class SettingsDialog(QDialog):
         layout.addWidget(status)
 
         if key == "ffmpeg":
-            probe_box = QGroupBox(self.tr("硬件编码探测"))
+            probe_box = QGroupBox("")
+            self._translations.bind(
+                probe_box.setTitle, lambda: self.tr("硬件编码探测")
+            )
             probe_layout = QVBoxLayout(probe_box)
             probe_header = QHBoxLayout()
             self.hardware_status_label = QLabel("")
             self.hardware_status_label.setObjectName("hintLabel")
             self.hardware_status_label.setWordWrap(True)
-            self.hardware_probe_button = QPushButton(self.tr("重新探测"))
+            self.hardware_probe_button = QPushButton()
+            self._translations.bind(
+                self.hardware_probe_button.setText,
+                lambda: self.tr("重新探测"),
+            )
             self.hardware_probe_button.clicked.connect(
                 self._start_hardware_probe
             )
@@ -466,13 +555,20 @@ class SettingsDialog(QDialog):
             probe_layout.addLayout(probe_header)
             layout.addWidget(probe_box)
         elif key == "anime4kcpp":
-            probe_box = QGroupBox(self.tr("后端探测"))
+            probe_box = QGroupBox("")
+            self._translations.bind(
+                probe_box.setTitle, lambda: self.tr("后端探测")
+            )
             probe_layout = QVBoxLayout(probe_box)
             probe_header = QHBoxLayout()
             self.anime4kcpp_status_label = QLabel("")
             self.anime4kcpp_status_label.setObjectName("hintLabel")
             self.anime4kcpp_status_label.setWordWrap(True)
-            self.anime4kcpp_probe_button = QPushButton(self.tr("重新探测"))
+            self.anime4kcpp_probe_button = QPushButton()
+            self._translations.bind(
+                self.anime4kcpp_probe_button.setText,
+                lambda: self.tr("重新探测"),
+            )
             self.anime4kcpp_probe_button.clicked.connect(self._start_anime4kcpp_probe)
             probe_header.addWidget(self.anime4kcpp_status_label, 1)
             probe_header.addWidget(self.anime4kcpp_probe_button)
@@ -529,20 +625,22 @@ class SettingsDialog(QDialog):
         form = QFormLayout(page)
 
         self.cpu_spin = DefaultSpinBox(
-            DEFAULT_CPU_WORKERS,
-            1,
-            64,
-            self.tr("默认 {}").format(DEFAULT_CPU_WORKERS),
+            DEFAULT_CPU_WORKERS, 1, 64, ""
+        )
+        self._translations.bind(
+            self.cpu_spin.set_placeholder,
+            lambda: self.tr("默认 {}").format(DEFAULT_CPU_WORKERS),
         )
         self.cpu_spin.setValue(max(1, self._original.runtime.cpu_workers))
-        form.addRow(self.tr("并发节点数"), self.cpu_spin)
+        self._add_form_row(form, lambda: self.tr("并发节点数"), self.cpu_spin)
 
         cache_default = DEFAULT_CACHE_LIMIT_BYTES // (1024**2)
         self.cache_spin = DefaultSpinBox(
-            cache_default,
-            0,
-            1_048_576,
-            self.tr("默认 {}（0 不淘汰）").format(cache_default),
+            cache_default, 0, 1_048_576, ""
+        )
+        self._translations.bind(
+            self.cache_spin.set_placeholder,
+            lambda: self.tr("默认 {}（0 不淘汰）").format(cache_default),
         )
         self.cache_spin.setValue(
             max(0, self._original.runtime.cache_max_bytes // (1024**2))
@@ -552,51 +650,66 @@ class SettingsDialog(QDialog):
         cache_layout.setContentsMargins(0, 0, 0, 0)
         cache_layout.addWidget(self.cache_spin, 1)
         cache_layout.addWidget(QLabel("MiB"))
-        form.addRow(self.tr("缓存上限"), cache_row)
+        self._add_form_row(form, lambda: self.tr("缓存上限"), cache_row)
 
         self.history_spin = DefaultSpinBox(
-            DEFAULT_MAX_RUNS,
-            0,
-            100_000,
-            self.tr("默认 {}（0 保留全部）").format(DEFAULT_MAX_RUNS),
+            DEFAULT_MAX_RUNS, 0, 100_000, ""
+        )
+        self._translations.bind(
+            self.history_spin.set_placeholder,
+            lambda: self.tr("默认 {}（0 保留全部）").format(DEFAULT_MAX_RUNS),
         )
         self.history_spin.setValue(
             max(0, self._original.runtime.history_max_runs)
         )
-        form.addRow(self.tr("历史保留次数"), self.history_spin)
+        self._add_form_row(
+            form, lambda: self.tr("历史保留次数"), self.history_spin
+        )
 
         self.keep_spin = DefaultSpinBox(
-            DEFAULT_KEEP_RUNS,
-            0,
-            10_000,
-            self.tr("默认 {}（0 不保留）").format(DEFAULT_KEEP_RUNS),
+            DEFAULT_KEEP_RUNS, 0, 10_000, ""
+        )
+        self._translations.bind(
+            self.keep_spin.set_placeholder,
+            lambda: self.tr("默认 {}（0 不保留）").format(DEFAULT_KEEP_RUNS),
         )
         self.keep_spin.setValue(max(0, self._original.runtime.keep_runs))
-        form.addRow(self.tr("运行目录保留数"), self.keep_spin)
+        self._add_form_row(
+            form, lambda: self.tr("运行目录保留数"), self.keep_spin
+        )
         return page
 
     def _build_about_tab(self) -> QWidget:
         page = QWidget()
         layout = QVBoxLayout(page)
-        for text in (
-            f"frame2x-app {__version__}",
-            self.tr("设置文件：{}").format(self.store.path),
-            self.tr("当前工作区：{}").format(self.current_workspace),
-        ):
-            label = QLabel(text)
+        labels = (
+            (lambda: f"frame2x-app {__version__}"),
+            lambda: self.tr("设置文件：{}").format(self.store.path),
+            lambda: self.tr("当前工作区：{}").format(self.current_workspace),
+        )
+        for render in labels:
+            label = QLabel("")
+            self._translations.bind(label.setText, render)
             label.setWordWrap(True)
             layout.addWidget(label)
         layout.addStretch(1)
         return page
 
     # ------------------------------------------------------------------ helpers
-    def _path_row(self, edit: QLineEdit, *, directory: bool, caption: str) -> QWidget:
+    def _path_row(
+        self,
+        edit: QLineEdit,
+        *,
+        directory: bool,
+        caption: Callable[[], str],
+    ) -> QWidget:
         container = QWidget()
         layout = QHBoxLayout(container)
         layout.setContentsMargins(0, 0, 0, 0)
-        browse = QPushButton(self.tr("浏览…"))
+        browse = QPushButton()
+        self._translations.bind(browse.setText, lambda: self.tr("浏览…"))
         browse.clicked.connect(
-            lambda: self._browse(edit, directory=directory, caption=caption)
+            lambda: self._browse(edit, directory=directory, caption=caption())
         )
         layout.addWidget(edit, 1)
         layout.addWidget(browse)
@@ -941,10 +1054,20 @@ class SettingsDialog(QDialog):
     def _store(self) -> bool:
         settings = self.collect()
         try:
+            prepared = self._language_controller.prepare(settings.ui.language)
+        except TranslationResourceError as exc:
+            QMessageBox.warning(
+                self,
+                self.tr("无法切换语言"),
+                self.tr("无法加载语言资源：{}").format(exc.locale),
+            )
+            return False
+        try:
             self.store.save(settings)
         except OSError as exc:
             QMessageBox.critical(self, self.tr("保存设置失败"), str(exc))
             return False
+        self._language_controller.commit(prepared)
         self.settings = settings
         self.saved = True
         return True

@@ -582,6 +582,15 @@ class NodeCanvas(QGraphicsView):
         self._sync_breadcrumb()
         self.viewport().update()
 
+    def retranslate_ui(self) -> None:
+        """Refresh canvas-owned text without recreating nodes or edges."""
+        for item in tuple(self.node_items.values()):
+            item.retranslate_ui()
+        self._sync_breadcrumb()
+        self._refresh_edge_diagnostics()
+        self.update_edges()
+        self.viewport().update()
+
     def refresh_runtime_choices(
         self, node_types: Collection[str] | None = None
     ) -> None:

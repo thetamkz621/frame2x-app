@@ -11,17 +11,21 @@ import logging
 import shutil
 import subprocess
 import sys
+import weakref
+from collections.abc import Callable
+from dataclasses import dataclass
 from importlib.util import find_spec
 from pathlib import Path
 
-from PySide6.QtCore import QLocale, QTranslator
+from PySide6.QtCore import QLocale, QObject, QTranslator, Signal
 from PySide6.QtGui import QFontMetrics
 from PySide6.QtWidgets import QApplication
 
-from ..core.i18n import set_language
+from ..core.i18n import current_language, set_language
 from ..i18n import (
     LANGUAGE_LABELS,
     RESOURCE_DIR,
+    SOURCE_LANGUAGE,
     TRANSLATED_LANGUAGES,
     resolve_locale,
     translation_binary_path,
@@ -35,7 +39,6 @@ LOGGER = logging.getLogger("frame2x")
 LANGUAGES = {"system": "跟随系统", **LANGUAGE_LABELS}
 
 _I18N_DIR = RESOURCE_DIR
-_TRANSLATOR: QTranslator | None = None
 _TOOL_NAMES = ("pyside6-lrelease", "pyside6-lrelease.exe", "lrelease", "lrelease-qt6")
 _SUBPROCESS_FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
@@ -162,24 +165,135 @@ class PseudoTranslator(QTranslator):
         return pseudo_text(source_text, measure=self._measure)
 
 
+class TranslationResourceError(RuntimeError):
+    """The requested locale has no loadable Qt translation resource."""
+
+    def __init__(self, locale: str) -> None:
+        super().__init__(f"cannot load Qt translation for {locale}")
+        self.locale = locale
+
+
+@dataclass(frozen=True)
+class PreparedTranslation:
+    """A fully loaded translation ready to be committed atomically."""
+
+    locale: str
+    translator: QTranslator | None
+
+
+class LanguageController(QObject):
+    """Own the active Qt and core languages and announce complete switches."""
+
+    language_changed = Signal(str)
+
+    def __init__(self, app: QApplication) -> None:
+        super().__init__(app)
+        self.setObjectName("frame2xLanguageController")
+        self._app = app
+        self._locale = current_language()
+        self._translator: QTranslator | None = None
+
+    @property
+    def current_locale(self) -> str:
+        return self._locale
+
+    def prepare(self, setting: str) -> PreparedTranslation:
+        """Resolve and load a target without changing the active language."""
+        code = resolve_language(setting)
+        if code == PSEUDO_LANGUAGE:
+            return PreparedTranslation(code, PseudoTranslator(self._app))
+        if code not in TRANSLATED_LANGUAGES:
+            return PreparedTranslation(SOURCE_LANGUAGE, None)
+        path = translation_path(code)
+        if path is None:
+            raise TranslationResourceError(code)
+        translator = QTranslator()
+        if not translator.load(str(path)):
+            raise TranslationResourceError(code)
+        return PreparedTranslation(code, translator)
+
+    def commit(self, prepared: PreparedTranslation) -> str:
+        """Activate a prepared translation after all preparation succeeded."""
+        code = prepared.locale
+        if code == self._locale:
+            return code
+        old = self._translator
+        set_language(code)
+        if prepared.translator is not None:
+            self._app.installTranslator(prepared.translator)
+        if old is not None:
+            self._app.removeTranslator(old)
+        self._translator = prepared.translator
+        self._locale = code
+        self.language_changed.emit(code)
+        return code
+
+    def apply(self, setting: str) -> str:
+        """Load and activate a language in one operation."""
+        return self.commit(self.prepare(setting))
+
+
+class LanguageSubscription:
+    """A weak language listener owned by one transient or persistent widget."""
+
+    def __init__(
+        self,
+        controller: LanguageController,
+        listener: Callable[[str], None],
+    ) -> None:
+        self._controller = controller
+        self._listener = listener
+        self._connected = True
+
+    def disconnect(self) -> None:
+        if not self._connected:
+            return
+        self._connected = False
+        try:
+            self._controller.language_changed.disconnect(self._listener)
+        except (RuntimeError, TypeError):
+            pass
+
+
+def _disconnect_subscription(subscription: LanguageSubscription) -> None:
+    subscription.disconnect()
+
+
+def subscribe_language_changes(
+    controller: LanguageController,
+    owner: QObject,
+    method: str,
+) -> LanguageSubscription:
+    """Invoke an owner method without keeping the widget alive."""
+    owner_ref = weakref.ref(owner)
+
+    def listener(code: str) -> None:
+        instance = owner_ref()
+        if instance is not None:
+            getattr(instance, method)(code)
+
+    subscription = LanguageSubscription(controller, listener)
+    controller.language_changed.connect(listener)
+    weakref.finalize(owner, _disconnect_subscription, subscription)
+    return subscription
+
+
+def language_controller(app: QApplication | None = None) -> LanguageController:
+    """Return the application-scoped localization controller."""
+    application = app or QApplication.instance()
+    if application is None:
+        raise RuntimeError("QApplication is required for translation loading")
+    controller = application.findChild(LanguageController)
+    if controller is None:
+        controller = LanguageController(application)
+    return controller
+
+
 def install_translator(app: QApplication, setting: str) -> str:
-    """Install the requested translator and return the resolved language."""
-    global _TRANSLATOR
-    if _TRANSLATOR is not None:
-        app.removeTranslator(_TRANSLATOR)
-        _TRANSLATOR = None
-    code = resolve_language(setting)
-    set_language(code)
-    if code == PSEUDO_LANGUAGE:
-        translator = PseudoTranslator(app)
-        app.installTranslator(translator)
-        _TRANSLATOR = translator
-        return code
-    path = translation_path(code)
-    if path is None:
-        return code
-    translator = QTranslator()
-    if translator.load(str(path)):
-        app.installTranslator(translator)
-        _TRANSLATOR = translator
-    return code
+    """Startup compatibility wrapper with safe fallback to the source language."""
+    controller = language_controller(app)
+    try:
+        return controller.apply(setting)
+    except TranslationResourceError as exc:
+        LOGGER.warning("无法加载 %s 翻译资源，使用源语言", exc.locale)
+        return controller.apply(SOURCE_LANGUAGE)

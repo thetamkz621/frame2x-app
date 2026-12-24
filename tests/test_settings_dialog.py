@@ -25,6 +25,7 @@ from frame2x.core.settings import (
     UiSettings,
 )
 from frame2x.gui.settings_dialog import SettingsDialog
+from frame2x.gui.translations import install_translator, language_controller
 from frame2x.paths import app_root, user_data_root
 
 ANIME4KCPP_PROBE_OUTPUT = """Anime4KCPP CLI:
@@ -60,6 +61,13 @@ def app():
     if instance is None:
         instance = QApplication([])
     return instance
+
+
+@pytest.fixture(autouse=True)
+def reset_language(app):
+    install_translator(app, "zh_CN")
+    yield
+    install_translator(app, "zh_CN")
 
 
 def test_dialog_saves_all_runtime_fields(app, tmp_path, monkeypatch):
@@ -348,24 +356,16 @@ def test_general_note_only_appears_after_a_change(app, tmp_path, monkeypatch):
     )
 
     assert dialog.workspace_note.isHidden()
-    assert dialog.language_note.isHidden()
 
     dialog.workspace_edit.setText(str(tmp_path / "other"))
     assert not dialog.workspace_note.isHidden()
-    assert dialog.language_note.isHidden()
     assert dialog.workspace_note.text()
 
     dialog.workspace_edit.setText(str(tmp_path / "workspace"))
     assert dialog.workspace_note.isHidden()
 
-    dialog.language_combo.setCurrentIndex(dialog.language_combo.findData("system"))
-    assert not dialog.language_note.isHidden()
-    assert dialog.workspace_note.isHidden()
-    assert dialog.language_note.text()
-
     dialog.workspace_edit.clear()
     assert not dialog.workspace_note.isHidden()
-    assert not dialog.language_note.isHidden()
 
 
 def test_dialog_buttons_are_ok_cancel_apply(app, tmp_path):
@@ -430,6 +430,8 @@ def test_dialog_saves_language(app, tmp_path, monkeypatch):
     dialog._save()
 
     assert store.load().ui.language == "en_US"
+    assert language_controller(app).current_locale == "en_US"
+    assert dialog.windowTitle() == "Settings"
 
 
 def test_dialog_preserves_ui_and_performance(app, tmp_path):
