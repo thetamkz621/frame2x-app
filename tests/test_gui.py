@@ -2102,6 +2102,32 @@ def test_layout_snap_geometry_and_alt_inversion(app):
         close_window(window)
 
 
+def test_canvas_arrow_keys_do_not_scroll(app):
+    window = MainWindow()
+    try:
+        window.show()
+        app.processEvents()
+        canvas = window.canvas
+        horizontal = canvas.horizontalScrollBar()
+        vertical = canvas.verticalScrollBar()
+        horizontal.setValue(800)
+        vertical.setValue(600)
+        before = (horizontal.value(), vertical.value())
+        canvas.setFocus()
+        app.processEvents()
+
+        for key, modifiers in (
+            (Qt.Key.Key_Left, Qt.KeyboardModifier.NoModifier),
+            (Qt.Key.Key_Right, Qt.KeyboardModifier.AltModifier),
+            (Qt.Key.Key_Down, Qt.KeyboardModifier.AltModifier),
+            (Qt.Key.Key_Up, Qt.KeyboardModifier.NoModifier),
+        ):
+            QTest.keyClick(canvas, key, modifiers)
+            assert (horizontal.value(), vertical.value()) == before
+    finally:
+        close_window(window)
+
+
 def test_main_window_restores_disabled_snapping(app, tmp_path):
     settings_path = tmp_path / "settings.json"
     SettingsStore(settings_path).save(

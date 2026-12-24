@@ -2440,6 +2440,14 @@ class NodeCanvas(QGraphicsView):
         if isinstance(self.scene().focusItem(), QGraphicsProxyWidget):
             super().keyPressEvent(event)
             return
+        if event.key() in {
+            Qt.Key.Key_Left,
+            Qt.Key.Key_Right,
+            Qt.Key.Key_Up,
+            Qt.Key.Key_Down,
+        }:
+            event.accept()
+            return
         if event.matches(QKeySequence.StandardKey.Copy):
             self.copy_selection()
             event.accept()
