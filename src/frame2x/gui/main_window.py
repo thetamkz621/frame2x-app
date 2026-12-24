@@ -2150,32 +2150,44 @@ class MainWindow(QMainWindow):
     def _show_crash(self, path: Path | None) -> None:
         if path is None:
             QMessageBox.critical(
-                self, self.tr("发生严重错误"), self.tr("frame2x-app 遇到无法恢复的错误，即将关闭。崩溃日志无法写入。")
+                self,
+                self.tr("发生严重错误"),
+                self.tr(
+                    "frame2x-app 遇到无法恢复的错误，即将关闭。崩溃日志无法写入。"
+                ),
             )
-            return
-        from PySide6.QtCore import QUrl
-        from PySide6.QtGui import QDesktopServices
+        else:
+            from PySide6.QtCore import QUrl
+            from PySide6.QtGui import QDesktopServices
 
-        box = QMessageBox(self)
-        box.setIcon(QMessageBox.Icon.Critical)
-        box.setWindowTitle(self.tr("发生严重错误"))
-        box.setText(self.tr("frame2x-app 遇到无法恢复的错误，即将关闭。崩溃日志已写入。"))
-        box.setInformativeText(str(path))
-        open_button = box.addButton(
-            self.tr("打开日志目录"), QMessageBox.ButtonRole.ActionRole
-        )
-        copy_button = box.addButton(
-            self.tr("复制诊断信息"), QMessageBox.ButtonRole.ActionRole
-        )
-        box.addButton(QMessageBox.StandardButton.Close)
-        box.exec()
-        if box.clickedButton() is open_button:
-            QDesktopServices.openUrl(QUrl.fromLocalFile(str(path.parent)))
-        elif box.clickedButton() is copy_button:
-            try:
-                QApplication.clipboard().setText(path.read_text(encoding="utf-8"))
-            except OSError:
-                pass
+            box = QMessageBox(self)
+            box.setIcon(QMessageBox.Icon.Critical)
+            box.setWindowTitle(self.tr("发生严重错误"))
+            box.setText(
+                self.tr("frame2x-app 遇到无法恢复的错误，即将关闭。崩溃日志已写入。")
+            )
+            box.setInformativeText(str(path))
+            open_button = box.addButton(
+                self.tr("打开日志目录"), QMessageBox.ButtonRole.ActionRole
+            )
+            copy_button = box.addButton(
+                self.tr("复制诊断信息"), QMessageBox.ButtonRole.ActionRole
+            )
+            box.addButton(QMessageBox.StandardButton.Close)
+            box.exec()
+            if box.clickedButton() is open_button:
+                QDesktopServices.openUrl(QUrl.fromLocalFile(str(path.parent)))
+            elif box.clickedButton() is copy_button:
+                try:
+                    QApplication.clipboard().setText(
+                        path.read_text(encoding="utf-8")
+                    )
+                except OSError:
+                    pass
+        set_crash_callback(None)
+        app = QApplication.instance()
+        if app is not None:
+            app.quit()
 
     # ------------------------------------------------------------------ misc
     def _show_about(self) -> None:

@@ -73,6 +73,25 @@ def test_report_crash_writes_traceback_and_notifies(tmp_path, monkeypatch):
     assert calls == [path]
 
 
+def test_report_crash_is_emitted_only_once(tmp_path, monkeypatch):
+    monkeypatch.setenv("FRAME2X_LOG_DIR", str(tmp_path / "logs"))
+    setup_logging()
+    calls: list[Path] = []
+    set_crash_callback(calls.append)
+
+    paths = []
+    for message in ("first", "second"):
+        try:
+            raise RuntimeError(message)
+        except RuntimeError:
+            paths.append(report_crash(*sys.exc_info(), source="test"))
+
+    assert paths[0] is not None
+    assert paths[1] == paths[0]
+    assert calls == [paths[0]]
+    assert len(list((tmp_path / "logs").glob("crash-*.log"))) == 1
+
+
 def test_report_crash_notifies_when_report_cannot_be_written(tmp_path, monkeypatch):
     monkeypatch.setenv("FRAME2X_LOG_DIR", str(tmp_path / "logs"))
     setup_logging()

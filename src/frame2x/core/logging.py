@@ -36,6 +36,9 @@ _HANDLER: logging.Handler | None = None
 _NATIVE_FILE: Any | None = None
 _NATIVE_PATH: Path | None = None
 _CRASH_CALLBACK: Callable[[Path | None], None] | None = None
+_CRASH_LOCK = threading.Lock()
+_CRASH_REPORTED = False
+_LAST_CRASH_PATH: Path | None = None
 _HOOKS_INSTALLED = False
 _ATEXIT_REGISTERED = False
 _CONTEXT: dict[str, str] = {}
@@ -44,6 +47,7 @@ _CONTEXT: dict[str, str] = {}
 def setup_logging(level: int = logging.INFO) -> Path | None:
     """Configure the rotating file logger; return its path if writable."""
     global _ATEXIT_REGISTERED, _HANDLER, _NATIVE_FILE, _NATIVE_PATH
+    _reset_crash_state()
     if not _ATEXIT_REGISTERED:
         atexit.register(reset_logging)
         _ATEXIT_REGISTERED = True
@@ -155,6 +159,13 @@ def set_crash_callback(callback: Callable[[Path | None], None] | None) -> None:
     _CRASH_CALLBACK = callback
 
 
+def _reset_crash_state() -> None:
+    global _CRASH_REPORTED, _LAST_CRASH_PATH
+    with _CRASH_LOCK:
+        _CRASH_REPORTED = False
+        _LAST_CRASH_PATH = None
+
+
 def log_environment(workspace: str | Path, report: Any | None = None) -> None:
     """Write the resolved settings, tools and models to the log."""
     if report is None:
@@ -188,7 +199,13 @@ def report_crash(
     *,
     source: str = "main",
 ) -> Path | None:
-    """Write a crash report and notify the registered GUI callback."""
+    """Write one crash report per process and notify the GUI callback."""
+    global _CRASH_REPORTED, _LAST_CRASH_PATH
+    with _CRASH_LOCK:
+        if _CRASH_REPORTED:
+            return _LAST_CRASH_PATH
+        _CRASH_REPORTED = True
+
     lines = [
         "frame2x-app crash report",
         f"time: {datetime.now().isoformat(timespec='seconds')}",
@@ -212,6 +229,8 @@ def report_crash(
     except OSError:
         LOGGER.exception("%s", tr("无法写入崩溃报告"))
         path = None
+    with _CRASH_LOCK:
+        _LAST_CRASH_PATH = path
     if _CRASH_CALLBACK is not None:
         try:
             _CRASH_CALLBACK(path)

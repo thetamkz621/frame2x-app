@@ -392,6 +392,26 @@ def test_worker_crash_callback_is_delivered_on_gui_thread(app, monkeypatch):
         close_window(window)
 
 
+def test_crash_dialog_requests_application_exit(app, tmp_path, monkeypatch):
+    quits: list[bool] = []
+    monkeypatch.setattr(QApplication, "quit", staticmethod(lambda: quits.append(True)))
+    monkeypatch.setattr(QMessageBox, "exec", lambda _box: 0)
+    monkeypatch.setattr(
+        QMessageBox,
+        "critical",
+        staticmethod(lambda *_args: QMessageBox.StandardButton.Close),
+    )
+    window = MainWindow()
+    try:
+        path = tmp_path / "crash.log"
+        path.write_text("traceback", encoding="utf-8")
+        window._show_crash(path)
+        window._show_crash(None)
+        assert quits == [True, True]
+    finally:
+        close_window(window)
+
+
 def test_realcugan_choices_follow_the_model(app, tmp_path, monkeypatch):
     from frame2x import tools as tools_module
 
