@@ -2,28 +2,27 @@
 
 Core and nodes cannot import Qt, but their status messages, logs and errors are
 shown by the GUI. They build messages through tr(), and the GUI installs the
-resolved language once at startup. The source strings stay in Chinese and the
-English table lives in i18n_en.py.
+resolved language once at startup. Source strings stay in Chinese; translation
+data lives in the separate :mod:`frame2x.i18n` resource package.
 """
 
 from __future__ import annotations
 
+from ..i18n import SOURCE_LANGUAGE, SUPPORTED_LANGUAGES, core_catalog
 from ..i18n_pseudo import PSEUDO_LANGUAGE, pseudo_text
-from .i18n_en import ENGLISH
 
-_LANGUAGE = "zh_CN"
+_LANGUAGE = SOURCE_LANGUAGE
 
 
 def set_language(code: str) -> None:
-    """Select the message language; unknown or system values stay Chinese."""
+    """Select a canonical message language; invalid values use the source."""
     global _LANGUAGE
-    lowered = code.lower()
-    if lowered.startswith("en"):
-        _LANGUAGE = "en"
-    elif lowered.startswith(PSEUDO_LANGUAGE):
+    if code in SUPPORTED_LANGUAGES:
+        _LANGUAGE = code
+    elif code == PSEUDO_LANGUAGE:
         _LANGUAGE = PSEUDO_LANGUAGE
     else:
-        _LANGUAGE = "zh_CN"
+        _LANGUAGE = SOURCE_LANGUAGE
 
 
 def current_language() -> str:
@@ -32,12 +31,10 @@ def current_language() -> str:
 
 def tr(text: str, *args, **kwargs) -> str:
     """Translate a source string and apply positional or named formatting."""
-    if _LANGUAGE == "en":
-        template = ENGLISH.get(text, text)
-    elif _LANGUAGE == PSEUDO_LANGUAGE:
+    if _LANGUAGE == PSEUDO_LANGUAGE:
         template = pseudo_text(text)
     else:
-        template = text
+        template = core_catalog(_LANGUAGE).get(text, text)
     if args or kwargs:
         return template.format(*args, **kwargs)
     return template

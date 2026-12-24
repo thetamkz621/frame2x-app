@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-ENGLISH: dict[str, str] = {
+MESSAGES: dict[str, str] = {
     "调度器已在运行，不能同时启动第二次运行": "The scheduler is already running; a second run cannot start.",
     "工作流中没有可执行的节点": "The workflow has no executable nodes.",
     "运行目标不存在: {}": "Run target does not exist: {}",

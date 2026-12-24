@@ -3,21 +3,22 @@
 
 Usage:
 
-    python scripts/update_translations.py            # update .ts, compile, verify
+    python scripts/update_translations.py            # update all languages, compile, verify
     python scripts/update_translations.py --check    # verify only, never writes
+    python scripts/update_translations.py --language en_US
     python scripts/update_translations.py --no-compile
     python scripts/update_translations.py --prune  # also drop vanished entries
-    python scripts/update_translations.py --export-linguist PATH
-    python scripts/update_translations.py --import-linguist PATH
+    python scripts/update_translations.py --language en_US --export-linguist PATH
+    python scripts/update_translations.py --language en_US --import-linguist PATH
 
 The tracked .ts intentionally omits source locations so moving code does not
 create line-number churn. Use --export-linguist to create an ignored working
 copy with absolute (or --relative-locations) source references for Qt Linguist.
 
-The script keeps three things in sync:
+The script keeps these resources in sync for every translated locale:
 
-* src/frame2x/gui/i18n/frame2x_en.ts (Qt strings and the NodeText catalog)
-* src/frame2x/core/i18n_en.py (messages produced by the Qt-free core)
+* src/frame2x/i18n/<locale>/gui.ts (Qt strings and the NodeText catalog)
+* src/frame2x/i18n/<locale>/core.py (messages produced by the Qt-free core)
 * the compiled .qm resource in the user data directory
 
 It exits with a non-zero status when a message is untranslated, when a
@@ -49,18 +50,30 @@ from string import Formatter
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src"
 GUI_DIR = SRC / "frame2x" / "gui"
-TS_PATH = GUI_DIR / "i18n" / "frame2x_en.ts"
+sys.path.insert(0, str(SRC))
+
+from frame2x.i18n import (
+    RESOURCE_DIR,
+    TRANSLATED_LANGUAGES,
+    core_catalog,
+    translation_source_path,
+)
+
+I18N_DIR = RESOURCE_DIR
+DEFAULT_LANGUAGE = TRANSLATED_LANGUAGES[0]
+TS_PATH = translation_source_path(DEFAULT_LANGUAGE)
 PRESET_DIR = ROOT / "presets"
 GROUP_PRESET_DIR = PRESET_DIR / "groups"
-LANGUAGE = "en"
 CATALOG_MODULE = "node_text.py"
-CORE_TABLE_MODULE = "i18n_en.py"
 CJK = re.compile(r"[\u3000-\u303f\u4e00-\u9fff\uff01-\uff60]")
 # Short Chinese strings score low in difflib, so keep the cutoff modest; the
 # candidate pools only hold entries the current sources no longer produce.
 SIMILARITY = 0.5
 
-sys.path.insert(0, str(SRC))
+
+def ts_path(language: str = DEFAULT_LANGUAGE) -> Path:
+    """Return the canonical Qt translation source for one locale."""
+    return translation_source_path(language, I18N_DIR)
 
 
 def tool_command(tool: str) -> list[str] | None:
@@ -117,35 +130,41 @@ def run_lupdate(path: Path, locations: str) -> bool:
     return True
 
 
-def run_update() -> bool:
-    if sync_node_text():
-        print(f"已同步 {CATALOG_MODULE} 的 CATALOG")
-    if not run_lupdate(TS_PATH, "none"):
+def run_update(language: str = DEFAULT_LANGUAGE) -> bool:
+    path = ts_path(language)
+    if not run_lupdate(path, "none"):
         return False
-    drop_empty_contexts()
+    drop_empty_contexts(path)
     return True
 
 
-def export_linguist(path: Path, *, relative_locations: bool = False) -> bool:
+def export_linguist(
+    path: Path,
+    *,
+    language: str = DEFAULT_LANGUAGE,
+    relative_locations: bool = False,
+) -> bool:
     """Write a disposable Qt Linguist copy with source locations enabled."""
+    canonical = ts_path(language)
     target = path.expanduser().resolve()
-    if target == TS_PATH.resolve():
+    if target == canonical.resolve():
         print(
             "不能覆盖规范翻译文件；请导出到 build/ 下的工作副本",
             file=sys.stderr,
         )
         return False
-    if not TS_PATH.is_file():
-        print(f"未找到规范翻译文件: {TS_PATH}", file=sys.stderr)
+    if not canonical.is_file():
+        print(f"未找到规范翻译文件: {canonical}", file=sys.stderr)
         return False
     target.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(TS_PATH, target)
+    shutil.copyfile(canonical, target)
     locations = "relative" if relative_locations else "absolute"
     return run_lupdate(target, locations)
 
 
-def drop_empty_contexts(path: Path = TS_PATH) -> None:
+def drop_empty_contexts(path: Path | None = None) -> None:
     """lupdate also extracts module-level tr() calls into an unnamed context."""
+    path = TS_PATH if path is None else path
     tree = ET.parse(path)
     root = tree.getroot()
     removed = 0
@@ -159,16 +178,18 @@ def drop_empty_contexts(path: Path = TS_PATH) -> None:
         print(f"removed {removed} unnamed context(s)")
 
 
-def compile_resource() -> Path | None:
+def compile_resource(language: str = DEFAULT_LANGUAGE) -> Path | None:
     command = tool_command("lrelease")
     if command is None:
         print("未找到 pyside6-lrelease", file=sys.stderr)
         return None
     from frame2x.paths import i18n_cache_dir
 
-    target = i18n_cache_dir() / f"frame2x_{LANGUAGE}.qm"
+    source = ts_path(language)
+    target = i18n_cache_dir() / language / "gui.qm"
+    target.parent.mkdir(parents=True, exist_ok=True)
     result = subprocess.run(
-        [*command, str(TS_PATH), "-qm", str(target)],
+        [*command, str(source), "-qm", str(target)],
         check=False,
         capture_output=True,
         text=True,
@@ -235,8 +256,9 @@ def previous_wording(message: Message, vanished: list[Message]) -> Message | Non
     return next(item for item in pool if item.source == close[0])
 
 
-def read_messages(path: Path = TS_PATH) -> list[Message]:
+def read_messages(path: Path | None = None) -> list[Message]:
     """Parse every message of a .ts file, keeping lupdate's own annotations."""
+    path = TS_PATH if path is None else path
     root = ET.parse(path).getroot()
     messages: list[Message] = []
     for context in root.findall("context"):
@@ -271,10 +293,11 @@ def read_messages(path: Path = TS_PATH) -> list[Message]:
 
 
 def load_translations(
-    path: Path = TS_PATH,
+    path: Path | None = None,
     sources: list[SourceMessage] | None = None,
 ) -> tuple[dict[tuple[str, str], str], list[str]]:
     """Return finished (context, source) translations plus problem messages."""
+    path = TS_PATH if path is None else path
     messages = read_messages(path)
     vanished = [message for message in messages if message.status == "vanished"]
     locations = {
@@ -298,8 +321,9 @@ def load_translations(
     return translations, problems
 
 
-def location_problems(path: Path = TS_PATH) -> list[str]:
+def location_problems(path: Path | None = None) -> list[str]:
     """Tracked .ts files must not store line-dependent source locations."""
+    path = TS_PATH if path is None else path
     root = ET.parse(path).getroot()
     count = len(root.findall(".//location"))
     if not count:
@@ -358,8 +382,9 @@ def _translation_snapshot(translation: ET.Element) -> tuple[object, ...]:
     )
 
 
-def merge_linguist_translations(source: Path, target: Path = TS_PATH) -> int:
+def merge_linguist_translations(source: Path, target: Path | None = None) -> int:
     """Merge finished translations from a Qt Linguist copy into the canonical .ts."""
+    target = TS_PATH if target is None else target
     incoming = _finished_translations(ET.parse(source).getroot())
     parser = ET.XMLParser(target=ET.TreeBuilder(insert_comments=True))
     tree = ET.parse(target, parser=parser)
@@ -414,13 +439,14 @@ def _drop_ts_messages(text: str, wanted: set[tuple[str, str]]) -> str:
 
 
 def prune_obsolete(
-    path: Path = TS_PATH, sources: list[SourceMessage] | None = None
+    path: Path | None = None, sources: list[SourceMessage] | None = None
 ) -> list[Message]:
     """Delete messages whose source text is gone; return what was removed.
 
     lupdate keeps a vanished entry after its source disappears, and a stale
     entry survives hand edits. Both are dropped here when asked to.
     """
+    path = TS_PATH if path is None else path
     messages = read_messages(path)
     known = {
         (item.context, item.source)
@@ -638,7 +664,7 @@ def _preset_strings() -> set[str]:
 
 
 def core_sources() -> list[Path]:
-    """Modules whose literals may reach tr(), excluding the table itself."""
+    """Modules whose literals may reach tr()."""
     return [
         path
         for path in (
@@ -646,7 +672,6 @@ def core_sources() -> list[Path]:
             *sorted((SRC / "frame2x" / "nodes").rglob("*.py")),
             SRC / "frame2x" / "tools.py",
         )
-        if path.name != CORE_TABLE_MODULE
     ]
 
 
@@ -660,7 +685,7 @@ def catalog_mentions() -> set[str]:
     paths = [
         path
         for path in sorted(SRC.rglob("*.py"))
-        if path.name not in {CATALOG_MODULE, CORE_TABLE_MODULE}
+        if path.name != CATALOG_MODULE and I18N_DIR not in path.parents
     ]
     return _string_literals(paths) | _preset_strings()
 
@@ -704,7 +729,7 @@ def core_dynamic_keys() -> set[str]:
 
 def core_problems(
     literals: Iterable[str] | None = None,
-    english: dict[str, str] | None = None,
+    catalog: dict[str, str] | None = None,
     mentions: set[str] | None = None,
     dynamic: Iterable[str] | None = None,
 ) -> list[str]:
@@ -714,27 +739,25 @@ def core_problems(
     from the core sources as well, because labels reach tr() as variables.
     """
     used = set(core_messages() if literals is None else literals)
-    if english is None:
-        from frame2x.core.i18n_en import ENGLISH
-
-        english = ENGLISH
+    if catalog is None:
+        catalog = core_catalog(DEFAULT_LANGUAGE)
     if mentions is None:
         mentions = core_mentions()
     required = used | set(core_dynamic_keys() if dynamic is None else dynamic)
 
-    unused = [key for key in english if key not in used and key not in mentions]
+    unused = [key for key in catalog if key not in used and key not in mentions]
 
     problems: list[str] = []
     for source in sorted(required):
-        if source not in english:
+        if source not in catalog:
             close = difflib.get_close_matches(source, unused, n=2, cutoff=SIMILARITY)
             hint = ""
             if close:
-                pairs = "、".join(f"{key!r} → {english[key]!r}" for key in close)
+                pairs = "、".join(f"{key!r} → {catalog[key]!r}" for key in close)
                 hint = f"（旧原文可能是 {pairs}）"
             problems.append(f"缺少核心翻译: {source!r}{hint}")
             continue
-        value = english[source]
+        value = catalog[source]
         if not value.strip():
             problems.append(f"核心翻译为空: {source!r}")
         elif value.strip() == source.strip():
@@ -744,7 +767,8 @@ def core_problems(
             if problem:
                 problems.append(problem)
     problems.extend(
-        f"核心翻译未使用（原文已改或已删）: {key!r} → {english[key]!r}" for key in unused
+        f"核心翻译未使用（原文已改或已删）: {key!r} → {catalog[key]!r}"
+        for key in unused
     )
     return problems
 
@@ -913,20 +937,26 @@ def node_text_problems(
     return problems
 
 
-def verify() -> list[str]:
-    messages = read_messages()
+def verify(language: str = DEFAULT_LANGUAGE) -> list[str]:
+    path = ts_path(language)
+    messages = read_messages(path)
     sources = gui_messages()
-    translations, problems = load_translations(sources=sources)
-    problems += location_problems()
+    translations, problems = load_translations(path, sources=sources)
+    problems += location_problems(path)
     problems += missing_gui_problems(messages, sources)
     problems += obsolete_problems(messages, sources)
-    problems += core_problems()
+    problems += core_problems(catalog=core_catalog(language))
     problems += node_text_problems(translations=translations)
     return problems
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--language",
+        choices=TRANSLATED_LANGUAGES,
+        help="只处理指定语言（默认处理全部翻译语言）",
+    )
     parser.add_argument("--check", action="store_true", help="verify only")
     parser.add_argument("--no-compile", action="store_true", help="skip lrelease")
     parser.add_argument(
@@ -955,6 +985,8 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--prune 不能与 --check 一起使用")
     if args.export_linguist and args.import_linguist:
         parser.error("--export-linguist 和 --import-linguist 不能同时使用")
+    if (args.export_linguist or args.import_linguist) and args.language is None:
+        parser.error("--export-linguist 和 --import-linguist 必须同时指定 --language")
     if args.relative_locations and not args.export_linguist:
         parser.error("--relative-locations 只能与 --export-linguist 一起使用")
     if args.export_linguist:
@@ -964,6 +996,7 @@ def main(argv: list[str] | None = None) -> int:
             parser.error("--prune 不能与 --export-linguist 一起使用")
         if not export_linguist(
             Path(args.export_linguist),
+            language=args.language,
             relative_locations=args.relative_locations,
         ):
             return 1
@@ -977,23 +1010,34 @@ def main(argv: list[str] | None = None) -> int:
             print(f"未找到 Qt Linguist 工作副本: {source}", file=sys.stderr)
             return 1
         try:
-            merged = merge_linguist_translations(source)
+            merged = merge_linguist_translations(source, ts_path(args.language))
         except ET.ParseError as exc:
             print(f"无法解析 Qt Linguist 工作副本: {exc}", file=sys.stderr)
             return 1
         print(f"已合并 {merged} 条已完成译文")
-    if not args.check and not run_update():
-        return 1
-    if not args.check and args.prune:
-        removed = prune_obsolete()
-        for message in removed:
-            print(f"已删除废弃条目: {describe(message)}")
-        if removed:
-            print(f"共删除 {len(removed)} 条废弃条目")
-    if not args.check and not args.no_compile and compile_resource() is None:
-        return 1
 
-    problems = verify()
+    languages = (args.language,) if args.language else TRANSLATED_LANGUAGES
+    if not args.check:
+        if sync_node_text():
+            print(f"已同步 {CATALOG_MODULE} 的 CATALOG")
+        for language in languages:
+            if not run_update(language):
+                return 1
+    if not args.check and args.prune:
+        for language in languages:
+            removed = prune_obsolete(ts_path(language))
+            for message in removed:
+                print(f"[{language}] 已删除废弃条目: {describe(message)}")
+            if removed:
+                print(f"[{language}] 共删除 {len(removed)} 条废弃条目")
+    if not args.check and not args.no_compile:
+        for language in languages:
+            if compile_resource(language) is None:
+                return 1
+
+    problems: list[str] = []
+    for language in languages:
+        problems.extend(f"[{language}] {problem}" for problem in verify(language))
     if problems:
         print(f"{len(problems)} 个问题:", file=sys.stderr)
         for problem in problems:

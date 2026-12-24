@@ -1,8 +1,8 @@
-"""Runtime translations for the GUI.
+"""Qt translation loading for the GUI.
 
-The source language is Chinese. Translation sources (.ts) ship with the
-package; compiled .qm files are generated on demand into the user data
-directory, so they never need to be committed.
+The source language is Chinese. Shared translation data lives under
+``frame2x.i18n``; this module resolves the locale, compiles Qt sources on
+demand, and installs a translator for the active interface.
 """
 
 from __future__ import annotations
@@ -19,18 +19,22 @@ from PySide6.QtGui import QFontMetrics
 from PySide6.QtWidgets import QApplication
 
 from ..core.i18n import set_language
+from ..i18n import (
+    LANGUAGE_LABELS,
+    RESOURCE_DIR,
+    TRANSLATED_LANGUAGES,
+    resolve_locale,
+    translation_binary_path,
+    translation_source_path,
+)
 from ..i18n_pseudo import PSEUDO_LANGUAGE, pseudo_text
 from ..paths import i18n_cache_dir, is_frozen
 
 LOGGER = logging.getLogger("frame2x")
 
-LANGUAGES = {
-    "system": "跟随系统",
-    "zh_CN": "简体中文",
-    "en": "English",
-}
+LANGUAGES = {"system": "跟随系统", **LANGUAGE_LABELS}
 
-_I18N_DIR = Path(__file__).resolve().parent / "i18n"
+_I18N_DIR = RESOURCE_DIR
 _TRANSLATOR: QTranslator | None = None
 _TOOL_NAMES = ("pyside6-lrelease", "pyside6-lrelease.exe", "lrelease", "lrelease-qt6")
 _SUBPROCESS_FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -41,22 +45,17 @@ def language_label(code: str) -> str:
 
 
 def resolve_language(setting: str) -> str:
-    """Resolve 'system' to a concrete language code."""
-    if setting in ("zh_CN", "en", PSEUDO_LANGUAGE):
+    """Resolve a persisted setting to a canonical locale code."""
+    if setting == PSEUDO_LANGUAGE:
         return setting
-    locale = QLocale.system().name()
-    if locale.startswith("zh"):
-        return "zh_CN"
-    if locale.startswith("en"):
-        return "en"
-    return "zh_CN"
+    return resolve_locale(setting, QLocale.system().name())
 
 
 def source_path(code: str) -> Path | None:
     """Translation source (.ts) shipped with the package."""
-    if code in ("zh_CN", PSEUDO_LANGUAGE):
+    if code not in TRANSLATED_LANGUAGES:
         return None
-    path = _I18N_DIR / f"frame2x_{code}.ts"
+    path = translation_source_path(code, _I18N_DIR)
     return path if path.is_file() else None
 
 
@@ -85,7 +84,7 @@ def _lrelease_command() -> list[str] | None:
 
 
 def compile_translation(code: str) -> Path | None:
-    """Compile frame2x_<code>.ts into the cache directory."""
+    """Compile one locale's Qt translation into the cache directory."""
     source = source_path(code)
     if source is None:
         return None
@@ -93,8 +92,9 @@ def compile_translation(code: str) -> Path | None:
     if command is None:
         LOGGER.warning("未找到 lrelease，无法编译 %s 翻译", code)
         return None
-    target = i18n_cache_dir() / f"frame2x_{code}.qm"
+    target = i18n_cache_dir() / code / "gui.qm"
     try:
+        target.parent.mkdir(parents=True, exist_ok=True)
         result = subprocess.run(
             [*command, str(source), "-qm", str(target)],
             check=False,
@@ -121,14 +121,14 @@ def _is_current(compiled: Path, source: Path) -> bool:
 
 def translation_path(code: str) -> Path | None:
     """Return the current compiled resource, compiling stale sources on demand."""
-    if code in ("zh_CN", PSEUDO_LANGUAGE):
+    if code not in TRANSLATED_LANGUAGES:
         return None
-    packaged = _I18N_DIR / f"frame2x_{code}.qm"
+    packaged = translation_binary_path(code, _I18N_DIR)
     if is_frozen() and packaged.is_file():
         return packaged
 
     source = source_path(code)
-    cached = i18n_cache_dir() / f"frame2x_{code}.qm"
+    cached = i18n_cache_dir() / code / "gui.qm"
     if source is not None:
         if _is_current(cached, source):
             return cached

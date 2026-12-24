@@ -18,17 +18,19 @@ from PySide6.QtCore import QCoreApplication
 from PySide6.QtWidgets import QApplication
 
 from frame2x.core import i18n as core_i18n
-from frame2x.core.i18n_en import ENGLISH
 from frame2x.gui.translations import (
     install_translator,
     resolve_language,
     translation_path,
 )
+from frame2x.i18n import core_catalog, match_system_locale, resolve_locale
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
 import update_translations as tool
+
+ENGLISH = core_catalog("en_US")
 
 
 @pytest.fixture(scope="module")
@@ -86,15 +88,15 @@ def core_samples() -> list[tuple[str, str]]:
 
 
 def test_english_resources_translate_every_context(app, cache):
-    assert translation_path("en") is not None
-    assert install_translator(app, "en") == "en"
+    assert translation_path("en_US") is not None
+    assert install_translator(app, "en_US") == "en_US"
 
     samples = translated_samples()
     assert samples
     for context, source, translation in samples:
         assert QCoreApplication.translate(context, source) == translation
 
-    assert core_i18n.current_language() == "en"
+    assert core_i18n.current_language() == "en_US"
     for source, english in core_samples():
         assert core_i18n.tr(source) == english
 
@@ -107,12 +109,31 @@ def test_english_resources_translate_every_context(app, cache):
 
 
 def test_explicit_language_resolution():
-    assert resolve_language("en") == "en"
+    assert resolve_language("en_US") == "en_US"
     assert resolve_language("zh_CN") == "zh_CN"
+    assert resolve_language("pseudo") == "pseudo"
+    assert resolve_locale("system", "en_GB") == "en_US"
+    assert resolve_locale("en", "fr_FR") == "zh_CN"
+    assert match_system_locale("en_GB") == "en_US"
+    assert match_system_locale("zh_TW") == "zh_CN"
+    assert match_system_locale("fr_FR") == "zh_CN"
 
 
 def test_unknown_language_has_no_resource(cache):
     assert translation_path("xx") is None
+    assert translation_path("en") is None
+
+
+def test_frozen_runtime_prefers_packaged_translation(tmp_path, monkeypatch):
+    from frame2x.gui import translations
+
+    packaged = tmp_path / "en_US" / "gui.qm"
+    packaged.parent.mkdir()
+    packaged.write_text("compiled", encoding="utf-8")
+    monkeypatch.setattr(translations, "_I18N_DIR", tmp_path)
+    monkeypatch.setattr(translations, "is_frozen", lambda: True)
+
+    assert translation_path("en_US") == packaged
 
 
 def test_lrelease_command_does_not_spawn_python_when_frozen(monkeypatch):
@@ -130,9 +151,10 @@ def test_compile_translation_hides_windows_console(cache, monkeypatch):
 
     from frame2x.gui import translations
 
-    source = cache / "frame2x_en.ts"
+    source = cache / "en_US" / "gui.ts"
+    source.parent.mkdir()
     source.write_text("<TS/>", encoding="utf-8")
-    target = cache / "frame2x_en.qm"
+    target = cache / "en_US" / "gui.qm"
     captured: dict[str, object] = {}
 
     def fake_run(command, **kwargs):
@@ -146,7 +168,7 @@ def test_compile_translation_hides_windows_console(cache, monkeypatch):
     monkeypatch.setattr(translations, "_SUBPROCESS_FLAGS", 0x08000000)
     monkeypatch.setattr(translations.subprocess, "run", fake_run)
 
-    assert translations.compile_translation("en") == target
+    assert translations.compile_translation("en_US") == target
     assert captured["command"][0] == "lrelease"
     assert captured["kwargs"]["creationflags"] == 0x08000000
 
@@ -157,14 +179,15 @@ def test_development_uses_fresh_cache_before_stale_packaged_qm(
     from frame2x.gui import translations
 
     i18n_dir = tmp_path / "i18n"
-    i18n_dir.mkdir()
-    source = i18n_dir / "frame2x_en.ts"
+    locale_dir = i18n_dir / "en_US"
+    locale_dir.mkdir(parents=True)
+    source = locale_dir / "gui.ts"
     source.write_text("<TS/>", encoding="utf-8")
-    packaged = i18n_dir / "frame2x_en.qm"
+    packaged = locale_dir / "gui.qm"
     packaged.write_text("old", encoding="utf-8")
     cache = tmp_path / "cache"
-    cache.mkdir()
-    cached = cache / "frame2x_en.qm"
+    cached = cache / "en_US" / "gui.qm"
+    cached.parent.mkdir(parents=True)
     cached.write_text("new", encoding="utf-8")
     source.touch()
     cached.touch()
@@ -179,21 +202,22 @@ def test_development_uses_fresh_cache_before_stale_packaged_qm(
     monkeypatch.setattr(translations, "is_frozen", lambda: False)
     monkeypatch.setenv("FRAME2X_I18N_DIR", str(cache))
 
-    assert translation_path("en") == cached
+    assert translation_path("en_US") == cached
 
 
 def test_stale_cache_is_recompiled_before_packaged_fallback(tmp_path, monkeypatch):
     from frame2x.gui import translations
 
     i18n_dir = tmp_path / "i18n"
-    i18n_dir.mkdir()
-    source = i18n_dir / "frame2x_en.ts"
+    locale_dir = i18n_dir / "en_US"
+    locale_dir.mkdir(parents=True)
+    source = locale_dir / "gui.ts"
     source.write_text("<TS/>", encoding="utf-8")
-    packaged = i18n_dir / "frame2x_en.qm"
+    packaged = locale_dir / "gui.qm"
     packaged.write_text("old", encoding="utf-8")
     cache = tmp_path / "cache"
-    cache.mkdir()
-    stale = cache / "frame2x_en.qm"
+    stale = cache / "en_US" / "gui.qm"
+    stale.parent.mkdir(parents=True)
     stale.write_text("stale", encoding="utf-8")
     source.touch()
     stale.touch()
@@ -208,4 +232,4 @@ def test_stale_cache_is_recompiled_before_packaged_fallback(tmp_path, monkeypatc
     monkeypatch.setenv("FRAME2X_I18N_DIR", str(cache))
     monkeypatch.setattr(translations, "compile_translation", lambda _code: fresh)
 
-    assert translation_path("en") == fresh
+    assert translation_path("en_US") == fresh

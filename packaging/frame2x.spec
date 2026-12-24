@@ -3,13 +3,15 @@
 
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
 ROOT = Path(SPECPATH).resolve().parent
 SRC = ROOT / "src"
 ASSETS = SRC / "frame2x" / "gui" / "assets"
-I18N = SRC / "frame2x" / "gui" / "i18n"
+I18N = SRC / "frame2x" / "i18n"
+I18N_BUILD = Path(os.environ.get("FRAME2X_I18N_BUILD_DIR", ROOT / "build" / "i18n"))
 PRESETS = ROOT / "presets" / "groups"
 
 EXCLUDES = [
@@ -56,8 +58,12 @@ EXCLUDES = [
 ]
 
 DATAS: list[tuple[str, str]] = []
-for qm_file in sorted(I18N.glob("*.qm")):
-    DATAS.append((str(qm_file), "frame2x/gui/i18n"))
+for ts_file in sorted(I18N.glob("*/gui.ts")):
+    locale_dir = ts_file.parent.name
+    DATAS.append((str(ts_file), f"frame2x/i18n/{locale_dir}"))
+for qm_file in sorted(I18N_BUILD.glob("*/gui.qm")):
+    locale_dir = qm_file.parent.name
+    DATAS.append((str(qm_file), f"frame2x/i18n/{locale_dir}"))
 for asset_file in sorted(ASSETS.glob("*")):
     if asset_file.is_file():
         DATAS.append((str(asset_file), "frame2x/gui/assets"))

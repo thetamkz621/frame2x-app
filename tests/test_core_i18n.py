@@ -9,9 +9,10 @@ import pytest
 
 from frame2x.core import i18n
 from frame2x.core.graph import GraphError, WorkflowGraph
-from frame2x.core.i18n_en import ENGLISH
+from frame2x.i18n import core_catalog
 
 ROOT = Path(__file__).resolve().parents[1]
+ENGLISH = core_catalog("en_US")
 
 
 @pytest.fixture(autouse=True)
@@ -46,7 +47,7 @@ def test_core_message_has_english_translation(source: str):
 
 
 def test_language_switching_and_formatting():
-    i18n.set_language("en")
+    i18n.set_language("en_US")
     assert i18n.tr("等待执行") == "Queued"
     assert i18n.tr("节点组「{}」", "组") == 'Node group "组"'
     assert i18n.tr("命令模板引用了未连接或未知的变量: {{{}}}", "path") == (
@@ -57,8 +58,14 @@ def test_language_switching_and_formatting():
     assert i18n.tr("等待执行") == "等待执行"
 
 
-def test_graph_errors_follow_language():
+def test_legacy_language_code_is_not_an_alias():
     i18n.set_language("en")
+    assert i18n.current_language() == "zh_CN"
+    assert i18n.tr("等待执行") == "等待执行"
+
+
+def test_graph_errors_follow_language():
+    i18n.set_language("en_US")
     with pytest.raises(GraphError, match="Duplicate node ID"):
         graph = WorkflowGraph()
         graph.add_node("demo", node_id="same")

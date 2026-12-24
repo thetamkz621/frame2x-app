@@ -122,7 +122,8 @@ SOURCE_ICON_PATH = (
     / "frame2x.png"
 )
 REQUIRED_INTERNAL_FILES = (
-    Path("frame2x") / "gui" / "i18n" / "frame2x_en.qm",
+    Path("frame2x") / "i18n" / "en_US" / "gui.ts",
+    Path("frame2x") / "i18n" / "en_US" / "gui.qm",
     Path("presets") / "groups" / "extract-and-encode.json",
     Path("presets") / "groups" / "interpolate-upscale.json",
 )

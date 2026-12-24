@@ -71,7 +71,8 @@ FRAME2X_E2E=1 pytest tests/test_e2e.py
 
 ```text
 src/frame2x/
-├─core/             图模型、注册表、数据、调度、缓存、历史、Pseudo、插件与 i18n
+├─core/             图模型、注册表、数据、调度、缓存、历史、Pseudo、插件与语言运行时
+├─i18n/             语言注册与各语言的 GUI/核心译文资源
 ├─nodes/            内置节点定义与执行器
 ├─gui/              PySide6 画布、节点/连线图元、主窗口、设置、历史、预览与主题
 ├─app.py            GUI 入口
@@ -167,7 +168,7 @@ python3 scripts/build_package.py --clean --archive
 python3 scripts/smoke_bundle.py dist/frame2x-app --gui-smoke
 ```
 
-`build_package.py` 会校验并编译 `.ts`，使用 `packaging/frame2x.spec` 构建 onedir 包（GUI 与无界面 CLI），复制 `LICENSE`、`README.md`、`THIRD_PARTY_LICENSES.md`、完整 `docs/` 与 `licenses/` 目录和 Linux desktop 文件，写入 `build-info.json`，并默认运行产物守卫。`--archive` 会生成当前平台的 `.zip` / `.tar.gz` 和 `.sha256`。
+`build_package.py` 会校验 `.ts`，将其编译到 `build/i18n/`，再由 `packaging/frame2x.spec` 把翻译源和预编译的 `.qm` 一并放入 onedir 包（GUI 与无界面 CLI）。脚本还会复制 `LICENSE`、`README.md`、`THIRD_PARTY_LICENSES.md`、完整 `docs/` 与 `licenses/` 目录和 Linux desktop 文件，写入 `build-info.json`，并默认运行产物守卫。`--archive` 会生成当前平台的 `.zip` / `.tar.gz` 和 `.sha256`。
 
 - `--clean`：清理旧的 bundle、PyInstaller 工作目录和当前平台归档。
 - `--prepare-only`：只校验和编译翻译，不运行 PyInstaller。

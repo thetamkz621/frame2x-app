@@ -21,7 +21,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src"
 SPEC_PATH = ROOT / "packaging" / "frame2x.spec"
-I18N_DIR = SRC / "frame2x" / "gui" / "i18n"
+I18N_BUILD_DIR = ROOT / "build" / "i18n"
 RELEASE_PYTHON = (3, 12)
 
 sys.path.insert(0, str(SRC))
@@ -31,6 +31,7 @@ import package_guard
 
 from frame2x import __version__
 from frame2x.gui.translations import _lrelease_command
+from frame2x.i18n import RESOURCE_DIR as I18N_DIR
 
 
 def distribution_version(distribution: str) -> str:
@@ -124,9 +125,12 @@ def write_build_info(bundle_dir: Path) -> Path:
     return path
 
 
-def compile_translations(i18n_dir: Path = I18N_DIR) -> list[Path]:
-    """Compile every .ts source file beside itself so PyInstaller bundles .qm."""
-    sources = sorted(i18n_dir.glob("*.ts"))
+def compile_translations(
+    i18n_dir: Path = I18N_DIR,
+    output_dir: Path = I18N_BUILD_DIR,
+) -> list[Path]:
+    """Compile locale Qt sources into a separate staging directory."""
+    sources = sorted(i18n_dir.glob("*/gui.ts"))
     if not sources:
         raise RuntimeError(f"未找到翻译源文件: {i18n_dir}")
     command = _lrelease_command()
@@ -134,7 +138,8 @@ def compile_translations(i18n_dir: Path = I18N_DIR) -> list[Path]:
         raise RuntimeError("未找到 pyside6-lrelease，无法预编译 .qm 翻译文件")
     compiled: list[Path] = []
     for source in sources:
-        target = source.with_suffix(".qm")
+        target = output_dir / source.relative_to(i18n_dir).with_suffix(".qm")
+        target.parent.mkdir(parents=True, exist_ok=True)
         result = subprocess.run(
             [*command, str(source), "-qm", str(target)],
             check=False,
@@ -279,8 +284,13 @@ def main(argv: list[str] | None = None) -> int:
 
     if not args.skip_translations_check:
         verify_translations()
-    compiled = compile_translations()
-    print(f"已编译翻译: {', '.join(path.name for path in compiled)}")
+    i18n_build_dir = I18N_BUILD_DIR
+    shutil.rmtree(i18n_build_dir, ignore_errors=True)
+    compiled = compile_translations(output_dir=i18n_build_dir)
+    print(
+        "已编译翻译: "
+        + ", ".join(str(path.relative_to(i18n_build_dir)) for path in compiled)
+    )
     if args.prepare_only:
         return 0
 
@@ -305,7 +315,9 @@ def main(argv: list[str] | None = None) -> int:
         cmd.append("--clean")
     cmd.append(str(SPEC_PATH))
 
-    result = subprocess.run(cmd, check=False, cwd=str(ROOT))
+    env = os.environ.copy()
+    env["FRAME2X_I18N_BUILD_DIR"] = str(i18n_build_dir)
+    result = subprocess.run(cmd, check=False, cwd=str(ROOT), env=env)
     if result.returncode != 0:
         return result.returncode
 

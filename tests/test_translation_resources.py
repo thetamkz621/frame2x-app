@@ -260,6 +260,13 @@ def test_script_check_mode_passes():
     assert tool.main(["--check"]) == 0
 
 
+def test_script_selects_canonical_translated_locale():
+    assert tool.ts_path("en_US").name == "gui.ts"
+    assert tool.ts_path("en_US").parent.name == "en_US"
+    with pytest.raises(SystemExit):
+        tool.main(["--check", "--language", "en"])
+
+
 def test_unfinished_entry_reports_the_previous_wording(tmp_path):
     path = tmp_path / "demo_en.ts"
     path.write_text(CHANGED_SOURCE, encoding="utf-8")
@@ -347,7 +354,7 @@ def test_export_linguist_uses_requested_location_mode(tmp_path, monkeypatch):
         return True
 
     monkeypatch.setattr(tool, "run_lupdate", fake_run_lupdate)
-    target = tmp_path / "frame2x_en.ts"
+    target = tmp_path / "en_US.ts"
 
     assert tool.export_linguist(target) is True
     assert tool.export_linguist(target, relative_locations=True) is True
@@ -361,6 +368,11 @@ def test_export_linguist_uses_requested_location_mode(tmp_path, monkeypatch):
 def test_relative_locations_requires_export():
     with pytest.raises(SystemExit):
         tool.main(["--relative-locations"])
+
+
+def test_linguist_actions_require_a_language():
+    with pytest.raises(SystemExit):
+        tool.main(["--export-linguist", "build/en_US.ts"])
 
 
 def test_obsolete_entries_are_reported(tmp_path):
@@ -385,7 +397,7 @@ def test_missing_gui_entry_reports_its_location():
 def test_reworded_core_message_points_at_the_previous_wording():
     problems = tool.core_problems(
         literals=["拆分后编码"],
-        english={"拆分并编码": "Split and encode"},
+        catalog={"拆分并编码": "Split and encode"},
         mentions=set(), dynamic=set(),
     )
 
@@ -398,7 +410,7 @@ def test_reworded_core_message_points_at_the_previous_wording():
 def test_core_message_reached_through_a_variable_is_not_unused():
     problems = tool.core_problems(
         literals=["缓存"],
-        english={"缓存": "Cache", "视频输入": "Video input"},
+        catalog={"缓存": "Cache", "视频输入": "Video input"},
         mentions={"视频输入"},
         dynamic=set(),
     )
@@ -421,7 +433,7 @@ def test_core_translator_aliases_are_detected(tmp_path):
 
 def test_placeholder_mismatch_is_reported():
     problems = tool.core_problems(
-        literals=["{} 帧"], english={"{} 帧": "{} frames {}"}, mentions=set(), dynamic=set()
+        literals=["{} 帧"], catalog={"{} 帧": "{} frames {}"}, mentions=set(), dynamic=set()
     )
 
     assert problems == [
@@ -431,7 +443,7 @@ def test_placeholder_mismatch_is_reported():
 
 def test_unbalanced_braces_in_a_translation_are_reported():
     problems = tool.core_problems(
-        literals=["缓存"], english={"缓存": "Cache {"}, mentions=set(), dynamic=set()
+        literals=["缓存"], catalog={"缓存": "Cache {"}, mentions=set(), dynamic=set()
     )
 
     assert problems == ["核心译文花括号不配对: '缓存' → 'Cache {'"]
@@ -439,7 +451,7 @@ def test_unbalanced_braces_in_a_translation_are_reported():
 
 def test_untranslated_core_message_is_reported():
     problems = tool.core_problems(
-        literals=["缓存"], english={"缓存": "缓存"}, mentions=set(), dynamic=set()
+        literals=["缓存"], catalog={"缓存": "缓存"}, mentions=set(), dynamic=set()
     )
 
     assert problems == ["核心译文与原文相同（未翻译）: '缓存'"]
@@ -448,7 +460,7 @@ def test_untranslated_core_message_is_reported():
 def test_dynamic_core_key_without_translation_is_reported():
     problems = tool.core_problems(
         literals=["输入"],
-        english={"输入": "Input"},
+        catalog={"输入": "Input"},
         mentions=set(),
         dynamic={"临时节点标签"},
     )
@@ -475,7 +487,7 @@ def test_format_labels_are_required():
 
 
 def test_empty_core_translation_is_reported():
-    problems = tool.core_problems(literals=["缓存"], english={"缓存": "  "}, mentions=set(), dynamic=set())
+    problems = tool.core_problems(literals=["缓存"], catalog={"缓存": "  "}, mentions=set(), dynamic=set())
 
     assert problems == ["核心翻译为空: '缓存'"]
 

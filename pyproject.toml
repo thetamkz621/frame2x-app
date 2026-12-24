@@ -38,7 +38,8 @@ where = ["src"]
 include = ["frame2x*"]
 
 [tool.setuptools.package-data]
-"frame2x.gui" = ["i18n/*.ts", "i18n/*.qm", "assets/*.png", "assets/*.ico"]
+"frame2x.gui" = ["assets/*.png", "assets/*.ico"]
+"frame2x.i18n" = ["*/gui.ts", "*/gui.qm"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -13,7 +13,7 @@ from frame2x.core.groups import load_group_preset
 from frame2x.core.registry import REGISTRY
 
 ROOT = Path(__file__).resolve().parents[1]
-TS_PATH = ROOT / "src" / "frame2x" / "gui" / "i18n" / "frame2x_en.ts"
+TS_PATH = ROOT / "src" / "frame2x" / "i18n" / "en_US" / "gui.ts"
 PRESET_DIR = ROOT / "presets" / "groups"
 CJK = re.compile(r"[\u3000-\u303f\u4e00-\u9fff\uff01-\uff60]")
 

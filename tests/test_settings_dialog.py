@@ -341,7 +341,7 @@ def test_runtime_defaults_show_as_placeholders(app, tmp_path):
 def test_general_note_only_appears_after_a_change(app, tmp_path, monkeypatch):
     monkeypatch.setenv("FRAME2X_WORKSPACE", str(tmp_path / "default"))
     original = Settings(
-        workspace=str(tmp_path / "workspace"), ui=UiSettings(language="en")
+        workspace=str(tmp_path / "workspace"), ui=UiSettings(language="en_US")
     )
     dialog = SettingsDialog(
         SettingsStore(tmp_path / "settings.json"), original, tmp_path
@@ -398,7 +398,7 @@ def test_dialog_preserves_extra_ncnn_tool_paths(app, tmp_path):
 def test_apply_saves_without_closing_and_updates_the_baseline(app, tmp_path):
     store = SettingsStore(tmp_path / "settings.json")
     original = Settings(
-        workspace=str(tmp_path / "old"), ui=UiSettings(language="en")
+        workspace=str(tmp_path / "old"), ui=UiSettings(language="en_US")
     )
     dialog = SettingsDialog(store, original, tmp_path)
 
@@ -424,17 +424,17 @@ def test_dialog_saves_language(app, tmp_path, monkeypatch):
     store = SettingsStore(settings_path)
     dialog = SettingsDialog(store, Settings(), tmp_path)
 
-    index = dialog.language_combo.findData("en")
+    index = dialog.language_combo.findData("en_US")
     assert index >= 0
     dialog.language_combo.setCurrentIndex(index)
     dialog._save()
 
-    assert store.load().ui.language == "en"
+    assert store.load().ui.language == "en_US"
 
 
 def test_dialog_preserves_ui_and_performance(app, tmp_path):
     original = Settings(
-        ui=UiSettings(language="en", theme="light", snap_to_nodes=False),
+        ui=UiSettings(language="en_US", theme="light", snap_to_nodes=False),
         performance=PerformanceSettings(realcugan_tile=128),
     )
     dialog = SettingsDialog(

@@ -120,7 +120,7 @@ def test_round_trip_and_atomic_save(tmp_path):
             history_max_runs=7,
             keep_runs=2,
         ),
-        ui=UiSettings(language="en", theme="light", snap_to_nodes=False),
+        ui=UiSettings(language="en_US", theme="light", snap_to_nodes=False),
         performance=PerformanceSettings(realcugan_tile=128),
     )
 

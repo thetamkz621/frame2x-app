@@ -56,7 +56,8 @@ def _create_valid_bundle(root: Path, *, windows: bool = False) -> Path:
 
     internal = root / "_internal"
     for relative in (
-        Path("frame2x/gui/i18n/frame2x_en.qm"),
+        Path("frame2x/i18n/en_US/gui.ts"),
+        Path("frame2x/i18n/en_US/gui.qm"),
         Path("frame2x/gui/assets/frame2x.png"),
         Path("presets/groups/extract-and-encode.json"),
         Path("presets/groups/interpolate-upscale.json"),
@@ -99,7 +100,7 @@ def test_package_guard_rejects_external_tools_and_models(tmp_path):
 
 def test_package_guard_rejects_bloated_qt_and_missing_assets(tmp_path):
     bundle = _create_valid_bundle(tmp_path / "dist")
-    (bundle / "_internal" / "frame2x" / "gui" / "i18n" / "frame2x_en.qm").unlink()
+    (bundle / "_internal" / "frame2x" / "i18n" / "en_US" / "gui.qm").unlink()
     (bundle / "_internal" / "Qt6WebEngineCore.dll").write_text("dll", encoding="utf-8")
     qpdf = bundle / "_internal" / "PySide6" / "plugins" / "imageformats" / "qpdf.dll"
     qpdf.parent.mkdir(parents=True)
@@ -129,7 +130,7 @@ def test_package_guard_rejects_bloated_qt_and_missing_assets(tmp_path):
 
     problems = package_guard.verify_bundle(bundle)
     joined = "\n".join(problems)
-    assert "frame2x_en.qm" in joined
+    assert "frame2x/i18n/en_US/gui.qm" in joined
     assert "Qt6WebEngineCore.dll" in joined
     assert "qpdf.dll" in joined
     assert "libqtvirtualkeyboardplugin.so" in joined
@@ -179,15 +180,20 @@ def test_package_guard_requires_license_files(tmp_path):
 
 
 def test_build_package_prepare_only_compiles_qm(tmp_path):
-    qm_copy = tmp_path / "frame2x_en.qm"
-    ts_src = ROOT / "src" / "frame2x" / "gui" / "i18n" / "frame2x_en.ts"
-    tmp_ts = tmp_path / "frame2x_en.ts"
+    source_dir = tmp_path / "source"
+    locale_dir = source_dir / "en_US"
+    locale_dir.mkdir(parents=True)
+    output_dir = tmp_path / "output"
+    qm_copy = output_dir / "en_US" / "gui.qm"
+    ts_src = ROOT / "src" / "frame2x" / "i18n" / "en_US" / "gui.ts"
+    tmp_ts = locale_dir / "gui.ts"
     tmp_ts.write_text(ts_src.read_text(encoding="utf-8"), encoding="utf-8")
 
-    compiled = build_package.compile_translations(tmp_path)
+    compiled = build_package.compile_translations(source_dir, output_dir)
     assert compiled == [qm_copy]
     assert qm_copy.is_file()
     assert qm_copy.stat().st_size > 0
+    assert not tmp_ts.with_suffix(".qm").exists()
 
 
 def test_copy_distribution_docs_satisfies_guard_with_staged_bundle(tmp_path):
