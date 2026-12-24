@@ -10,22 +10,30 @@ from __future__ import annotations
 
 from threading import Lock
 
-from ..i18n import SOURCE_LANGUAGE, SUPPORTED_LANGUAGES, core_catalog
+from ..i18n import (
+    FALLBACK_LANGUAGE,
+    SUPPORTED_LANGUAGES,
+    core_catalog,
+    resolve_locale,
+    system_locale_name,
+)
 from ..i18n_pseudo import PSEUDO_LANGUAGE, pseudo_text
 
-_LANGUAGE = SOURCE_LANGUAGE
+_LANGUAGE = FALLBACK_LANGUAGE
 _LANGUAGE_LOCK = Lock()
 
 
 def set_language(code: str) -> None:
-    """Select a canonical message language; invalid values use the source."""
+    """Select a canonical message language; invalid values use the fallback."""
     global _LANGUAGE
+    if code == "system":
+        code = resolve_locale(code, system_locale_name())
     if code in SUPPORTED_LANGUAGES:
         selected = code
     elif code == PSEUDO_LANGUAGE:
         selected = PSEUDO_LANGUAGE
     else:
-        selected = SOURCE_LANGUAGE
+        selected = FALLBACK_LANGUAGE
     with _LANGUAGE_LOCK:
         _LANGUAGE = selected
 

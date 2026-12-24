@@ -11,6 +11,7 @@ from frame2x.core.settings import (
     DEFAULT_CACHE_LIMIT_BYTES,
     DEFAULT_CPU_WORKERS,
     DEFAULT_KEEP_RUNS,
+    DEFAULT_LANGUAGE,
     DEFAULT_MAX_RUNS,
     DEFAULT_SNAP_TO_NODES,
     DEFAULT_THEME,
@@ -80,6 +81,7 @@ def test_missing_file_returns_defaults(tmp_path):
     assert settings.runtime.cpu_workers == DEFAULT_CPU_WORKERS
     assert settings.runtime.cache_max_bytes == DEFAULT_CACHE_LIMIT_BYTES
     assert settings.runtime.history_max_runs == DEFAULT_MAX_RUNS
+    assert settings.ui.language == DEFAULT_LANGUAGE == "system"
     assert settings.ui.theme == DEFAULT_THEME
     assert settings.ui.snap_to_nodes is DEFAULT_SNAP_TO_NODES
 

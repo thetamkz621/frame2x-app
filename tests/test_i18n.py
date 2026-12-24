@@ -113,10 +113,13 @@ def test_explicit_language_resolution():
     assert resolve_language("zh_CN") == "zh_CN"
     assert resolve_language("pseudo") == "pseudo"
     assert resolve_locale("system", "en_GB") == "en_US"
-    assert resolve_locale("en", "fr_FR") == "zh_CN"
+    assert resolve_locale("system", "zh_CN") == "zh_CN"
+    assert resolve_locale("system", "fr_FR") == "en_US"
+    assert resolve_locale("xx", "zh_CN") == "en_US"
     assert match_system_locale("en_GB") == "en_US"
     assert match_system_locale("zh_TW") == "zh_CN"
-    assert match_system_locale("fr_FR") == "zh_CN"
+    assert match_system_locale("fr_FR") == "en_US"
+    assert match_system_locale("") == "en_US"
 
 
 def test_unknown_language_has_no_resource(cache):

@@ -59,10 +59,26 @@ def test_language_switching_and_formatting():
     assert i18n.tr("等待执行") == "等待执行"
 
 
-def test_legacy_language_code_is_not_an_alias():
-    i18n.set_language("en")
-    assert i18n.current_language() == "zh_CN"
-    assert i18n.tr("等待执行") == "等待执行"
+@pytest.mark.parametrize(
+    ("host_locale", "expected"),
+    [
+        ("zh_CN", "zh_CN"),
+        ("zh_TW", "zh_CN"),
+        ("en_GB", "en_US"),
+        ("fr_FR", "en_US"),
+        ("", "en_US"),
+    ],
+)
+def test_system_language_resolution(monkeypatch, host_locale, expected):
+    monkeypatch.setattr(i18n, "system_locale_name", lambda: host_locale)
+    i18n.set_language("system")
+    assert i18n.current_language() == expected
+
+
+def test_invalid_language_uses_english_fallback():
+    i18n.set_language("xx")
+    assert i18n.current_language() == "en_US"
+    assert i18n.tr("等待执行") == "Queued"
 
 
 def test_each_message_uses_one_language_snapshot(monkeypatch):

@@ -23,6 +23,7 @@ from PySide6.QtWidgets import QApplication
 
 from ..core.i18n import current_language, set_language
 from ..i18n import (
+    FALLBACK_LANGUAGE,
     LANGUAGE_LABELS,
     RESOURCE_DIR,
     SOURCE_LANGUAGE,
@@ -190,12 +191,12 @@ class LanguageController(QObject):
         super().__init__(app)
         self.setObjectName("frame2xLanguageController")
         self._app = app
-        self._locale = current_language()
+        self._locale: str | None = None
         self._translator: QTranslator | None = None
 
     @property
     def current_locale(self) -> str:
-        return self._locale
+        return self._locale or current_language()
 
     def prepare(self, setting: str) -> PreparedTranslation:
         """Resolve and load a target without changing the active language."""
@@ -215,7 +216,7 @@ class LanguageController(QObject):
     def commit(self, prepared: PreparedTranslation) -> str:
         """Activate a prepared translation after all preparation succeeded."""
         code = prepared.locale
-        if code == self._locale:
+        if code == self._locale and current_language() == code:
             return code
         old = self._translator
         set_language(code)
@@ -290,10 +291,17 @@ def language_controller(app: QApplication | None = None) -> LanguageController:
 
 
 def install_translator(app: QApplication, setting: str) -> str:
-    """Startup compatibility wrapper with safe fallback to the source language."""
+    """Startup compatibility wrapper with safe fallback to English."""
     controller = language_controller(app)
     try:
         return controller.apply(setting)
     except TranslationResourceError as exc:
-        LOGGER.warning("无法加载 %s 翻译资源，使用源语言", exc.locale)
-        return controller.apply(SOURCE_LANGUAGE)
+        LOGGER.warning("无法加载 %s 翻译资源，使用回退语言", exc.locale)
+        try:
+            return controller.apply(FALLBACK_LANGUAGE)
+        except TranslationResourceError as fallback_error:
+            LOGGER.warning(
+                "无法加载回退语言 %s，使用源语言",
+                fallback_error.locale,
+            )
+            return controller.apply(SOURCE_LANGUAGE)
