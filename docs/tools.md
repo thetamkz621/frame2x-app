@@ -2,6 +2,8 @@
 
 frame2x-app 不随源码分发 FFmpeg、处理引擎或模型文件，需要按需自行准备。
 
+> 未使用的处理节点不需要对应工具。
+
 ## 工具查找
 
 每个工具按以下顺序解析，命中后停止：
@@ -20,6 +22,9 @@ frame2x-app 不随源码分发 FFmpeg、处理引擎或模型文件，需要按�
 - 某个工具的环境变量或设置路径一旦填写，就以该路径为准；路径无效不会继续回退。
 - `FRAME2X_TOOLS` 的相对路径按当前目录解析；设置文件中的相对路径按设置文件所在目录解析。
 - 未配置 FFprobe 时，优先使用已解析 FFmpeg 同目录下的 `ffprobe`。
+- 推荐把完整工具目录放在应用目录同级的 `tools/` 中；也可以放在用户数据目录的 `tools/` 下：
+  - Linux：`$XDG_DATA_HOME/frame2x-app/tools` 或 `~/.local/share/frame2x-app/tools`。
+  - Windows：`%LOCALAPPDATA%\frame2x-app\tools`。
 
 ## 模型目录
 
@@ -36,6 +41,8 @@ frame2x-app 不随源码分发 FFmpeg、处理引擎或模型文件，需要按�
 | IFRNet | `ifrnet*`、`models*` |
 
 ncnn-vulkan 工具通常还需要同目录中的配套 `.bin` 权重文件；缺少权重时目录仍可被识别，但工具无法正常执行。
+
+显式填写模型目录时，只在该目录及其直接子目录中按上述规则查找。
 
 模型目录留空时，依次在以下位置查找：
 

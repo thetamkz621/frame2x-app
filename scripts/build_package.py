@@ -162,27 +162,34 @@ def verify_translations() -> None:
 
 
 def copy_distribution_docs(bundle_dir: Path) -> None:
-    """Place license, tool guide, and desktop template at the bundle root."""
-    docs = [
+    """Place root documentation, the docs tree, and desktop template in the bundle."""
+    files = [
         (ROOT / "LICENSE", bundle_dir / "LICENSE"),
         (ROOT / "README.md", bundle_dir / "README.md"),
         (
-            ROOT / "packaging" / "THIRD_PARTY_LICENSES.txt",
-            bundle_dir / "THIRD_PARTY_LICENSES.txt",
+            ROOT / "THIRD_PARTY_LICENSES.md",
+            bundle_dir / "THIRD_PARTY_LICENSES.md",
         ),
-        (ROOT / "packaging" / "TOOLS_README.txt", bundle_dir / "TOOLS_README.txt"),
     ]
     if sys.platform.startswith("linux"):
-        docs.append(
+        files.append(
             (
                 ROOT / "packaging" / "frame2x-app.desktop",
                 bundle_dir / "frame2x-app.desktop",
             )
         )
-    for src, dst in docs:
+    for src, dst in files:
         if not src.is_file():
             raise FileNotFoundError(f"缺少分发文件: {src}")
         shutil.copy2(src, dst)
+
+    docs_src = ROOT / "docs"
+    if not docs_src.is_dir():
+        raise FileNotFoundError(f"缺少分发文档目录: {docs_src}")
+    docs_dst = bundle_dir / "docs"
+    if docs_dst.exists():
+        shutil.rmtree(docs_dst)
+    shutil.copytree(docs_src, docs_dst)
 
 
 def create_archive(bundle_dir: Path, dist_dir: Path) -> Path:

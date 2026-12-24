@@ -59,9 +59,16 @@ FORBIDDEN_MODEL_SUFFIXES = (".param", ".bin")
 REQUIRED_DOCS = (
     "LICENSE",
     "README.md",
-    "THIRD_PARTY_LICENSES.txt",
-    "TOOLS_README.txt",
+    "THIRD_PARTY_LICENSES.md",
     "build-info.json",
+)
+REQUIRED_DOC_DIR_FILES = (
+    "architecture.md",
+    "development.md",
+    "i18n.md",
+    "plugins.md",
+    "tools.md",
+    "usage.md",
 )
 REQUIRED_LINUX_DOCS = ("frame2x-app.desktop",)
 REQUIRED_EXECUTABLES = ("frame2x-app", "frame2x-run")
@@ -141,6 +148,13 @@ def verify_bundle(bundle_dir: str | Path) -> list[str]:
     for doc_name in REQUIRED_DOCS:
         if not (root / doc_name).is_file():
             problems.append(f"缺少分发文档: {doc_name}")
+    docs_dir = root / "docs"
+    if not docs_dir.is_dir():
+        problems.append("缺少分发文档目录: docs/")
+    else:
+        for doc_name in REQUIRED_DOC_DIR_FILES:
+            if not (docs_dir / doc_name).is_file():
+                problems.append(f"缺少分发文档: docs/{doc_name}")
     if not _is_windows_bundle(root):
         for doc_name in REQUIRED_LINUX_DOCS:
             if not (root / doc_name).is_file():

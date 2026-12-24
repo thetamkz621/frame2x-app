@@ -38,8 +38,12 @@ def _create_valid_bundle(root: Path, *, windows: bool = False) -> Path:
     root.mkdir(parents=True, exist_ok=True)
     for exe in ("frame2x-app", "frame2x-run"):
         (root / f"{exe}{suffix}").write_text("bin", encoding="utf-8")
-    for doc in ("LICENSE", "README.md", "THIRD_PARTY_LICENSES.txt", "TOOLS_README.txt"):
+    for doc in ("LICENSE", "README.md", "THIRD_PARTY_LICENSES.md"):
         (root / doc).write_text("doc", encoding="utf-8")
+    docs_dir = root / "docs"
+    docs_dir.mkdir()
+    for doc in package_guard.REQUIRED_DOC_DIR_FILES:
+        (docs_dir / doc).write_text("doc", encoding="utf-8")
     if not windows:
         (root / "frame2x-app.desktop").write_text("desktop", encoding="utf-8")
     _write_build_info(root)
@@ -115,6 +119,22 @@ def test_package_guard_requires_linux_desktop_and_build_info(tmp_path):
     assert "构建信息缺少字段" in joined
 
 
+def test_package_guard_requires_bundled_docs_tree(tmp_path):
+    bundle = _create_valid_bundle(tmp_path / "dist")
+    (bundle / "docs" / "tools.md").unlink()
+
+    problems = package_guard.verify_bundle(bundle)
+    assert any("docs/tools.md" in problem for problem in problems)
+
+    (bundle / "docs" / "tools.md").write_text("doc", encoding="utf-8")
+    for child in (bundle / "docs").iterdir():
+        child.unlink()
+    (bundle / "docs").rmdir()
+
+    problems = package_guard.verify_bundle(bundle)
+    assert any("docs/" in problem for problem in problems)
+
+
 def test_build_package_prepare_only_compiles_qm(tmp_path):
     qm_copy = tmp_path / "frame2x_en.qm"
     ts_src = ROOT / "src" / "frame2x" / "gui" / "i18n" / "frame2x_en.ts"
@@ -129,15 +149,21 @@ def test_build_package_prepare_only_compiles_qm(tmp_path):
 
 def test_copy_distribution_docs_satisfies_guard_with_staged_bundle(tmp_path):
     bundle = _create_valid_bundle(tmp_path / "bundle", windows=os.name == "nt")
-    docs = ["LICENSE", "README.md", "THIRD_PARTY_LICENSES.txt", "TOOLS_README.txt"]
+    docs = ["LICENSE", "README.md", "THIRD_PARTY_LICENSES.md"]
     if (bundle / "frame2x-app.desktop").is_file():
         docs.append("frame2x-app.desktop")
     for doc in docs:
         (bundle / doc).unlink()
+    for doc in (bundle / "docs").iterdir():
+        doc.unlink()
+    (bundle / "docs").rmdir()
 
     build_package.copy_distribution_docs(bundle)
 
     assert package_guard.verify_bundle(bundle) == []
+    assert (bundle / "docs" / "tools.md").is_file()
+    assert not (bundle / "TOOLS_README.txt").exists()
+    assert not (bundle / "THIRD_PARTY_LICENSES.txt").exists()
 
 
 def test_clean_previous_archives_removes_current_platform_archives(tmp_path):

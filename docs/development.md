@@ -82,7 +82,7 @@ src/frame2x/
 ├─anime4kcpp.py     Anime4KCPP 能力探测与选项
 └─i18n_pseudo.py    伪本地化辅助
 scripts/            检查、翻译、打包、产物守卫与冒烟脚本
-packaging/          PyInstaller spec、入口脚本、桌面文件与分发说明
+packaging/          PyInstaller spec、入口脚本与桌面文件
 presets/            内置节点组预设
 tests/              单元、节点、GUI offscreen 与端到端测试
 docs/               使用、工具、架构、开发、本地化与插件文档
@@ -166,7 +166,7 @@ python3 scripts/build_package.py --clean --archive
 python3 scripts/smoke_bundle.py dist/frame2x-app --gui-smoke
 ```
 
-`build_package.py` 会校验并编译 `.ts`，使用 `packaging/frame2x.spec` 构建 onedir 包（GUI 与无界面 CLI），复制 `LICENSE`、`README.md`、第三方许可、工具说明和 Linux desktop 文件，写入 `build-info.json`，并默认运行产物守卫。`--archive` 会生成当前平台的 `.zip` / `.tar.gz` 和 `.sha256`。
+`build_package.py` 会校验并编译 `.ts`，使用 `packaging/frame2x.spec` 构建 onedir 包（GUI 与无界面 CLI），复制 `LICENSE`、`README.md`、`THIRD_PARTY_LICENSES.md`、完整 `docs/` 目录和 Linux desktop 文件，写入 `build-info.json`，并默认运行产物守卫。`--archive` 会生成当前平台的 `.zip` / `.tar.gz` 和 `.sha256`。
 
 - `--clean`：清理旧的 bundle、PyInstaller 工作目录和当前平台归档。
 - `--prepare-only`：只校验和编译翻译，不运行 PyInstaller。

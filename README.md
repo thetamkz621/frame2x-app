@@ -60,4 +60,4 @@ frame2x-run --check-env              # 检查外部工具与模型
 
 frame2x-app 本体基于 MIT License 发布，完整文本见 [LICENSE](LICENSE)。
 
-第三方组件与模型许可信息见 [THIRD_PARTY_LICENSES](packaging/THIRD_PARTY_LICENSES.md)
+第三方组件与模型许可信息见 [THIRD_PARTY_LICENSES](THIRD_PARTY_LICENSES.md)。
