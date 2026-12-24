@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import sys
 from pathlib import Path
 
@@ -44,6 +45,11 @@ def _create_valid_bundle(root: Path, *, windows: bool = False) -> Path:
     docs_dir.mkdir()
     for doc in package_guard.REQUIRED_DOC_DIR_FILES:
         (docs_dir / doc).write_text("doc", encoding="utf-8")
+    licenses_dir = root / "licenses"
+    for relative in package_guard.REQUIRED_LICENSE_FILES:
+        target = licenses_dir / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("license", encoding="utf-8")
     if not windows:
         (root / "frame2x-app.desktop").write_text("desktop", encoding="utf-8")
     _write_build_info(root)
@@ -135,6 +141,20 @@ def test_package_guard_requires_bundled_docs_tree(tmp_path):
     assert any("docs/" in problem for problem in problems)
 
 
+def test_package_guard_requires_license_files(tmp_path):
+    bundle = _create_valid_bundle(tmp_path / "dist")
+    (bundle / "licenses" / "Qt" / "LGPL-3.0-only.txt").unlink()
+
+    problems = package_guard.verify_bundle(bundle)
+    assert any(
+        "licenses/Qt/LGPL-3.0-only.txt" in problem for problem in problems
+    )
+
+    shutil.rmtree(bundle / "licenses")
+    problems = package_guard.verify_bundle(bundle)
+    assert any("licenses/" in problem for problem in problems)
+
+
 def test_build_package_prepare_only_compiles_qm(tmp_path):
     qm_copy = tmp_path / "frame2x_en.qm"
     ts_src = ROOT / "src" / "frame2x" / "gui" / "i18n" / "frame2x_en.ts"
@@ -157,11 +177,13 @@ def test_copy_distribution_docs_satisfies_guard_with_staged_bundle(tmp_path):
     for doc in (bundle / "docs").iterdir():
         doc.unlink()
     (bundle / "docs").rmdir()
+    shutil.rmtree(bundle / "licenses")
 
     build_package.copy_distribution_docs(bundle)
 
     assert package_guard.verify_bundle(bundle) == []
     assert (bundle / "docs" / "tools.md").is_file()
+    assert (bundle / "licenses" / "Qt" / "LGPL-3.0-only.txt").is_file()
     assert not (bundle / "TOOLS_README.txt").exists()
     assert not (bundle / "THIRD_PARTY_LICENSES.txt").exists()
 

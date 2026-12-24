@@ -162,7 +162,7 @@ def verify_translations() -> None:
 
 
 def copy_distribution_docs(bundle_dir: Path) -> None:
-    """Place root documentation, the docs tree, and desktop template in the bundle."""
+    """Place root docs, the docs/license trees, and desktop template in the bundle."""
     files = [
         (ROOT / "LICENSE", bundle_dir / "LICENSE"),
         (ROOT / "README.md", bundle_dir / "README.md"),
@@ -183,13 +183,15 @@ def copy_distribution_docs(bundle_dir: Path) -> None:
             raise FileNotFoundError(f"缺少分发文件: {src}")
         shutil.copy2(src, dst)
 
-    docs_src = ROOT / "docs"
-    if not docs_src.is_dir():
-        raise FileNotFoundError(f"缺少分发文档目录: {docs_src}")
-    docs_dst = bundle_dir / "docs"
-    if docs_dst.exists():
-        shutil.rmtree(docs_dst)
-    shutil.copytree(docs_src, docs_dst)
+    for source, target, label in (
+        (ROOT / "docs", bundle_dir / "docs", "分发文档目录"),
+        (ROOT / "licenses", bundle_dir / "licenses", "许可证目录"),
+    ):
+        if not source.is_dir():
+            raise FileNotFoundError(f"缺少{label}: {source}")
+        if target.exists():
+            shutil.rmtree(target)
+        shutil.copytree(source, target)
 
 
 def create_archive(bundle_dir: Path, dist_dir: Path) -> Path:

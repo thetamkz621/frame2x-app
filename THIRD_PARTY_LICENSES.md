@@ -2,19 +2,30 @@
 
 ## 随发行包分发的组件
 
-### PySide6 / shiboken6 / Qt
+### Qt / PySide6
 
-- 许可：GNU Lesser General Public License v3.0 (LGPLv3)
-- 分发说明：frame2x-app 以动态链接方式使用 PySide6 / Qt 共享库；发行目录中保留 PySide6/Qt 动态库文件，用户可以自行核查或替换。
+- 许可：LGPL-3.0-only
+- 版权：The Qt Company Ltd. 及贡献者
 - 项目主页：
-  * https://pypi.org/project/PySide6/
   * https://www.qt.io/
-  * https://wiki.qt.io/Qt_for_Python
+  * https://doc.qt.io/qtforpython-6/
+- 许可证正文：
+  * [LGPL-3.0-only](licenses/Qt/LGPL-3.0-only.txt)
+  * [GPL-3.0-only](licenses/Qt/GPL-3.0-only.txt)
 
 ### Python 运行时与标准库
 
-- 许可：Python Software Foundation License (PSFL)
+- 许可：Python Software Foundation License v2 (PSF-2.0)
+- 版权：Python Software Foundation
 - 项目主页：https://www.python.org/
+- 许可证正文：[LICENSE](licenses/Python/LICENSE.txt)
+
+### PyInstaller
+
+- 许可：GPL-2.0-or-later WITH Bootloader-exception
+- 版权：PyInstaller Development Team
+- 项目主页：https://pyinstaller.org/
+- 许可证正文：[COPYING](licenses/PyInstaller/COPYING.txt)
 
 ## 未随发行包分发的外部工具和模型
 

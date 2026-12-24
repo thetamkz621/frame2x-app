@@ -70,6 +70,12 @@ REQUIRED_DOC_DIR_FILES = (
     "tools.md",
     "usage.md",
 )
+REQUIRED_LICENSE_FILES = (
+    Path("Qt") / "LGPL-3.0-only.txt",
+    Path("Qt") / "GPL-3.0-only.txt",
+    Path("Python") / "LICENSE.txt",
+    Path("PyInstaller") / "COPYING.txt",
+)
 REQUIRED_LINUX_DOCS = ("frame2x-app.desktop",)
 REQUIRED_EXECUTABLES = ("frame2x-app", "frame2x-run")
 REQUIRED_BUILD_INFO_KEYS = frozenset(
@@ -155,6 +161,15 @@ def verify_bundle(bundle_dir: str | Path) -> list[str]:
         for doc_name in REQUIRED_DOC_DIR_FILES:
             if not (docs_dir / doc_name).is_file():
                 problems.append(f"缺少分发文档: docs/{doc_name}")
+    licenses_dir = root / "licenses"
+    if not licenses_dir.is_dir():
+        problems.append("缺少分发许可证目录: licenses/")
+    else:
+        for relative in REQUIRED_LICENSE_FILES:
+            if not (licenses_dir / relative).is_file():
+                problems.append(
+                    f"缺少许可证文件: licenses/{relative.as_posix()}"
+                )
     if not _is_windows_bundle(root):
         for doc_name in REQUIRED_LINUX_DOCS:
             if not (root / doc_name).is_file():
