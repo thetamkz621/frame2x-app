@@ -1285,7 +1285,7 @@ class NodeItem(QGraphicsObject):
             }
             snapped = self.canvas.snap_node_positions(
                 proposed,
-                bypass=bool(
+                invert_enabled=bool(
                     event.modifiers() & Qt.KeyboardModifier.AltModifier
                 ),
             )

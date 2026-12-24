@@ -701,14 +701,6 @@ The file or directory will be deleted and this cannot be undone.</translation>
         <translation>Workspace</translation>
     </message>
     <message>
-        <source>[左键] 选择 · [中键] 平移视图 · [右键] 选项 · [Alt+Up] 退出节点组</source>
-        <translation>[Left-click] Select · [Middle-drag] Pan view · [Right-click] Options · [Alt+Up] Exit group</translation>
-    </message>
-    <message>
-        <source>[左键] 选择 · [中键] 平移视图 · [右键] 选项</source>
-        <translation>[Left-click] Select · [Middle-drag] Pan view · [Right-click] Options</translation>
-    </message>
-    <message>
         <source>设置文件错误: {}</source>
         <translation>Settings file error: {}</translation>
     </message>
@@ -891,6 +883,14 @@ The file or directory will be deleted and this cannot be undone.</translation>
     <message>
         <source>清除选中子图失败状态</source>
         <translation>Clear selected subgraph failure states</translation>
+    </message>
+    <message>
+        <source>[左键] 选择 · [中键] 平移视图 · [右键] 选项 · [Alt] 反转节点吸附 · [Alt+Up] 退出节点组</source>
+        <translation>[Left-click] Select · [Middle-drag] Pan view · [Right-click] Options · [Alt] Invert snapping · [Alt+Up] Exit group</translation>
+    </message>
+    <message>
+        <source>[左键] 选择 · [中键] 平移视图 · [右键] 选项 · [Alt] 反转节点吸附</source>
+        <translation>[Left-click] Select · [Middle-drag] Pan view · [Right-click] Options · [Alt] Invert snapping</translation>
     </message>
     <message>
         <source>节点吸附已开启</source>

@@ -1801,16 +1801,19 @@ class NodeCanvas(QGraphicsView):
         self,
         proposed: dict[NodeItem, QPointF],
         *,
-        bypass: bool = False,
+        invert_enabled: bool = False,
     ) -> dict[NodeItem, QPointF]:
         """Snap a dragged node group to other node edges and centers.
 
-        A snap is latched until the group moves beyond a larger release
-        threshold, avoiding guide flicker when several candidates are close.
-        Same-kind edge/center matches win ties over cross-kind matches.
+        ``invert_enabled`` temporarily reverses the current snap setting while
+        the group is moving. A snap is latched until the group moves beyond a
+        larger release threshold, avoiding guide flicker when several
+        candidates are close. Same-kind edge/center matches win ties over
+        cross-kind matches.
         """
         selected = list(proposed)
-        if bypass or not selected or not self._snap_enabled:
+        snapping = self._snap_enabled != invert_enabled
+        if not snapping or not selected:
             self.clear_snap_guides()
             return dict(proposed)
         others = [

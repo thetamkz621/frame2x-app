@@ -932,10 +932,14 @@ class MainWindow(QMainWindow):
 
     def _update_hint(self) -> None:
         if self.canvas.path:
-            text = self.tr("[左键] 选择 · [中键] 平移视图 · [右键] 选项 · [Alt+Up] 退出节点组")
+            text = self.tr(
+                "[左键] 选择 · [中键] 平移视图 · [右键] 选项"
+                " · [Alt] 反转节点吸附 · [Alt+Up] 退出节点组"
+            )
         else:
             text = self.tr(
                 "[左键] 选择 · [中键] 平移视图 · [右键] 选项"
+                " · [Alt] 反转节点吸附"
             )
         self.hint_label.setText(text)
         self.hint_label.setToolTip(text)

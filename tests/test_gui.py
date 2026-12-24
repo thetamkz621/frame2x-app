@@ -2054,7 +2054,7 @@ def test_layout_align_distribute_and_undo(app):
         close_window(window)
 
 
-def test_layout_snap_geometry_and_alt_bypass(app):
+def test_layout_snap_geometry_and_alt_inversion(app):
     window = MainWindow()
     try:
         canvas = window.canvas
@@ -2078,8 +2078,8 @@ def test_layout_snap_geometry_and_alt_bypass(app):
         assert canvas._snap_x is None
         assert canvas._snap_y is None
 
-        bypassed = canvas.snap_node_positions(proposed, bypass=True)
-        assert bypassed[moving] == QPointF(395.0, 104.0)
+        inverted = canvas.snap_node_positions(proposed, invert_enabled=True)
+        assert inverted[moving] == QPointF(395.0, 104.0)
         assert canvas._snap_x is None
         assert canvas._snap_y is None
 
@@ -2091,6 +2091,10 @@ def test_layout_snap_geometry_and_alt_bypass(app):
         assert not SettingsStore().load().ui.snap_to_nodes
         disabled = canvas.snap_node_positions(proposed)
         assert disabled[moving] == QPointF(395.0, 104.0)
+        inverted = canvas.snap_node_positions(proposed, invert_enabled=True)
+        assert inverted[moving] == QPointF(400.0, 100.0)
+        assert canvas._snap_x_target is target
+        assert canvas._snap_y_target is target
         window.action_snap_to_nodes.setChecked(True)
         assert canvas.snap_enabled
         assert SettingsStore().load().ui.snap_to_nodes
@@ -3087,6 +3091,7 @@ def test_persistent_hint_survives_transient_messages(app):
     try:
         hint = window.hint_label.text()
         assert hint
+        assert "[Alt] 反转节点吸附" in hint
         window._show_hint("已保存", "success")
         assert window.hint_label.text() == hint
         assert window.status_label.text() == "就绪"
