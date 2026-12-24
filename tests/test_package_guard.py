@@ -55,6 +55,18 @@ def _create_valid_bundle(root: Path, *, windows: bool = False) -> Path:
     _write_build_info(root)
 
     internal = root / "_internal"
+    manifest = internal / "frame2x" / "i18n" / "locales.json"
+    manifest.parent.mkdir(parents=True, exist_ok=True)
+    manifest.write_text(
+        json.dumps(
+            {
+                "source": {"code": "zh_CN", "label": "简体中文"},
+                "fallback": "en_US",
+                "translations": [{"code": "en_US", "label": "English"}],
+            }
+        ),
+        encoding="utf-8",
+    )
     for relative in (
         Path("frame2x/i18n/en_US/gui.ts"),
         Path("frame2x/i18n/en_US/gui.qm"),
@@ -179,10 +191,23 @@ def test_package_guard_requires_license_files(tmp_path):
     assert any("licenses/" in problem for problem in problems)
 
 
-def test_build_package_prepare_only_compiles_qm(tmp_path):
+def test_build_package_prepare_only_compiles_registered_qm(tmp_path):
     source_dir = tmp_path / "source"
     locale_dir = source_dir / "en_US"
     locale_dir.mkdir(parents=True)
+    (source_dir / "locales.json").write_text(
+        json.dumps(
+            {
+                "source": {"code": "zh_CN", "label": "简体中文"},
+                "fallback": "en_US",
+                "translations": [{"code": "en_US", "label": "English"}],
+            }
+        ),
+        encoding="utf-8",
+    )
+    draft_dir = source_dir / "fr_FR"
+    draft_dir.mkdir()
+    (draft_dir / "gui.ts").write_text("draft", encoding="utf-8")
     output_dir = tmp_path / "output"
     qm_copy = output_dir / "en_US" / "gui.qm"
     ts_src = ROOT / "src" / "frame2x" / "i18n" / "en_US" / "gui.ts"
@@ -194,6 +219,7 @@ def test_build_package_prepare_only_compiles_qm(tmp_path):
     assert qm_copy.is_file()
     assert qm_copy.stat().st_size > 0
     assert not tmp_ts.with_suffix(".qm").exists()
+    assert not (output_dir / "fr_FR" / "gui.qm").exists()
 
 
 def test_copy_distribution_docs_satisfies_guard_with_staged_bundle(tmp_path):
@@ -256,3 +282,24 @@ def test_release_python_check_is_explicit():
     assert error is not None
     assert "3.12" in error
     assert "3.14" in error
+
+
+def test_package_guard_requires_locale_manifest(tmp_path):
+    bundle = _create_valid_bundle(tmp_path / "dist")
+    manifest = bundle / "_internal" / "frame2x" / "i18n" / "locales.json"
+    manifest.unlink()
+
+    problems = package_guard.verify_bundle(bundle)
+
+    assert any("locales.json" in problem for problem in problems)
+
+
+def test_package_guard_rejects_unregistered_locale_resources(tmp_path):
+    bundle = _create_valid_bundle(tmp_path / "dist")
+    draft = bundle / "_internal" / "frame2x" / "i18n" / "fr_FR"
+    draft.mkdir()
+    (draft / "gui.ts").write_text("draft", encoding="utf-8")
+
+    problems = package_guard.verify_bundle(bundle)
+
+    assert any("未注册语言" in problem and "fr_FR" in problem for problem in problems)

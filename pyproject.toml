@@ -39,7 +39,7 @@ include = ["frame2x*"]
 
 [tool.setuptools.package-data]
 "frame2x.gui" = ["assets/*.png", "assets/*.ico"]
-"frame2x.i18n" = ["*/gui.ts", "*/gui.qm"]
+"frame2x.i18n" = ["locales.json", "*/gui.ts", "*/gui.qm"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

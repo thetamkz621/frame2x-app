@@ -32,6 +32,7 @@ import package_guard
 from frame2x import __version__
 from frame2x.gui.translations import _lrelease_command
 from frame2x.i18n import RESOURCE_DIR as I18N_DIR
+from frame2x.i18n.locales import MANIFEST_NAME, load_manifest
 
 
 def distribution_version(distribution: str) -> str:
@@ -129,10 +130,15 @@ def compile_translations(
     i18n_dir: Path = I18N_DIR,
     output_dir: Path = I18N_BUILD_DIR,
 ) -> list[Path]:
-    """Compile locale Qt sources into a separate staging directory."""
-    sources = sorted(i18n_dir.glob("*/gui.ts"))
-    if not sources:
-        raise RuntimeError(f"未找到翻译源文件: {i18n_dir}")
+    """Compile registered locale Qt sources into a separate staging directory."""
+    try:
+        manifest = load_manifest(i18n_dir / MANIFEST_NAME)
+    except ValueError as exc:
+        raise RuntimeError(f"语言清单无效: {exc}") from exc
+    sources = [i18n_dir / code / "gui.ts" for code in manifest.translated_codes]
+    missing = [source for source in sources if not source.is_file()]
+    if missing:
+        raise RuntimeError(f"未找到翻译源文件: {missing[0]}")
     command = _lrelease_command()
     if command is None:
         raise RuntimeError("未找到 pyside6-lrelease，无法预编译 .qm 翻译文件")

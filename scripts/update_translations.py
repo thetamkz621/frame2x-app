@@ -3,19 +3,21 @@
 
 Usage:
 
-    python scripts/update_translations.py            # update all languages, compile, verify
+    python scripts/update_translations.py            # update registered languages, compile, verify
     python scripts/update_translations.py --check    # verify only, never writes
     python scripts/update_translations.py --language en_US
     python scripts/update_translations.py --no-compile
     python scripts/update_translations.py --prune  # also drop vanished entries
     python scripts/update_translations.py --language en_US --export-linguist PATH
     python scripts/update_translations.py --language en_US --import-linguist PATH
+    python scripts/update_translations.py --init-language fr_FR --label "Français"
+    python scripts/update_translations.py --register-language fr_FR
 
 The tracked .ts intentionally omits source locations so moving code does not
 create line-number churn. Use --export-linguist to create an ignored working
 copy with absolute (or --relative-locations) source references for Qt Linguist.
 
-The script keeps these resources in sync for every translated locale:
+The script keeps these resources in sync for every registered translated locale:
 
 * src/frame2x/i18n/<locale>/gui.ts (Qt strings and the NodeText catalog)
 * src/frame2x/i18n/<locale>/core.py (messages produced by the Qt-free core)
@@ -53,14 +55,26 @@ GUI_DIR = SRC / "frame2x" / "gui"
 sys.path.insert(0, str(SRC))
 
 from frame2x.i18n import (
+    FALLBACK_LANGUAGE,
     RESOURCE_DIR,
-    TRANSLATED_LANGUAGES,
-    core_catalog,
     translation_source_path,
+)
+from frame2x.i18n.locales import (
+    MANIFEST_NAME,
+    LocaleLabel,
+    LocaleManifest,
+    LocaleRegistryError,
+    add_translation,
+    draft_metadata_path,
+    load_draft_metadata,
+    load_manifest,
+    save_draft_metadata,
+    save_manifest,
+    validate_locale_code,
 )
 
 I18N_DIR = RESOURCE_DIR
-DEFAULT_LANGUAGE = TRANSLATED_LANGUAGES[0]
+DEFAULT_LANGUAGE = FALLBACK_LANGUAGE
 TS_PATH = translation_source_path(DEFAULT_LANGUAGE)
 PRESET_DIR = ROOT / "presets"
 GROUP_PRESET_DIR = PRESET_DIR / "groups"
@@ -71,9 +85,86 @@ CJK = re.compile(r"[\u3000-\u303f\u4e00-\u9fff\uff01-\uff60]")
 SIMILARITY = 0.5
 
 
-def ts_path(language: str = DEFAULT_LANGUAGE) -> Path:
+def _resource_root(root: Path | None) -> Path:
+    return I18N_DIR if root is None else root
+
+
+def ts_path(language: str = DEFAULT_LANGUAGE, root: Path | None = None) -> Path:
     """Return the canonical Qt translation source for one locale."""
-    return translation_source_path(language, I18N_DIR)
+    return translation_source_path(language, _resource_root(root))
+
+
+def manifest_path(root: Path | None = None) -> Path:
+    return _resource_root(root) / MANIFEST_NAME
+
+
+def current_manifest(root: Path | None = None) -> LocaleManifest:
+    return load_manifest(manifest_path(root))
+
+
+def registered_languages(root: Path | None = None) -> tuple[str, ...]:
+    return current_manifest(root).translated_codes
+
+
+def draft_languages(root: Path | None = None) -> tuple[str, ...]:
+    root = _resource_root(root)
+    registered = set(registered_languages(root))
+    drafts: list[str] = []
+    for child in sorted(root.iterdir()):
+        if not child.is_dir() or child.name in registered:
+            continue
+        if not (
+            draft_metadata_path(child).is_file()
+            or (child / "gui.ts").is_file()
+            or (child / "core.py").is_file()
+        ):
+            continue
+        validate_locale_code(child.name)
+        drafts.append(child.name)
+    return tuple(drafts)
+
+
+def available_languages(root: Path | None = None) -> tuple[str, ...]:
+    root = _resource_root(root)
+    return (*registered_languages(root), *draft_languages(root))
+
+
+def core_catalog_path(language: str, root: Path | None = None) -> Path:
+    return _resource_root(root) / language / "core.py"
+
+
+def read_core_catalog(
+    language: str,
+    root: Path | None = None,
+) -> dict[str, str]:
+    """Read a core message table without importing a potentially edited draft."""
+    path = core_catalog_path(language, root)
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    for node in tree.body:
+        is_assignment = (
+            isinstance(node, ast.Assign)
+            and any(
+                isinstance(target, ast.Name) and target.id == "MESSAGES"
+                for target in node.targets
+            )
+        ) or (
+            isinstance(node, ast.AnnAssign)
+            and isinstance(node.target, ast.Name)
+            and node.target.id == "MESSAGES"
+        )
+        if not is_assignment:
+            continue
+        value = node.value
+        if value is None:
+            continue
+        catalog = ast.literal_eval(value)
+        if not isinstance(catalog, dict) or not all(
+            isinstance(key, str) and isinstance(item, str)
+            for key, item in catalog.items()
+        ):
+            raise ValueError("MESSAGES 必须是字符串到字符串的字典")
+        return catalog
+    raise ValueError("未找到 MESSAGES 字典")
 
 
 def tool_command(tool: str) -> list[str] | None:
@@ -130,8 +221,11 @@ def run_lupdate(path: Path, locations: str) -> bool:
     return True
 
 
-def run_update(language: str = DEFAULT_LANGUAGE) -> bool:
-    path = ts_path(language)
+def run_update(
+    language: str = DEFAULT_LANGUAGE,
+    root: Path | None = None,
+) -> bool:
+    path = ts_path(language, root)
     if not run_lupdate(path, "none"):
         return False
     drop_empty_contexts(path)
@@ -143,9 +237,10 @@ def export_linguist(
     *,
     language: str = DEFAULT_LANGUAGE,
     relative_locations: bool = False,
+    root: Path | None = None,
 ) -> bool:
     """Write a disposable Qt Linguist copy with source locations enabled."""
-    canonical = ts_path(language)
+    canonical = ts_path(language, root)
     target = path.expanduser().resolve()
     if target == canonical.resolve():
         print(
@@ -178,14 +273,17 @@ def drop_empty_contexts(path: Path | None = None) -> None:
         print(f"removed {removed} unnamed context(s)")
 
 
-def compile_resource(language: str = DEFAULT_LANGUAGE) -> Path | None:
+def compile_resource(
+    language: str = DEFAULT_LANGUAGE,
+    root: Path | None = None,
+) -> Path | None:
     command = tool_command("lrelease")
     if command is None:
         print("未找到 pyside6-lrelease", file=sys.stderr)
         return None
     from frame2x.paths import i18n_cache_dir
 
-    source = ts_path(language)
+    source = ts_path(language, root)
     target = i18n_cache_dir() / language / "gui.qm"
     target.parent.mkdir(parents=True, exist_ok=True)
     result = subprocess.run(
@@ -740,7 +838,7 @@ def core_problems(
     """
     used = set(core_messages() if literals is None else literals)
     if catalog is None:
-        catalog = core_catalog(DEFAULT_LANGUAGE)
+        catalog = read_core_catalog(DEFAULT_LANGUAGE)
     if mentions is None:
         mentions = core_mentions()
     required = used | set(core_dynamic_keys() if dynamic is None else dynamic)
@@ -937,25 +1035,170 @@ def node_text_problems(
     return problems
 
 
-def verify(language: str = DEFAULT_LANGUAGE) -> list[str]:
-    path = ts_path(language)
+def render_core_catalog(entries: Iterable[str]) -> str:
+    """Render a complete empty table for a newly initialized language."""
+    keys = sorted(set(entries))
+    lines = [
+        '"""Translation resources for one frame2x locale."""',
+        "",
+        "from __future__ import annotations",
+        "",
+        "MESSAGES: dict[str, str] = {",
+    ]
+    for key in keys:
+        lines.append(f"    {json.dumps(key, ensure_ascii=False)}: '',")
+    lines.extend(["}", ""])
+    return "\n".join(lines)
+
+
+def _empty_ts(language: str) -> str:
+    return (
+        '<?xml version="1.0" encoding="utf-8"?>\n'
+        "<!DOCTYPE TS>\n"
+        f'<TS version="2.1" language="{language}">\n'
+        "</TS>\n"
+    )
+
+
+def initialize_language(
+    language: str,
+    label: str,
+    root: Path | None = None,
+) -> tuple[bool, str]:
+    """Scaffold an unregistered translation draft with empty messages."""
+    root = _resource_root(root)
+    created = False
+    try:
+        validate_locale_code(language)
+        manifest = current_manifest(root)
+        if language in manifest.supported_codes:
+            return False, f"语言已在清单中: {language}"
+        locale_dir = root / language
+        if locale_dir.exists():
+            return False, f"语言目录已存在: {locale_dir}"
+        entries = set(core_messages()) | set(core_dynamic_keys())
+        locale_dir.mkdir()
+        created = True
+        save_draft_metadata(locale_dir, LocaleLabel(language, label))
+        (locale_dir / "__init__.py").write_text(
+            '"""Translation resources for one frame2x locale."""\n\n'
+            "from .core import MESSAGES\n\n"
+            '__all__ = ["MESSAGES"]\n',
+            encoding="utf-8",
+        )
+        (locale_dir / "core.py").write_text(
+            render_core_catalog(entries),
+            encoding="utf-8",
+        )
+        (locale_dir / "gui.ts").write_text(_empty_ts(language), encoding="utf-8")
+        if not run_update(language, root):
+            raise RuntimeError("无法生成 Qt 翻译条目")
+    except (LocaleRegistryError, OSError, ValueError, RuntimeError) as exc:
+        if created and locale_dir.exists():
+            shutil.rmtree(locale_dir)
+        return False, str(exc)
+    return True, f"已初始化未注册语言草稿: {language}"
+
+
+def register_language(
+    language: str,
+    root: Path | None = None,
+) -> tuple[bool, str]:
+    """Validate one initialized draft and add it to the shipped manifest."""
+    root = _resource_root(root)
+    try:
+        validate_locale_code(language)
+        manifest = current_manifest(root)
+        if language in manifest.supported_codes:
+            return False, f"语言已注册: {language}"
+        locale_dir = root / language
+        metadata = load_draft_metadata(locale_dir)
+        if metadata.code != language:
+            return False, (
+                f"语言草稿元数据不匹配: 目录为 {language}，"
+                f"元数据为 {metadata.code}"
+            )
+        problems = verify(language, root=root)
+        if problems:
+            details = "\n".join(f"  {problem}" for problem in problems)
+            return False, f"语言草稿尚未通过校验:\n{details}"
+        save_manifest(
+            manifest_path(root),
+            add_translation(manifest, metadata),
+        )
+        try:
+            draft_metadata_path(locale_dir).unlink(missing_ok=True)
+        except OSError:
+            pass
+    except (LocaleRegistryError, OSError, ValueError) as exc:
+        return False, str(exc)
+    return True, f"已注册语言: {language}"
+
+
+def verify(
+    language: str = DEFAULT_LANGUAGE,
+    root: Path | None = None,
+) -> list[str]:
+    path = ts_path(language, root)
+    problems: list[str] = []
+    if not (path.parent / "__init__.py").is_file():
+        problems.append(f"缺少语言包文件: {language}/__init__.py")
+    if not path.is_file():
+        problems.append(f"缺少翻译源文件: {language}/gui.ts")
+        return problems
+    try:
+        ts_language = ET.parse(path).getroot().get("language", "")
+    except (OSError, ET.ParseError) as exc:
+        problems.append(f"无法解析 {language}/gui.ts: {exc}")
+        return problems
+    if ts_language != language:
+        problems.append(
+            f"翻译源语言不匹配: 期望 {language!r}，实际为 {ts_language!r}"
+        )
     messages = read_messages(path)
     sources = gui_messages()
-    translations, problems = load_translations(path, sources=sources)
+    translations, load_problems = load_translations(path, sources=sources)
+    problems += load_problems
     problems += location_problems(path)
     problems += missing_gui_problems(messages, sources)
     problems += obsolete_problems(messages, sources)
-    problems += core_problems(catalog=core_catalog(language))
+    try:
+        catalog = read_core_catalog(language, root)
+    except (OSError, SyntaxError, ValueError) as exc:
+        problems.append(f"无法读取 {language}/core.py: {exc}")
+    else:
+        problems += core_problems(catalog=catalog)
     problems += node_text_problems(translations=translations)
     return problems
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(
+    argv: list[str] | None = None,
+    *,
+    root: Path | None = None,
+) -> int:
+    resource_root = _resource_root(root)
     parser = argparse.ArgumentParser(description=__doc__)
+    actions = parser.add_mutually_exclusive_group()
+    actions.add_argument(
+        "--init-language",
+        metavar="CODE",
+        help="创建尚未注册的语言草稿；必须同时指定 --label",
+    )
+    actions.add_argument(
+        "--register-language",
+        metavar="CODE",
+        help="校验语言草稿并将其加入语言清单",
+    )
+    parser.add_argument(
+        "--label",
+        metavar="NAME",
+        help="新语言的自称显示名，例如 Français",
+    )
     parser.add_argument(
         "--language",
-        choices=TRANSLATED_LANGUAGES,
-        help="只处理指定语言（默认处理全部翻译语言）",
+        metavar="CODE",
+        help="只处理指定语言；可以是已注册语言或已初始化草稿",
     )
     parser.add_argument("--check", action="store_true", help="verify only")
     parser.add_argument("--no-compile", action="store_true", help="skip lrelease")
@@ -981,6 +1224,27 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
+    if (
+        bool(args.init_language) == bool(args.register_language)
+        and (args.init_language is not None or args.register_language is not None)
+    ):
+        parser.error("--init-language 和 --register-language 不能同时使用")
+    if args.label is not None and args.init_language is None:
+        parser.error("--label 只能与 --init-language 一起使用")
+    if args.init_language is not None and args.label is None:
+        parser.error("--init-language 必须同时指定 --label")
+    if args.init_language is not None or args.register_language is not None:
+        conflicting = (
+            args.language is not None
+            or args.check
+            or args.no_compile
+            or args.prune
+            or args.export_linguist is not None
+            or args.import_linguist is not None
+            or args.relative_locations
+        )
+        if conflicting:
+            parser.error("初始化或注册语言不能与其他处理选项组合使用")
     if args.check and args.prune:
         parser.error("--prune 不能与 --check 一起使用")
     if args.export_linguist and args.import_linguist:
@@ -989,55 +1253,86 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--export-linguist 和 --import-linguist 必须同时指定 --language")
     if args.relative_locations and not args.export_linguist:
         parser.error("--relative-locations 只能与 --export-linguist 一起使用")
+    if args.export_linguist and args.check:
+        parser.error("--check 不能与 --export-linguist 一起使用")
+    if args.export_linguist and args.prune:
+        parser.error("--prune 不能与 --export-linguist 一起使用")
+    if args.import_linguist and args.check:
+        parser.error("--check 不能与 --import-linguist 一起使用")
+
+    if args.init_language is not None:
+        ok, message = initialize_language(
+            args.init_language, args.label, resource_root
+        )
+        print(message, file=sys.stdout if ok else sys.stderr)
+        return 0 if ok else 1
+    if args.register_language is not None:
+        ok, message = register_language(args.register_language, resource_root)
+        print(message, file=sys.stdout if ok else sys.stderr)
+        return 0 if ok else 1
+
+    try:
+        languages_available = available_languages(resource_root)
+        languages = registered_languages(resource_root)
+    except LocaleRegistryError as exc:
+        print(exc, file=sys.stderr)
+        return 1
+    if args.language is not None:
+        if args.language not in languages_available:
+            parser.error(f"未知或尚未初始化的语言: {args.language}")
+        languages = (args.language,)
+
     if args.export_linguist:
-        if args.check:
-            parser.error("--check 不能与 --export-linguist 一起使用")
-        if args.prune:
-            parser.error("--prune 不能与 --export-linguist 一起使用")
         if not export_linguist(
             Path(args.export_linguist),
             language=args.language,
             relative_locations=args.relative_locations,
+            root=resource_root,
         ):
             return 1
         print(f"已导出 Qt Linguist 工作副本: {args.export_linguist}")
         return 0
     if args.import_linguist:
-        if args.check:
-            parser.error("--check 不能与 --import-linguist 一起使用")
         source = Path(args.import_linguist)
         if not source.is_file():
             print(f"未找到 Qt Linguist 工作副本: {source}", file=sys.stderr)
             return 1
         try:
-            merged = merge_linguist_translations(source, ts_path(args.language))
+            merged = merge_linguist_translations(
+                source, ts_path(args.language, resource_root)
+            )
         except ET.ParseError as exc:
             print(f"无法解析 Qt Linguist 工作副本: {exc}", file=sys.stderr)
             return 1
         print(f"已合并 {merged} 条已完成译文")
 
-    languages = (args.language,) if args.language else TRANSLATED_LANGUAGES
     if not args.check:
         if sync_node_text():
             print(f"已同步 {CATALOG_MODULE} 的 CATALOG")
         for language in languages:
-            if not run_update(language):
+            if not run_update(language, resource_root):
                 return 1
     if not args.check and args.prune:
         for language in languages:
-            removed = prune_obsolete(ts_path(language))
+            removed = prune_obsolete(ts_path(language, resource_root))
             for message in removed:
                 print(f"[{language}] 已删除废弃条目: {describe(message)}")
             if removed:
                 print(f"[{language}] 共删除 {len(removed)} 条废弃条目")
     if not args.check and not args.no_compile:
         for language in languages:
-            if compile_resource(language) is None:
+            if compile_resource(language, resource_root) is None:
                 return 1
 
     problems: list[str] = []
     for language in languages:
-        problems.extend(f"[{language}] {problem}" for problem in verify(language))
+        problems.extend(
+            f"[{language}] {problem}"
+            for problem in verify(language, resource_root)
+        )
+    if args.language is None:
+        for language in draft_languages(resource_root):
+            problems.append(f"[{language}] 语言草稿尚未注册")
     if problems:
         print(f"{len(problems)} 个问题:", file=sys.stderr)
         for problem in problems:

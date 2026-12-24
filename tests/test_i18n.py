@@ -23,7 +23,17 @@ from frame2x.gui.translations import (
     resolve_language,
     translation_path,
 )
-from frame2x.i18n import core_catalog, match_system_locale, resolve_locale
+from frame2x.i18n import (
+    FALLBACK_LANGUAGE,
+    LANGUAGE_LABELS,
+    LOCALE_MANIFEST,
+    SOURCE_LANGUAGE,
+    SUPPORTED_LANGUAGES,
+    TRANSLATED_LANGUAGES,
+    core_catalog,
+    match_system_locale,
+    resolve_locale,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -106,6 +116,16 @@ def test_english_resources_translate_every_context(app, cache):
     for source, _english in core_samples():
         assert core_i18n.tr(source) == source
     assert core_i18n.current_language() == "zh_CN"
+
+
+def test_runtime_locale_registry_matches_the_manifest():
+    assert SOURCE_LANGUAGE == LOCALE_MANIFEST.source.code
+    assert TRANSLATED_LANGUAGES == LOCALE_MANIFEST.translated_codes
+    assert SUPPORTED_LANGUAGES == LOCALE_MANIFEST.supported_codes
+    assert FALLBACK_LANGUAGE == LOCALE_MANIFEST.fallback
+    assert LANGUAGE_LABELS == LOCALE_MANIFEST.labels
+    assert set(LANGUAGE_LABELS) == set(SUPPORTED_LANGUAGES)
+    assert FALLBACK_LANGUAGE in TRANSLATED_LANGUAGES
 
 
 def test_explicit_language_resolution():

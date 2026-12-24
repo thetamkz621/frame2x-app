@@ -122,8 +122,6 @@ SOURCE_ICON_PATH = (
     / "frame2x.png"
 )
 REQUIRED_INTERNAL_FILES = (
-    Path("frame2x") / "i18n" / "en_US" / "gui.ts",
-    Path("frame2x") / "i18n" / "en_US" / "gui.qm",
     Path("presets") / "groups" / "extract-and-encode.json",
     Path("presets") / "groups" / "interpolate-upscale.json",
 )
@@ -136,6 +134,54 @@ def _has_executable(bundle_dir: Path, name: str) -> bool:
 def _has_bundled_file(bundle_dir: Path, relative: Path) -> bool:
     candidates = (bundle_dir / "_internal" / relative, bundle_dir / relative)
     return any(path.is_file() for path in candidates)
+
+
+def _bundled_file(bundle_dir: Path, relative: Path) -> Path | None:
+    for candidate in (bundle_dir / "_internal" / relative, bundle_dir / relative):
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def _verify_i18n_resources(bundle_dir: Path) -> list[str]:
+    """Verify the manifest and every registered Qt translation resource."""
+    manifest_path = _bundled_file(
+        bundle_dir, Path("frame2x") / "i18n" / "locales.json"
+    )
+    if manifest_path is None:
+        return ["缺少内置资源: frame2x/i18n/locales.json"]
+    try:
+        payload = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        return [f"语言清单不可读取: {exc}"]
+    translations = payload.get("translations") if isinstance(payload, dict) else None
+    if not isinstance(translations, list) or not translations:
+        return ["语言清单缺少已注册语言"]
+    codes: list[str] = []
+    problems: list[str] = []
+    for index, item in enumerate(translations, start=1):
+        code = item.get("code") if isinstance(item, dict) else None
+        if not isinstance(code, str) or not code:
+            problems.append(f"语言清单第 {index} 项缺少有效代码")
+            continue
+        codes.append(code)
+        for filename in ("gui.ts", "gui.qm"):
+            relative = Path("frame2x") / "i18n" / code / filename
+            if _bundled_file(bundle_dir, relative) is None:
+                problems.append(f"缺少内置资源: {relative.as_posix()}")
+    if len(codes) != len(set(codes)):
+        problems.append("语言清单包含重复的语言代码")
+    i18n_dir = manifest_path.parent
+    registered = set(codes)
+    for child in sorted(i18n_dir.iterdir()):
+        if not child.is_dir() or child.name in registered:
+            continue
+        if any(
+            (child / name).is_file()
+            for name in ("gui.ts", "gui.qm", "core.py", "locale.json")
+        ):
+            problems.append(f"包含未注册语言的翻译资源: {child.name}")
+    return problems
 
 
 def _is_windows_bundle(bundle_dir: Path) -> bool:
@@ -197,6 +243,7 @@ def verify_bundle(bundle_dir: str | Path) -> list[str]:
                 problems.append(f"缺少 Linux 分发文件: {doc_name}")
     problems.extend(_verify_build_info(root))
 
+    problems.extend(_verify_i18n_resources(root))
     required_files = list(REQUIRED_INTERNAL_FILES)
     if SOURCE_ICON_PATH.is_file():
         required_files.append(Path("frame2x") / "gui" / "assets" / "frame2x.png")

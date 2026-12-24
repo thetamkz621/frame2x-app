@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 from pathlib import Path
@@ -12,6 +13,10 @@ SRC = ROOT / "src"
 ASSETS = SRC / "frame2x" / "gui" / "assets"
 I18N = SRC / "frame2x" / "i18n"
 I18N_BUILD = Path(os.environ.get("FRAME2X_I18N_BUILD_DIR", ROOT / "build" / "i18n"))
+I18N_MANIFEST = I18N / "locales.json"
+I18N_DATA = json.loads(I18N_MANIFEST.read_text(encoding="utf-8"))
+LOCALE_CODES = tuple(item["code"] for item in I18N_DATA["translations"])
+CORE_I18N_IMPORTS = [f"frame2x.i18n.{code}.core" for code in LOCALE_CODES]
 PRESETS = ROOT / "presets" / "groups"
 
 EXCLUDES = [
@@ -57,13 +62,16 @@ EXCLUDES = [
     "tkinter",
 ]
 
-DATAS: list[tuple[str, str]] = []
-for ts_file in sorted(I18N.glob("*/gui.ts")):
-    locale_dir = ts_file.parent.name
-    DATAS.append((str(ts_file), f"frame2x/i18n/{locale_dir}"))
-for qm_file in sorted(I18N_BUILD.glob("*/gui.qm")):
-    locale_dir = qm_file.parent.name
-    DATAS.append((str(qm_file), f"frame2x/i18n/{locale_dir}"))
+DATAS: list[tuple[str, str]] = [
+    (str(I18N_MANIFEST), "frame2x/i18n"),
+]
+for locale_code in LOCALE_CODES:
+    ts_file = I18N / locale_code / "gui.ts"
+    qm_file = I18N_BUILD / locale_code / "gui.qm"
+    if not ts_file.is_file() or not qm_file.is_file():
+        raise RuntimeError(f"缺少已注册语言的翻译资源: {locale_code}")
+    DATAS.append((str(ts_file), f"frame2x/i18n/{locale_code}"))
+    DATAS.append((str(qm_file), f"frame2x/i18n/{locale_code}"))
 for asset_file in sorted(ASSETS.glob("*")):
     if asset_file.is_file():
         DATAS.append((str(asset_file), "frame2x/gui/assets"))
@@ -80,7 +88,7 @@ gui_a = Analysis(
     pathex=[str(SRC)],
     binaries=[],
     datas=DATAS,
-    hiddenimports=[],
+    hiddenimports=CORE_I18N_IMPORTS,
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
@@ -94,7 +102,7 @@ cli_a = Analysis(
     pathex=[str(SRC)],
     binaries=[],
     datas=[],
-    hiddenimports=[],
+    hiddenimports=CORE_I18N_IMPORTS,
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

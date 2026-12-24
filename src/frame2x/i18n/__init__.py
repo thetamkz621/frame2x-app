@@ -10,28 +10,37 @@ from __future__ import annotations
 import locale
 import os
 import sys
+from importlib import import_module
 from pathlib import Path
 
-from .en_US.core import MESSAGES as _EN_US_MESSAGES
-
-SOURCE_LANGUAGE = "zh_CN"
-TRANSLATED_LANGUAGES = ("en_US",)
-FALLBACK_LANGUAGE = "en_US"
-SUPPORTED_LANGUAGES = (SOURCE_LANGUAGE, *TRANSLATED_LANGUAGES)
-CORE_CATALOGS: dict[str, dict[str, str]] = {
-    "en_US": _EN_US_MESSAGES,
-}
-LANGUAGE_LABELS = {
-    SOURCE_LANGUAGE: "简体中文",
-    "en_US": "English",
-}
+from .locales import MANIFEST_NAME, LocaleManifest, load_manifest
 
 RESOURCE_DIR = Path(__file__).resolve().parent
+LOCALE_MANIFEST_PATH = RESOURCE_DIR / MANIFEST_NAME
+LOCALE_MANIFEST: LocaleManifest = load_manifest(LOCALE_MANIFEST_PATH)
+
+SOURCE_LANGUAGE = LOCALE_MANIFEST.source.code
+TRANSLATED_LANGUAGES = LOCALE_MANIFEST.translated_codes
+FALLBACK_LANGUAGE = LOCALE_MANIFEST.fallback
+SUPPORTED_LANGUAGES = LOCALE_MANIFEST.supported_codes
+LANGUAGE_LABELS = LOCALE_MANIFEST.labels
+# Retained as a lazy cache for callers that inspect the populated mapping.
+CORE_CATALOGS: dict[str, dict[str, str]] = {}
 
 
 def core_catalog(language: str) -> dict[str, str]:
-    """Return the Qt-free message table for *language*, if it has one."""
-    return CORE_CATALOGS.get(language, {})
+    """Return the Qt-free message table for a registered locale."""
+    if language not in TRANSLATED_LANGUAGES:
+        return {}
+    cached = CORE_CATALOGS.get(language)
+    if cached is not None:
+        return cached
+    module = import_module(f"{__name__}.{language}.core")
+    messages = getattr(module, "MESSAGES", None)
+    if not isinstance(messages, dict):
+        raise TypeError(f"无效的核心消息表: {language}")
+    CORE_CATALOGS[language] = messages
+    return messages
 
 
 def translation_source_path(language: str, root: Path = RESOURCE_DIR) -> Path:
@@ -91,7 +100,7 @@ def match_system_locale(locale_name: str) -> str:
 
 
 def resolve_locale(setting: str, system_locale: str) -> str:
-    """Resolve a persisted setting using Qt-style ``ll_CC`` locale names."""
+    """Resolve a persisted setting using Qt-style locale names."""
     if setting in SUPPORTED_LANGUAGES:
         return setting
     if setting == "system":
@@ -103,6 +112,8 @@ __all__ = [
     "CORE_CATALOGS",
     "FALLBACK_LANGUAGE",
     "LANGUAGE_LABELS",
+    "LOCALE_MANIFEST",
+    "LOCALE_MANIFEST_PATH",
     "RESOURCE_DIR",
     "SOURCE_LANGUAGE",
     "SUPPORTED_LANGUAGES",
