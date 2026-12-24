@@ -31,13 +31,20 @@ python -m pip install -e . --no-deps
 
 发行名是 `frame2x-app`，导入包是 `frame2x`；GUI 命令为 `frame2x-app`（兼容别名 `frame2x`），无界面命令为 `frame2x-run`。
 
-依赖声明位于 `pyproject.toml`，三个锁文件提供完整固定版本，修改依赖时需同步更新：
+依赖声明和固定环境分开维护：
 
-| 文件 | 用途 |
-|---|---|
-| `requirements.lock` | 运行时依赖闭包 |
-| `requirements-dev.lock` | 引入运行时依赖，并加入 pytest、pytest-xdist 和 ruff |
-| `requirements-package.lock` | 引入运行时依赖，并加入 PyInstaller、setuptools 和平台打包依赖 |
+- `pyproject.toml` 声明直接运行依赖、可选组件和构建依赖，是依赖需求的来源。普通安装使用 `pip install -e .`。
+- 锁文件记录实际解析出的完整环境。开发锁和打包锁都通过 `-r requirements.lock` 引入运行时部分，各自加入的工具互不重叠。
+
+| 文件 | 包含内容 | 用途 |
+|---|---|---|
+| `requirements.lock` | 运行时依赖闭包 | 供开发锁和打包锁共用 |
+| `requirements-dev.lock` | 运行时依赖 + pytest / pytest-xdist / ruff | 本机开发、测试和静态检查 |
+| `requirements-package.lock` | 运行时依赖 + PyInstaller / setuptools / 平台打包依赖 | 进行本地打包 |
+
+> 同时需要测试和打包时可一并安装。
+
+修改依赖时，先在 `pyproject.toml` 更新声明，再在**干净环境**中重新生成对应锁文件；保留 Python 和平台条件标记，避免无关版本变化。
 
 ## 2. 运行
 
@@ -168,7 +175,7 @@ python3 scripts/build_package.py --clean --archive
 python3 scripts/smoke_bundle.py dist/frame2x-app --gui-smoke
 ```
 
-`build_package.py` 会校验 `.ts`，将其编译到 `build/i18n/`，再由 `packaging/frame2x.spec` 把翻译源和预编译的 `.qm` 一并放入 onedir 包（GUI 与无界面 CLI）。脚本还会复制 `LICENSE`、`README.md`、`THIRD_PARTY_LICENSES.md`、完整 `docs/` 与 `licenses/` 目录和 Linux desktop 文件，写入 `build-info.json`，并默认运行产物守卫。`--archive` 会生成当前平台的 `.zip` / `.tar.gz` 和 `.sha256`。
+`requirements-package.lock` 已包含运行时依赖，可以从干净环境直接建立打包环境，不需要先安装开发锁。`build_package.py` 会校验 `.ts`，将其编译到 `build/i18n/`，再由 `packaging/frame2x.spec` 把翻译源和预编译的 `.qm` 一并放入 onedir 包（GUI 与无界面 CLI）。脚本还会复制 `LICENSE`、`README.md`、`THIRD_PARTY_LICENSES.md`、完整 `docs/` 与 `licenses/` 目录和 Linux desktop 文件，写入 `build-info.json`，并默认运行产物守卫。`--archive` 会生成当前平台的 `.zip` / `.tar.gz` 和 `.sha256`。
 
 - `--clean`：清理旧的 bundle、PyInstaller 工作目录和当前平台归档。
 - `--prepare-only`：只校验和编译翻译，不运行 PyInstaller。

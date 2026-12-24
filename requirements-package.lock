@@ -1,5 +1,6 @@
-# Fully pinned release packaging toolchain for frame2x.
-# Installed alongside requirements-dev.lock in the release workflow.
+# Standalone local packaging environment: runtime closure plus PyInstaller.
+# Regenerate after changing [project.optional-dependencies].package or the
+# build-system requirements in pyproject.toml. Preserve environment markers.
 -r requirements.lock
 altgraph==0.17.5
 packaging==26.4
