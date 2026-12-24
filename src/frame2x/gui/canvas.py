@@ -731,6 +731,7 @@ class NodeCanvas(QGraphicsView):
         try:
             self.close_active_popup()
             self.cancel_link(record=False)
+            self.clear_snap_guides()
             self.node_items.clear()
             self.edge_items.clear()
             self._badge_overlay = None
@@ -2476,6 +2477,15 @@ class NodeCanvas(QGraphicsView):
             return
         selected = self._snap_selection_rect
         if selected is None:
+            return
+        live_items = tuple(self.node_items.values())
+        targets = (self._snap_x_target, self._snap_y_target)
+        if any(
+            target is not None
+            and not any(target is item for item in live_items)
+            for target in targets
+        ):
+            self.clear_snap_guides()
             return
         color = QColor(theme.NODE_SELECTED)
         guide_pen = QPen(color, 1.3, Qt.PenStyle.DashLine)

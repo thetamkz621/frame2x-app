@@ -2102,6 +2102,29 @@ def test_layout_snap_geometry_and_alt_inversion(app):
         close_window(window)
 
 
+def test_rebuild_clears_snap_guides_before_deleting_targets(app):
+    window = MainWindow()
+    try:
+        canvas = window.canvas
+        graph = WorkflowGraph()
+        graph.add_node("rife", node_id="moving", position=(0, 0))
+        graph.add_node("rife", node_id="target", position=(400, 100))
+        canvas.set_graph(graph)
+        moving = canvas.node_items["moving"]
+        target = canvas.node_items["target"]
+        canvas.snap_node_positions({moving: QPointF(395.0, 104.0)})
+        assert canvas._snap_x_target is target
+        assert canvas._snap_y_target is target
+
+        canvas.rebuild()
+        assert canvas._snap_x_target is None
+        assert canvas._snap_y_target is None
+        canvas.viewport().repaint()
+        app.processEvents()
+    finally:
+        close_window(window)
+
+
 def test_canvas_arrow_keys_do_not_scroll(app):
     window = MainWindow()
     try:
