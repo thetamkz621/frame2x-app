@@ -59,6 +59,9 @@ _CODEC_SPECS: tuple[CodecSpec, ...] = (
 )
 _CODECS_BY_NAME = {spec.name: spec for spec in _CODEC_SPECS}
 _UNAVAILABLE_CODEC_LABELS = {
+    "libx264": "H.264 (libx264)（当前不可用）",
+    "libx265": "H.265 (libx265)（当前不可用）",
+    "libsvtav1": "AV1 (libsvtav1)（当前不可用）",
     "h264_nvenc": "H.264 (NVIDIA NVENC)（当前不可用）",
     "hevc_nvenc": "H.265 (NVIDIA NVENC)（当前不可用）",
     "av1_nvenc": "AV1 (NVIDIA NVENC)（当前不可用）",
@@ -111,6 +114,13 @@ _PRESET_DEFAULTS = {
 }
 _AV1_DEFAULT_PRESET = "8"
 _AUDIO_MODES = {"none", "copy", "aac", "opus", "flac"}
+_AUDIO_MODE_CHOICES = (
+    ("copy", "复制音轨", "复制音轨（当前不可用）", None),
+    ("aac", "AAC 重编码", "AAC 重编码（当前不可用）", "aac"),
+    ("opus", "Opus 重编码", "Opus 重编码（当前不可用）", "libopus"),
+    ("flac", "FLAC 无损", "FLAC 无损（当前不可用）", "flac"),
+    ("none", "无音轨", "无音轨", None),
+)
 _RATE_MODES = {"quality", "bitrate", "cbr", "two_pass"}
 _TWO_PASS_CODECS = {"libx264", "libx265", "libsvtav1"}
 _PIXEL_FORMAT_LABELS = {
@@ -207,15 +217,51 @@ def _hardware_encoder_available(name: str) -> bool:
     return bool(tools.hardware_capabilities().encoders.get(name))
 
 
+def _software_encoder_available(name: str) -> bool:
+    detected = tools.hardware_capabilities().software_video_encoders
+    return detected is None or name in detected
+
+
+def _audio_encoder_available(name: str) -> bool:
+    detected = tools.hardware_capabilities().audio_encoders
+    return detected is None or name in detected
+
+
 def codec_choices(parameters: dict | None = None) -> tuple[tuple[str, str], ...]:
     params = parameters or {}
-    choices = [(spec.label, spec.name) for spec in _SOFTWARE_CODECS]
+    choices = [
+        (spec.label, spec.name)
+        for spec in _SOFTWARE_CODECS
+        if _software_encoder_available(spec.name)
+    ]
     for spec in _HARDWARE_CODECS:
         if _hardware_encoder_available(spec.name):
             choices.append((spec.label, spec.name))
     current = str(params.get("codec") or "")
     if current in _CODECS_BY_NAME and current not in {value for _label, value in choices}:
         choices.append((_UNAVAILABLE_CODEC_LABELS[current], current))
+    return tuple(choices)
+
+
+def audio_mode_choices(
+    parameters: dict | None = None,
+) -> tuple[tuple[str, str], ...]:
+    params = parameters or {}
+    choices = [
+        (label, value)
+        for value, label, _unavailable, encoder in _AUDIO_MODE_CHOICES
+        if encoder is None or _audio_encoder_available(encoder)
+    ]
+    current = str(params.get("audio_mode") or "")
+    if current in _AUDIO_MODES and current not in {
+        value for _label, value in choices
+    }:
+        unavailable = next(
+            label
+            for value, _label, label, _encoder in _AUDIO_MODE_CHOICES
+            if value == current
+        )
+        choices.append((unavailable, current))
     return tuple(choices)
 
 
@@ -1255,15 +1301,7 @@ REGISTRY.register(
                 label="音频模式",
                 kind="choice",
                 default="copy",
-                choices=choice_pairs(
-                    [
-                        ("复制音轨", "copy"),
-                        ("AAC 重编码", "aac"),
-                        ("Opus 重编码", "opus"),
-                        ("FLAC 无损", "flac"),
-                        ("无音轨", "none"),
-                    ]
-                ),
+                choices=audio_mode_choices,
                 section="audio",
             ),
             ParamDef(

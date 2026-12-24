@@ -556,7 +556,7 @@ class SettingsDialog(QDialog):
         if key == "ffmpeg":
             probe_box = QGroupBox("")
             self._translations.bind(
-                probe_box.setTitle, lambda: self.tr("硬件编码探测")
+                probe_box.setTitle, lambda: self.tr("编码器探测")
             )
             probe_layout = QVBoxLayout(probe_box)
             probe_header = QHBoxLayout()
@@ -846,7 +846,7 @@ class SettingsDialog(QDialog):
             return
         if self._hardware_probe_running:
             self.hardware_status_label.setText(
-                self.tr("正在探测硬件编码器…")
+                self.tr("正在探测 FFmpeg 编码器…")
             )
             self.hardware_probe_button.setEnabled(False)
             return
@@ -860,7 +860,7 @@ class SettingsDialog(QDialog):
         self.hardware_probe_button.setEnabled(ffmpeg is not None)
         if ffmpeg is None:
             self.hardware_status_label.setText(
-                self.tr("未找到 FFmpeg，无法探测硬件编码器。")
+                self.tr("未找到 FFmpeg，无法探测编码器。")
             )
             return
         if self._hardware_error and self._hardware_probe_path == ffmpeg:
@@ -873,20 +873,43 @@ class SettingsDialog(QDialog):
         if capabilities is None:
             self.hardware_status_label.setText(
                 self.tr(
-                    "尚未探测；点击「重新探测」检查当前 FFmpeg 的硬件编码能力。"
+                    "尚未探测；点击「重新探测」检查当前 FFmpeg 的编码能力。"
                 )
             )
             return
 
-        if capabilities.encoders:
+        if (
+            capabilities.software_video_encoders is None
+            or capabilities.audio_encoders is None
+        ):
             details = [
-                f"{encoder}: {', '.join(sorted(formats))}"
-                for encoder, formats in sorted(capabilities.encoders.items())
-                if formats
+                self.tr(
+                    "未能读取 FFmpeg 编码器列表；节点仍保留已知软件编码器选项"
+                )
             ]
-            result_text = "\n".join(details)
         else:
-            result_text = self.tr("未检测到可用的硬件编码器")
+            unavailable = self.tr("无")
+            details = [
+                self.tr("软件视频编码器：{}").format(
+                    ", ".join(sorted(capabilities.software_video_encoders))
+                    or unavailable
+                ),
+                self.tr("音频编码器：{}").format(
+                    ", ".join(sorted(capabilities.audio_encoders)) or unavailable
+                ),
+            ]
+            if capabilities.encoders:
+                details.append(self.tr("硬件编码器："))
+                details.extend(
+                    f"{encoder}: {', '.join(sorted(formats))}"
+                    for encoder, formats in sorted(
+                        capabilities.encoders.items()
+                    )
+                    if formats
+                )
+            else:
+                details.append(self.tr("未检测到可用的硬件编码器"))
+        result_text = "\n".join(details)
         source = self.tr("已缓存") if capabilities.from_cache else self.tr("已探测")
         if capabilities.probed_at:
             timestamp = format_timestamp(capabilities.probed_at, "yyyy-MM-dd HH:mm")

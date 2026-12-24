@@ -127,6 +127,8 @@ _SETTINGS_ERROR = ""
 # Hardware encoders are identified by their stable FFmpeg encoder names.
 # Each value lists the pixel formats that are meaningful for this codec family;
 # runtime probing still decides which formats the current GPU/driver supports.
+_SOFTWARE_VIDEO_ENCODERS = frozenset({"libx264", "libx265", "libsvtav1"})
+_AUDIO_ENCODERS = frozenset({"aac", "libopus", "flac"})
 _HARDWARE_ENCODERS: dict[str, tuple[str, str, tuple[str, ...]]] = {
     "h264_nvenc": ("nvidia", "h264", ("yuv420p", "p010le", "p210le")),
     "hevc_nvenc": ("nvidia", "hevc", ("yuv420p", "p010le", "p210le")),
@@ -143,14 +145,16 @@ _HARDWARE_PROBE_DONE = threading.Event()
 _HARDWARE_PROBE_RUNNING = False
 _HARDWARE_PROBED = False
 _HARDWARE_ENCODER_FORMATS: dict[str, frozenset[str]] = {}
+_HARDWARE_SOFTWARE_ENCODERS: frozenset[str] | None = None
+_HARDWARE_AUDIO_ENCODERS: frozenset[str] | None = None
 _HARDWARE_FFMPEG_PATH: Path | None = None
 _HARDWARE_PROBED_AT = 0.0
 _HARDWARE_FROM_CACHE = False
 
 _HARDWARE_CACHE_FILENAME = "ffmpeg-hardware.json"
 _HARDWARE_CACHE_FORMAT = "frame2x.ffmpeg-hardware"
-_HARDWARE_CACHE_VERSION = 1
-_HARDWARE_PROBE_VERSION = 1
+_HARDWARE_CACHE_VERSION = 2
+_HARDWARE_PROBE_VERSION = 2
 
 
 class ToolNotFoundError(ExecutionError):
@@ -175,12 +179,20 @@ class ToolStatus:
 
 @dataclass(frozen=True)
 class HardwareCapabilities:
-    """Hardware video encoder support for one FFmpeg executable."""
+    """Encoder support for one FFmpeg executable.
+
+    ``encoders`` maps hardware encoders to verified pixel formats.
+    ``software_video_encoders`` and ``audio_encoders`` contain the known
+    software encoders reported by ``ffmpeg -encoders``. ``None`` means that
+    the list could not be read, while an empty set is a successful result.
+    """
 
     encoders: dict[str, frozenset[str]]
     ffmpeg_path: Path | None = None
     probed_at: float = 0.0
     from_cache: bool = False
+    software_video_encoders: frozenset[str] | None = None
+    audio_encoders: frozenset[str] | None = None
 
 
 @dataclass(frozen=True)
@@ -432,6 +444,7 @@ def clear_tool_cache() -> None:
     global _SETTINGS, _SETTINGS_PATH, _SETTINGS_ERROR
     global _HARDWARE_PROBED, _HARDWARE_PROBE_RUNNING
     global _HARDWARE_FFMPEG_PATH, _HARDWARE_PROBED_AT, _HARDWARE_FROM_CACHE
+    global _HARDWARE_SOFTWARE_ENCODERS, _HARDWARE_AUDIO_ENCODERS
     _CACHE.clear()
     _WHICH_CACHE.clear()
     _SETTINGS = None
@@ -442,6 +455,8 @@ def clear_tool_cache() -> None:
         _HARDWARE_PROBE_RUNNING = False
         _HARDWARE_PROBE_DONE.clear()
         _HARDWARE_ENCODER_FORMATS.clear()
+        _HARDWARE_SOFTWARE_ENCODERS = None
+        _HARDWARE_AUDIO_ENCODERS = None
         _HARDWARE_FFMPEG_PATH = None
         _HARDWARE_PROBED_AT = 0.0
         _HARDWARE_FROM_CACHE = False
@@ -786,13 +801,13 @@ def _run_capture(cmd: list[str], timeout: float = 30.0) -> str:
     return proc.stdout
 
 
-def _listed_codecs(ffmpeg: Path, kind: str) -> set[str]:
+def _listed_codecs(ffmpeg: Path, kind: str) -> set[str] | None:
     try:
         output = _run_capture(
             [str(ffmpeg), "-hide_banner", f"-{kind}"], timeout=15.0
         )
     except (RuntimeError, ToolNotFoundError):
-        return set()
+        return None
     names: set[str] = set()
     for line in output.splitlines():
         match = re.match(r"\s*[VAS][.A-Z]{5}\s+(\S+)\s+", line)
@@ -883,6 +898,17 @@ def _read_hardware_probe_cache(ffmpeg: Path | None) -> HardwareCapabilities | No
             return None
         if formats:
             encoders[encoder] = frozenset(formats)
+    raw_software = payload.get("software_video_encoders")
+    raw_audio = payload.get("audio_encoders")
+    if not isinstance(raw_software, list) or not isinstance(raw_audio, list):
+        return None
+    if any(
+        not isinstance(item, str) or item not in _SOFTWARE_VIDEO_ENCODERS
+        for item in raw_software
+    ):
+        return None
+    if any(not isinstance(item, str) or item not in _AUDIO_ENCODERS for item in raw_audio):
+        return None
     try:
         probed_at = float(payload.get("probed_at", 0.0))
     except (TypeError, ValueError):
@@ -892,12 +918,18 @@ def _read_hardware_probe_cache(ffmpeg: Path | None) -> HardwareCapabilities | No
         ffmpeg_path=ffmpeg,
         probed_at=probed_at,
         from_cache=True,
+        software_video_encoders=frozenset(raw_software),
+        audio_encoders=frozenset(raw_audio),
     )
 
 
 def _write_hardware_probe_cache(capabilities: HardwareCapabilities) -> None:
     identity = _ffmpeg_cache_identity(capabilities.ffmpeg_path)
-    if identity is None:
+    if (
+        identity is None
+        or capabilities.software_video_encoders is None
+        or capabilities.audio_encoders is None
+    ):
         return
     payload = {
         "format": _HARDWARE_CACHE_FORMAT,
@@ -905,6 +937,8 @@ def _write_hardware_probe_cache(capabilities: HardwareCapabilities) -> None:
         "probe_version": _HARDWARE_PROBE_VERSION,
         "ffmpeg": identity,
         "probed_at": capabilities.probed_at,
+        "software_video_encoders": sorted(capabilities.software_video_encoders),
+        "audio_encoders": sorted(capabilities.audio_encoders),
         "encoders": {
             encoder: sorted(formats)
             for encoder, formats in sorted(capabilities.encoders.items())
@@ -941,8 +975,16 @@ def clear_hardware_probe_cache() -> None:
 
 def _run_hardware_probe(ffmpeg: Path | None) -> HardwareCapabilities:
     encoder_results: dict[str, frozenset[str]] = {}
+    software_video_encoders: frozenset[str] | None = None
+    audio_encoders: frozenset[str] | None = None
     if ffmpeg is not None:
         encoders = _listed_codecs(ffmpeg, "encoders")
+    else:
+        encoders = None
+
+    if encoders is not None:
+        software_video_encoders = frozenset(encoders & _SOFTWARE_VIDEO_ENCODERS)
+        audio_encoders = frozenset(encoders & _AUDIO_ENCODERS)
 
         encoder_jobs: list[tuple[str, str, list[str]]] = []
         for encoder, (vendor, _codec, pixel_formats) in _HARDWARE_ENCODERS.items():
@@ -985,15 +1027,20 @@ def _run_hardware_probe(ffmpeg: Path | None) -> HardwareCapabilities:
         encoders=encoder_results,
         ffmpeg_path=ffmpeg,
         probed_at=time.time(),
+        software_video_encoders=software_video_encoders,
+        audio_encoders=audio_encoders,
     )
 
 
 def _store_hardware_snapshot(capabilities: HardwareCapabilities) -> None:
     """Store a capability snapshot in the process-wide cache."""
     global _HARDWARE_PROBED, _HARDWARE_FFMPEG_PATH, _HARDWARE_PROBED_AT
-    global _HARDWARE_FROM_CACHE
+    global _HARDWARE_FROM_CACHE, _HARDWARE_SOFTWARE_ENCODERS
+    global _HARDWARE_AUDIO_ENCODERS
     _HARDWARE_ENCODER_FORMATS.clear()
     _HARDWARE_ENCODER_FORMATS.update(capabilities.encoders)
+    _HARDWARE_SOFTWARE_ENCODERS = capabilities.software_video_encoders
+    _HARDWARE_AUDIO_ENCODERS = capabilities.audio_encoders
     _HARDWARE_FFMPEG_PATH = capabilities.ffmpeg_path
     _HARDWARE_PROBED_AT = capabilities.probed_at
     _HARDWARE_FROM_CACHE = capabilities.from_cache
@@ -1006,12 +1053,15 @@ def _current_hardware_snapshot() -> HardwareCapabilities:
         ffmpeg_path=_HARDWARE_FFMPEG_PATH,
         probed_at=_HARDWARE_PROBED_AT,
         from_cache=_HARDWARE_FROM_CACHE,
+        software_video_encoders=_HARDWARE_SOFTWARE_ENCODERS,
+        audio_encoders=_HARDWARE_AUDIO_ENCODERS,
     )
 
 
 def probe_hardware_capabilities(force: bool = False) -> HardwareCapabilities:
-    """Return hardware support, reusing the persistent result when possible."""
+    """Return encoder support, reusing the persistent result when possible."""
     global _HARDWARE_PROBED, _HARDWARE_PROBE_RUNNING
+    global _HARDWARE_SOFTWARE_ENCODERS, _HARDWARE_AUDIO_ENCODERS
     ffmpeg = binary_path("ffmpeg")
     with _HARDWARE_PROBE_LOCK:
         if not _HARDWARE_PROBE_RUNNING:
@@ -1019,6 +1069,8 @@ def probe_hardware_capabilities(force: bool = False) -> HardwareCapabilities:
                 _HARDWARE_PROBED = False
                 _HARDWARE_PROBE_DONE.clear()
                 _HARDWARE_ENCODER_FORMATS.clear()
+                _HARDWARE_SOFTWARE_ENCODERS = None
+                _HARDWARE_AUDIO_ENCODERS = None
             if _HARDWARE_PROBED and _HARDWARE_FFMPEG_PATH == ffmpeg:
                 return _current_hardware_snapshot()
             if not force:
@@ -1096,7 +1148,17 @@ def software_encoder_available(encoder: str) -> bool:
     ffmpeg = binary_path("ffmpeg")
     if ffmpeg is None:
         return False
-    return encoder in _listed_codecs(ffmpeg, "encoders")
+    snapshot = hardware_capabilities()
+    if snapshot.ffmpeg_path == ffmpeg:
+        if (
+            encoder in _SOFTWARE_VIDEO_ENCODERS
+            and snapshot.software_video_encoders is not None
+        ):
+            return encoder in snapshot.software_video_encoders
+        if encoder in _AUDIO_ENCODERS and snapshot.audio_encoders is not None:
+            return encoder in snapshot.audio_encoders
+    listed = _listed_codecs(ffmpeg, "encoders")
+    return listed is not None and encoder in listed
 
 
 def require_video_encoder(encoder: str) -> None:

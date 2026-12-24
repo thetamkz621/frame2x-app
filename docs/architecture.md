@@ -164,11 +164,11 @@ GUI 在运行期间锁定画布和节点控件：撤销/重做、复制粘贴、
 
 ## 6. 外部集成与扩展
 
-`tools.py` 负责工具与模型查找、环境检查及 FFmpeg 硬件编码探测；`anime4kcpp.py` 负责 Anime4KCPP 能力探测与选项；`vulkan.py` 在独立子进程中枚举 Vulkan 设备并持久缓存成功结果；`core/plugins.py` 加载实验性声明式插件。GUI 设置页使用只读设置快照即时检查路径，不替换进程级缓存。启动后的后台探测和设置页的重新探测均带超时，驱动崩溃或超时不会终止主程序。
+`tools.py` 负责工具与模型查找、环境检查及 FFmpeg 编码器探测；`anime4kcpp.py` 负责 Anime4KCPP 能力探测与选项；`vulkan.py` 在独立子进程中枚举 Vulkan 设备并持久缓存成功结果；`core/plugins.py` 加载实验性声明式插件。GUI 设置页使用只读设置快照即时检查路径，不替换进程级缓存。启动后的后台探测和设置页的重新探测均带超时，驱动崩溃或超时不会终止主程序。
 
 ### 能力探测与缓存
 
-- **FFmpeg 硬件编码**：读取 FFmpeg 编码器列表，并对 NVENC、QSV、AMF 候选编码器逐像素格式执行最小化编码测试。结果写入设置文件同目录的 `ffmpeg-hardware.json`，绑定 FFmpeg 的绝对路径、文件大小和修改时间；绑定不匹配时重新探测。当前不可用的已保存编码器仍保留在选项中并标记为不可用。
+- **FFmpeg 编码器**：读取 FFmpeg 编码器列表，记录已知软件视频与音频编码器，并对 NVENC、QSV、AMF 候选编码器逐像素格式执行最小化编码测试。结果写入设置文件同目录的 `ffmpeg-hardware.json`，绑定 FFmpeg 的绝对路径、文件大小和修改时间；绑定不匹配时重新探测。当前不可用的已保存视频编码器和音频模式仍保留在选项中并标记为不可用。
 - **Anime4KCPP**：执行 `ac_cli --version --lm --lp --ld`，解析版本、video module、处理器、OpenCL/CUDA 设备和内置模型；结果写入设置文件同目录的 `anime4kcpp-capabilities.json`，同样绑定可执行文件的路径、大小和修改时间。`auto` 由 CLI 依次尝试 CUDA、OpenCL、CPU；显式选择 OpenCL/CUDA 设备时先校验设备索引，再传入 `-p`/`-d`。
 - **Vulkan**：`vulkan.py` 通过 `ctypes` 在独立子进程中枚举物理设备，父进程只解析 JSON 结果，避免加载器或驱动崩溃、挂起影响主程序。成功结果写入设置文件同目录的 `vulkan-devices.json`；设备顺序与 ncnn 的 `-g` 下标一致，软件渲染设备不进入可选 GPU 列表。所有 ncnn 工具页共享显示探测状态并允许重新探测；探测失败、超时或设置 `FRAME2X_NO_VULKAN_PROBE` 时，GPU 选项回退为「自动」与「CPU」。节点注册和默认参数生成不触发探测。
 

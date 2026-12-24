@@ -227,7 +227,9 @@ def test_hardware_probe_panel_shows_cache_and_can_reprobe(app, tmp_path, monkeyp
     fake_ffmpeg = tmp_path / "ffmpeg"
     fake_ffmpeg.write_text("", encoding="utf-8")
     original = Settings(tools=ToolSettings(ffmpeg=str(fake_ffmpeg)))
-    monkeypatch.setattr(tools, "_listed_codecs", lambda *_: {"h264_nvenc"})
+    monkeypatch.setattr(
+        tools, "_listed_codecs", lambda *_: {"h264_nvenc", "libx264", "aac"}
+    )
     monkeypatch.setattr(
         tools,
         "_probe_encoder",
@@ -242,8 +244,11 @@ def test_hardware_probe_panel_shows_cache_and_can_reprobe(app, tmp_path, monkeyp
     )
     dialog._select_tool("ffmpeg")
 
-    assert "已缓存" in dialog.hardware_status_label.text()
-    assert "h264_nvenc: yuv420p" in dialog.hardware_status_label.text()
+    status = dialog.hardware_status_label.text()
+    assert "已缓存" in status
+    assert "软件视频编码器：libx264" in status
+    assert "音频编码器：aac" in status
+    assert "h264_nvenc: yuv420p" in status
     assert dialog.hardware_probe_button.isEnabled()
 
     dialog.hardware_probe_button.click()
@@ -254,8 +259,34 @@ def test_hardware_probe_panel_shows_cache_and_can_reprobe(app, tmp_path, monkeyp
     app.processEvents()
 
     assert not dialog._hardware_probe_running
-    assert "已探测" in dialog.hardware_status_label.text()
-    assert "h264_nvenc: yuv420p" in dialog.hardware_status_label.text()
+    status = dialog.hardware_status_label.text()
+    assert "已探测" in status
+    assert "软件视频编码器：libx264" in status
+    assert "音频编码器：aac" in status
+    assert "h264_nvenc: yuv420p" in status
+
+
+def test_hardware_probe_panel_reports_encoder_list_failure(
+    app, tmp_path, monkeypatch
+):
+    fake_ffmpeg = tmp_path / "ffmpeg"
+    fake_ffmpeg.write_text("", encoding="utf-8")
+    original = Settings(tools=ToolSettings(ffmpeg=str(fake_ffmpeg)))
+    monkeypatch.setattr(
+        tools,
+        "binary_path",
+        lambda key: fake_ffmpeg if key == "ffmpeg" else None,
+    )
+    monkeypatch.setattr(tools, "_listed_codecs", lambda *_args: None)
+    tools.probe_hardware_capabilities(force=True)
+
+    dialog = SettingsDialog(
+        SettingsStore(tmp_path / "settings.json"), original, tmp_path
+    )
+    dialog._select_tool("ffmpeg")
+    status = dialog.hardware_status_label.text()
+    assert "未能读取 FFmpeg 编码器列表" in status
+    assert "保留已知软件编码器选项" in status
 
 
 def test_anime4kcpp_probe_panel_shows_cache_and_can_reprobe(

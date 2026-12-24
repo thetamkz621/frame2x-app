@@ -4991,6 +4991,43 @@ def test_encode_refreshes_hardware_codec_after_probe(app, monkeypatch):
         close_window(window)
 
 
+def test_encode_refreshes_software_and_audio_encoder_choices(app, monkeypatch):
+    window = MainWindow()
+    try:
+        graph = WorkflowGraph()
+        encode = graph.add_node("encode_video", node_id="encode")
+        encode.parameters = REGISTRY.default_parameters(
+            REGISTRY.require("encode_video")
+        )
+        window.canvas.set_graph(graph)
+        app.processEvents()
+        item = window.canvas.node_items["encode"]
+        monkeypatch.setattr(
+            tools,
+            "hardware_capabilities",
+            lambda: tools.HardwareCapabilities(
+                encoders={},
+                software_video_encoders=frozenset({"libx265"}),
+                audio_encoders=frozenset({"aac"}),
+            ),
+        )
+
+        item.refresh_dynamic_ui()
+        codec = item.param_editor("codec")
+        audio = item.param_editor("audio_mode")
+        assert isinstance(codec, QComboBox)
+        assert isinstance(audio, QComboBox)
+        assert [
+            codec.itemData(index) for index in range(codec.count())
+        ] == ["libx265", "libx264"]
+        assert "当前不可用" in codec.itemText(codec.findData("libx264"))
+        assert [
+            audio.itemData(index) for index in range(audio.count())
+        ] == ["copy", "aac", "none"]
+    finally:
+        close_window(window)
+
+
 def test_encode_tune_menu_follows_encoder_support(app, monkeypatch):
     window = MainWindow()
     try:

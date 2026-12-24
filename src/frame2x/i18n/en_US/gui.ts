@@ -2187,6 +2187,30 @@ Common variables: {video} {frames_pattern} {audio} {ffmpeg}</translation>
         <translation>Audio bitrate (kbps)</translation>
     </message>
     <message>
+        <source>H.264 (libx264)（当前不可用）</source>
+        <translation>H.264 (libx264) (unavailable)</translation>
+    </message>
+    <message>
+        <source>H.265 (libx265)（当前不可用）</source>
+        <translation>H.265 (libx265) (unavailable)</translation>
+    </message>
+    <message>
+        <source>AV1 (libsvtav1)（当前不可用）</source>
+        <translation>AV1 (libsvtav1) (unavailable)</translation>
+    </message>
+    <message>
+        <source>AAC 重编码（当前不可用）</source>
+        <translation>AAC re-encode (unavailable)</translation>
+    </message>
+    <message>
+        <source>Opus 重编码（当前不可用）</source>
+        <translation>Opus re-encode (unavailable)</translation>
+    </message>
+    <message>
+        <source>FLAC 无损（当前不可用）</source>
+        <translation>FLAC lossless (unavailable)</translation>
+    </message>
+    <message>
         <source>CBR（恒定码率）</source>
         <translation>CBR (constant bitrate)</translation>
     </message>
@@ -2754,10 +2778,6 @@ This will not delete artifacts, cache, run directories, or execution history. Co
         <translation>Find automatically</translation>
     </message>
     <message>
-        <source>硬件编码探测</source>
-        <translation>Hardware encoder probe</translation>
-    </message>
-    <message>
         <source>重新探测</source>
         <translation>Probe again</translation>
     </message>
@@ -2778,20 +2798,8 @@ This will not delete artifacts, cache, run directories, or execution history. Co
         <translation>Missing</translation>
     </message>
     <message>
-        <source>正在探测硬件编码器…</source>
-        <translation>Probing hardware encoders…</translation>
-    </message>
-    <message>
-        <source>未找到 FFmpeg，无法探测硬件编码器。</source>
-        <translation>FFmpeg was not found, so hardware encoders cannot be probed.</translation>
-    </message>
-    <message>
         <source>探测失败：{}</source>
         <translation>Probe failed: {}</translation>
-    </message>
-    <message>
-        <source>尚未探测；点击「重新探测」检查当前 FFmpeg 的硬件编码能力。</source>
-        <translation>Not probed yet. Select “Probe again” to check the current FFmpeg build for hardware encoder support.</translation>
     </message>
     <message>
         <source>未检测到可用的硬件编码器</source>
@@ -2926,6 +2934,10 @@ This will not delete artifacts, cache, run directories, or execution history. Co
         <translation>Choose {} model directory</translation>
     </message>
     <message>
+        <source>编码器探测</source>
+        <translation>Encoder Probe</translation>
+    </message>
+    <message>
         <source>设置文件：{}</source>
         <translation>Settings file: {}</translation>
     </message>
@@ -2940,6 +2952,38 @@ This will not delete artifacts, cache, run directories, or execution history. Co
     <message>
         <source>模型目录：{} 个</source>
         <translation>Model directories: {}</translation>
+    </message>
+    <message>
+        <source>正在探测 FFmpeg 编码器…</source>
+        <translation>Probing FFmpeg encoders…</translation>
+    </message>
+    <message>
+        <source>未找到 FFmpeg，无法探测编码器。</source>
+        <translation>FFmpeg was not found, so encoders cannot be probed.</translation>
+    </message>
+    <message>
+        <source>尚未探测；点击「重新探测」检查当前 FFmpeg 的编码能力。</source>
+        <translation>Not probed yet. Select “Probe again” to check the current FFmpeg build for encoder support.</translation>
+    </message>
+    <message>
+        <source>未能读取 FFmpeg 编码器列表；节点仍保留已知软件编码器选项</source>
+        <translation>Could not read the FFmpeg encoder list; known software encoder choices remain in nodes</translation>
+    </message>
+    <message>
+        <source>无</source>
+        <translation>None</translation>
+    </message>
+    <message>
+        <source>软件视频编码器：{}</source>
+        <translation>Software video encoders: {}</translation>
+    </message>
+    <message>
+        <source>音频编码器：{}</source>
+        <translation>Audio encoders: {}</translation>
+    </message>
+    <message>
+        <source>硬件编码器：</source>
+        <translation>Hardware encoders:</translation>
     </message>
     <message>
         <source>自动发现</source>

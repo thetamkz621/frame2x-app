@@ -14,6 +14,7 @@ from frame2x.nodes.encode import (
     _encoder_args,
     _quality_value,
     _validate_audio_compatibility,
+    audio_mode_choices,
     codec_choices,
     default_template,
     pixel_format_choices,
@@ -270,6 +271,63 @@ def test_hardware_codec_choices_include_only_probed_items(monkeypatch):
     values = [value for _label, value in codec_choices(defaults())]
     assert "av1_nvenc" in values
     assert "h264_nvenc" not in values
+
+
+def test_software_codec_choices_follow_detected_encoders(monkeypatch):
+    monkeypatch.setattr(
+        tools,
+        "hardware_capabilities",
+        lambda: tools.HardwareCapabilities(
+            encoders={},
+            software_video_encoders=frozenset({"libx265"}),
+        ),
+    )
+    choices = codec_choices({})
+    assert [value for _label, value in choices] == ["libx265"]
+
+    retained = codec_choices(defaults(codec="libx264"))
+    assert retained[-1][1] == "libx264"
+    assert "当前不可用" in retained[-1][0]
+
+
+def test_unknown_software_detection_keeps_known_codecs(monkeypatch):
+    monkeypatch.setattr(
+        tools,
+        "hardware_capabilities",
+        lambda: tools.HardwareCapabilities(encoders={}),
+    )
+    values = [value for _label, value in codec_choices(defaults())]
+    assert values == ["libx264", "libx265", "libsvtav1"]
+
+
+def test_audio_mode_choices_follow_detected_encoders(monkeypatch):
+    monkeypatch.setattr(
+        tools,
+        "hardware_capabilities",
+        lambda: tools.HardwareCapabilities(
+            encoders={},
+            audio_encoders=frozenset({"aac"}),
+        ),
+    )
+    assert [value for _label, value in audio_mode_choices(defaults())] == [
+        "copy",
+        "aac",
+        "none",
+    ]
+
+    retained = audio_mode_choices(defaults(audio_mode="opus"))
+    assert retained[-1][1] == "opus"
+    assert "当前不可用" in retained[-1][0]
+
+    unknown = tools.HardwareCapabilities(encoders={}, audio_encoders=None)
+    monkeypatch.setattr(tools, "hardware_capabilities", lambda: unknown)
+    assert [value for _label, value in audio_mode_choices(defaults())] == [
+        "copy",
+        "aac",
+        "opus",
+        "flac",
+        "none",
+    ]
 
 
 def test_saved_unavailable_hardware_codec_is_retained(monkeypatch):

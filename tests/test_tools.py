@@ -543,6 +543,8 @@ def test_hardware_probe_without_ffmpeg_is_empty(monkeypatch):
     monkeypatch.setattr(tools, "binary_path", lambda _key: None)
     capabilities = tools.probe_hardware_capabilities(force=True)
     assert capabilities.encoders == {}
+    assert capabilities.software_video_encoders is None
+    assert capabilities.audio_encoders is None
 
 
 def test_hardware_probe_cache_is_reused_until_ffmpeg_changes(tmp_path, monkeypatch):
@@ -556,7 +558,7 @@ def test_hardware_probe_cache_is_reused_until_ffmpeg_changes(tmp_path, monkeypat
 
     def listed(_ffmpeg, kind):
         calls.append(kind)
-        return {"h264_nvenc"} if kind == "encoders" else set()
+        return {"h264_nvenc", "libx264", "aac"} if kind == "encoders" else set()
 
     def probe_encoder(_ffmpeg, encoder, pixel_format, _quality_args):
         return encoder == "h264_nvenc" and pixel_format == "yuv420p"
@@ -566,6 +568,8 @@ def test_hardware_probe_cache_is_reused_until_ffmpeg_changes(tmp_path, monkeypat
 
     first = tools.probe_hardware_capabilities(force=True)
     assert first.encoders == {"h264_nvenc": frozenset({"yuv420p"})}
+    assert first.software_video_encoders == frozenset({"libx264"})
+    assert first.audio_encoders == frozenset({"aac"})
     assert not first.from_cache
     assert tools.hardware_probe_cache_path().is_file()
     assert calls == ["encoders"]
@@ -573,6 +577,8 @@ def test_hardware_probe_cache_is_reused_until_ffmpeg_changes(tmp_path, monkeypat
     tools.clear_tool_cache()
     second = tools.probe_hardware_capabilities()
     assert second.encoders == first.encoders
+    assert second.software_video_encoders == frozenset({"libx264"})
+    assert second.audio_encoders == frozenset({"aac"})
     assert second.ffmpeg_path == fake_ffmpeg.resolve()
     assert second.from_cache
     assert calls == ["encoders"]
@@ -583,6 +589,59 @@ def test_hardware_probe_cache_is_reused_until_ffmpeg_changes(tmp_path, monkeypat
     assert third.encoders == first.encoders
     assert not third.from_cache
     assert calls == ["encoders", "encoders"]
+
+
+def test_hardware_probe_distinguishes_empty_software_encoders_from_failure(
+    tmp_path, monkeypatch
+):
+    fake_ffmpeg = tmp_path / "ffmpeg"
+    fake_ffmpeg.write_text("", encoding="utf-8")
+    monkeypatch.setattr(
+        tools,
+        "binary_path",
+        lambda key: fake_ffmpeg if key == "ffmpeg" else None,
+    )
+    monkeypatch.setattr(tools, "_listed_codecs", lambda *_args: set())
+
+    empty = tools.probe_hardware_capabilities(force=True)
+    assert empty.software_video_encoders == frozenset()
+    assert empty.audio_encoders == frozenset()
+    assert tools.hardware_probe_cache_path().is_file()
+
+    monkeypatch.setattr(tools, "_listed_codecs", lambda *_args: None)
+    failed = tools.probe_hardware_capabilities(force=True)
+    assert failed.software_video_encoders is None
+    assert failed.audio_encoders is None
+
+    tools.clear_tool_cache()
+    cached = tools.probe_hardware_capabilities()
+    assert cached.from_cache
+    assert cached.software_video_encoders == frozenset()
+    assert cached.audio_encoders == frozenset()
+
+
+def test_software_encoder_availability_uses_current_snapshot(monkeypatch):
+    fake_ffmpeg = Path("/tmp/ffmpeg")
+    monkeypatch.setattr(tools, "binary_path", lambda _key: fake_ffmpeg)
+    monkeypatch.setattr(
+        tools,
+        "hardware_capabilities",
+        lambda: tools.HardwareCapabilities(
+            encoders={},
+            ffmpeg_path=fake_ffmpeg,
+            software_video_encoders=frozenset({"libx264"}),
+            audio_encoders=frozenset({"aac"}),
+        ),
+    )
+    def unexpected(_ffmpeg, _kind):
+        raise AssertionError("unexpected encoder listing")
+
+    monkeypatch.setattr(tools, "_listed_codecs", unexpected)
+
+    assert tools.software_encoder_available("libx264")
+    assert not tools.software_encoder_available("libx265")
+    assert tools.software_encoder_available("aac")
+    assert not tools.software_encoder_available("libopus")
 
 
 def test_hardware_probe_for_unsaved_settings_does_not_replace_runtime(
