@@ -12,7 +12,7 @@ pytest.importorskip("PySide6")
 from PySide6.QtCore import QCoreApplication, QEvent
 from PySide6.QtWidgets import QApplication
 
-from frame2x import anime4kcpp, tools
+from frame2x import anime4kcpp, tools, vulkan
 from frame2x.core.settings import (
     DEFAULT_CACHE_LIMIT_BYTES,
     DEFAULT_CPU_WORKERS,
@@ -300,6 +300,121 @@ def test_anime4kcpp_probe_panel_shows_cache_and_can_reprobe(
     status = dialog.anime4kcpp_status_label.text()
     assert "已探测" in status
     assert "CPU, OpenCL, CUDA" in status
+
+
+def test_vulkan_probe_panel_is_shared_across_ncnn_tools(
+    app, tmp_path, monkeypatch
+):
+    capabilities = vulkan.VulkanCapabilities(
+        devices=(
+            vulkan.VulkanDevice(0, "GPU A", 2, 0x10DE, 1, 8192),
+            vulkan.VulkanDevice(1, "llvmpipe", 4, 0, 2, 0),
+        ),
+        probed_at=1_700_000_000.0,
+        from_cache=True,
+    )
+    monkeypatch.setattr(vulkan, "capabilities", lambda: capabilities)
+    dialog = SettingsDialog(
+        SettingsStore(tmp_path / "settings.json"), Settings(), tmp_path
+    )
+    expected = {
+        "realcugan",
+        "realesrgan",
+        "realsr",
+        "srmd",
+        "waifu2x",
+        "rife",
+        "cain",
+        "dain",
+        "ifrnet",
+    }
+
+    assert set(dialog.vulkan_status_labels) == expected
+    assert set(dialog.vulkan_probe_buttons) == expected
+    dialog._select_tool("rife")
+    status = dialog.vulkan_status_labels["rife"].text()
+    assert "已缓存" in status
+    assert "0: GPU A (独显, 8192 MB)" in status
+    assert "1: llvmpipe (软件渲染)" in status
+    assert "软件渲染设备不会出现在节点的设备选项中。" in status
+    assert all(
+        label.text() == status for label in dialog.vulkan_status_labels.values()
+    )
+
+
+def test_vulkan_probe_panel_can_reprobe_from_any_ncnn_page(
+    app, tmp_path, monkeypatch
+):
+    calls: list[bool] = []
+    capabilities = vulkan.VulkanCapabilities(
+        devices=(vulkan.VulkanDevice(0, "GPU A", 2, 0x10DE, 1, 8192),),
+        probed_at=1_700_000_000.0,
+    )
+    monkeypatch.setattr(vulkan, "capabilities", lambda: None)
+    monkeypatch.setattr(
+        vulkan,
+        "probe_capabilities",
+        lambda *, force=False: calls.append(force) or capabilities,
+    )
+    dialog = SettingsDialog(
+        SettingsStore(tmp_path / "settings.json"), Settings(), tmp_path
+    )
+    dialog._select_tool("rife")
+    assert "尚未探测" in dialog.vulkan_status_labels["rife"].text()
+
+    dialog.vulkan_probe_buttons["rife"].click()
+    deadline = time.monotonic() + 2.0
+    while dialog._vulkan_probe_running and time.monotonic() < deadline:
+        app.processEvents()
+        time.sleep(0.01)
+    app.processEvents()
+
+    assert calls == [True]
+    assert dialog.vulkan_probed
+    assert not dialog._vulkan_probe_running
+    status = dialog.vulkan_status_labels["rife"].text()
+    assert "已探测" in status
+    assert "0: GPU A (独显, 8192 MB)" in status
+    assert all(
+        label.text() == status for label in dialog.vulkan_status_labels.values()
+    )
+
+
+def test_vulkan_probe_panel_reports_disabled_and_failed_states(
+    app, tmp_path, monkeypatch
+):
+    state = {"value": vulkan.VulkanCapabilities(disabled=True)}
+    monkeypatch.setattr(vulkan, "capabilities", lambda: state["value"])
+    dialog = SettingsDialog(
+        SettingsStore(tmp_path / "settings.json"), Settings(), tmp_path
+    )
+    dialog._select_tool("rife")
+    assert dialog.vulkan_status_labels["rife"].text() == "Vulkan 探测已被禁用"
+    assert all(
+        not button.isEnabled() for button in dialog.vulkan_probe_buttons.values()
+    )
+
+    state["value"] = vulkan.VulkanCapabilities(
+        probed_at=1_700_000_000.0,
+        from_cache=True,
+    )
+    dialog._refresh_vulkan_status()
+    status = dialog.vulkan_status_labels["rife"].text()
+    assert "已缓存" in status
+    assert "未检测到 Vulkan 设备" in status
+    assert all(
+        button.isEnabled() for button in dialog.vulkan_probe_buttons.values()
+    )
+
+    state["value"] = vulkan.VulkanCapabilities(error="probe timed out")
+    dialog._refresh_vulkan_status()
+    assert (
+        dialog.vulkan_status_labels["rife"].text()
+        == "探测失败：probe timed out"
+    )
+    assert all(
+        button.isEnabled() for button in dialog.vulkan_probe_buttons.values()
+    )
 
 
 def test_runtime_defaults_show_as_placeholders(app, tmp_path):

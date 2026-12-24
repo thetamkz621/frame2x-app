@@ -1983,6 +1983,8 @@ class MainWindow(QMainWindow):
             self.settings_store, self.settings, self.workspace, self
         )
         accepted = bool(dialog.exec())
+        if dialog.vulkan_probed:
+            self.canvas.refresh_runtime_choices()
         if not dialog.saved:
             return
         old_workspace = self.workspace

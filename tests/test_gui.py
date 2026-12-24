@@ -2171,6 +2171,32 @@ def test_canvas_arrow_keys_do_not_scroll(app):
         close_window(window)
 
 
+def test_vulkan_reprobe_from_settings_refreshes_node_choices(app, monkeypatch):
+    import frame2x.gui.main_window as main_window_module
+
+    class FakeSettingsDialog:
+        def __init__(self, *_args):
+            self.saved = False
+            self.vulkan_probed = True
+
+        def exec(self):
+            return 0
+
+    monkeypatch.setattr(main_window_module, "SettingsDialog", FakeSettingsDialog)
+    window = MainWindow()
+    calls: list[tuple] = []
+    monkeypatch.setattr(
+        window.canvas,
+        "refresh_runtime_choices",
+        lambda *args: calls.append(args),
+    )
+    try:
+        window.open_settings()
+        assert calls == [()]
+    finally:
+        close_window(window)
+
+
 def test_main_window_restores_disabled_snapping(app, tmp_path):
     settings_path = tmp_path / "settings.json"
     SettingsStore(settings_path).save(

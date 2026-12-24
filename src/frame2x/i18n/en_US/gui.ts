@@ -2762,6 +2762,10 @@ This will not delete artifacts, cache, run directories, or execution history. Co
         <translation>Probe again</translation>
     </message>
     <message>
+        <source>Vulkan 设备探测</source>
+        <translation>Vulkan Device Probe</translation>
+    </message>
+    <message>
         <source>正常</source>
         <translation>Ready</translation>
     </message>
@@ -2800,6 +2804,46 @@ This will not delete artifacts, cache, run directories, or execution history. Co
     <message>
         <source>已探测</source>
         <translation>Probed</translation>
+    </message>
+    <message>
+        <source>正在探测 Vulkan 设备…</source>
+        <translation>Probing Vulkan devices…</translation>
+    </message>
+    <message>
+        <source>尚未探测；点击「重新探测」检查 Vulkan 设备。</source>
+        <translation>Not probed yet. Click &quot;Probe again&quot; to check Vulkan devices.</translation>
+    </message>
+    <message>
+        <source>Vulkan 探测已被禁用</source>
+        <translation>Vulkan probing is disabled</translation>
+    </message>
+    <message>
+        <source>未检测到 Vulkan 设备</source>
+        <translation>No Vulkan device detected</translation>
+    </message>
+    <message>
+        <source>其他</source>
+        <translation>Other</translation>
+    </message>
+    <message>
+        <source>核显</source>
+        <translation>Integrated</translation>
+    </message>
+    <message>
+        <source>独显</source>
+        <translation>Discrete</translation>
+    </message>
+    <message>
+        <source>虚拟</source>
+        <translation>Virtual</translation>
+    </message>
+    <message>
+        <source>软件渲染</source>
+        <translation>Software renderer</translation>
+    </message>
+    <message>
+        <source>软件渲染设备不会出现在节点的设备选项中。</source>
+        <translation>Software rendering devices are not available in node device choices.</translation>
     </message>
     <message>
         <source>环境变量</source>

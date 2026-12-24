@@ -19,11 +19,14 @@ import os
 import struct
 import subprocess
 import sys
+import threading
+import time
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
 from .core.i18n import tr
+from .core.settings import SettingsStore
 from .paths import is_frozen
 
 LOGGER = logging.getLogger("frame2x")
@@ -50,6 +53,17 @@ _DISABLE_ENV = "FRAME2X_NO_VULKAN_PROBE"
 _TIMEOUT_ENV = "FRAME2X_VULKAN_TIMEOUT"
 _DEFAULT_TIMEOUT = 2.0
 PROBE_FLAG = "--internal-probe-vulkan"
+
+_CAPABILITIES_CACHE_FILENAME = "vulkan-devices.json"
+_CAPABILITIES_CACHE_FORMAT = "frame2x.vulkan-devices"
+_CAPABILITIES_CACHE_VERSION = 1
+_CAPABILITIES_PROBE_VERSION = 1
+
+_PROBE_LOCK = threading.Lock()
+_PROBE_RUNNING = False
+_PROBE_DONE = threading.Event()
+_PROBED = False
+_SNAPSHOT: VulkanCapabilities | None = None
 
 _DEVICE_KINDS = {
     0: "其他",
@@ -80,10 +94,18 @@ class VulkanDevice:
     memory_mb: int = 0
 
     def describe(self) -> str:
-        # Not showing for now
-        # label = _DEVICE_KINDS.get(self.kind)
-        # suffix = f"({label})" if label else ""
         return f"{self.index}: {self.name}"
+
+
+@dataclass(frozen=True)
+class VulkanCapabilities:
+    """One cached or freshly produced Vulkan device enumeration."""
+
+    devices: tuple[VulkanDevice, ...] = ()
+    probed_at: float = 0.0
+    from_cache: bool = False
+    disabled: bool = False
+    error: str = ""
 
 
 class _VkApplicationInfo(ctypes.Structure):
@@ -366,10 +388,13 @@ def _probe_environment() -> dict[str, str]:
     return env
 
 
-def _probe_subprocess(timeout: float) -> tuple[VulkanDevice, ...]:
+def _probe_subprocess_result(
+    timeout: float,
+) -> tuple[tuple[VulkanDevice, ...], str]:
     if not sys.executable:
-        LOGGER.warning(tr("无法定位 Python 解释器，Vulkan 设备探测已跳过"))
-        return ()
+        message = tr("无法定位 Python 解释器，Vulkan 设备探测已跳过")
+        LOGGER.warning("%s", message)
+        return (), message
     creationflags = (
         getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
     )
@@ -388,54 +413,249 @@ def _probe_subprocess(timeout: float) -> tuple[VulkanDevice, ...]:
             creationflags=creationflags,
         )
     except subprocess.TimeoutExpired:
-        LOGGER.warning(
-            tr("Vulkan 设备探测超时（{} 秒），GPU 选项只提供“自动”和“CPU”", timeout)
+        message = tr(
+            "Vulkan 设备探测超时（{} 秒），GPU 选项只提供“自动”和“CPU”",
+            timeout,
         )
-        return ()
+        LOGGER.warning("%s", message)
+        return (), message
     except (OSError, subprocess.SubprocessError) as exc:
-        LOGGER.warning(tr("无法启动 Vulkan 探测进程: {}", exc))
-        return ()
+        message = tr("无法启动 Vulkan 探测进程: {}", exc)
+        LOGGER.warning("%s", message)
+        return (), message
     if completed.returncode != 0:
-        LOGGER.warning(
-            tr(
-                "Vulkan 探测进程退出码 {}，GPU 选项只提供“自动”和“CPU”",
-                completed.returncode,
-            )
+        message = tr(
+            "Vulkan 探测进程退出码 {}，GPU 选项只提供“自动”和“CPU”",
+            completed.returncode,
         )
-        return ()
+        LOGGER.warning("%s", message)
+        return (), message
     for line in reversed(completed.stdout.splitlines()):
         if not line.startswith(_DUMP_PREFIX):
             continue
         try:
             payload = json.loads(line[len(_DUMP_PREFIX) :])
         except json.JSONDecodeError:
-            LOGGER.warning(tr("Vulkan 探测结果无法解析"))
-            return ()
+            message = tr("Vulkan 探测结果无法解析")
+            LOGGER.warning("%s", message)
+            return (), message
         devices = _payload_to_devices(payload)
         if not devices and payload:
-            LOGGER.warning(tr("Vulkan 探测结果格式无效"))
-        return devices
-    LOGGER.warning(tr("Vulkan 探测进程没有返回结果，GPU 选项只提供“自动”和“CPU”"))
-    return ()
+            message = tr("Vulkan 探测结果格式无效")
+            LOGGER.warning("%s", message)
+            return (), message
+        return devices, ""
+    message = tr(
+        "Vulkan 探测进程没有返回结果，GPU 选项只提供“自动”和“CPU”"
+    )
+    LOGGER.warning("%s", message)
+    return (), message
 
 
-@lru_cache(maxsize=1)
-def list_vulkan_devices() -> tuple[VulkanDevice, ...]:
-    """Return the physical devices in Vulkan enumeration order.
-
-    The order matches ncnn's -g index.  Probing happens in a child process;
-    loader/driver failures, timeouts and disabled probing all degrade to an
-    empty tuple so node registration never breaks.  Each failure is logged
-    once through the frame2x logger.
-    """
-
-    if _probe_disabled():
-        LOGGER.info(tr("Vulkan 探测已被禁用，GPU 选项只提供“自动”和“CPU”"))
-        return ()
-    devices = _probe_subprocess(_probe_timeout())
-    if not devices:
-        LOGGER.warning(tr("未检测到 Vulkan 设备，GPU 选项只提供“自动”和“CPU”"))
+def _probe_subprocess(timeout: float) -> tuple[VulkanDevice, ...]:
+    devices, _error = _probe_subprocess_result(timeout)
     return devices
+
+
+def capabilities_cache_path() -> Path:
+    """Return the persistent Vulkan device probe cache path."""
+    return SettingsStore().path.with_name(_CAPABILITIES_CACHE_FILENAME)
+
+
+def clear_probe_cache() -> None:
+    """Reset only the in-process Vulkan capability snapshot."""
+    global _PROBED, _PROBE_RUNNING, _SNAPSHOT
+    with _PROBE_LOCK:
+        _PROBED = False
+        _PROBE_RUNNING = False
+        _SNAPSHOT = None
+        _PROBE_DONE.clear()
+
+
+def clear_capabilities_cache() -> None:
+    """Remove the persistent and in-process Vulkan probe results."""
+    clear_probe_cache()
+    try:
+        capabilities_cache_path().unlink()
+    except OSError:
+        pass
+
+
+def _read_capabilities_cache() -> VulkanCapabilities | None:
+    try:
+        payload = json.loads(capabilities_cache_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if (
+        not isinstance(payload, dict)
+        or payload.get("format") != _CAPABILITIES_CACHE_FORMAT
+        or payload.get("version") != _CAPABILITIES_CACHE_VERSION
+        or payload.get("probe_version") != _CAPABILITIES_PROBE_VERSION
+        or not isinstance(payload.get("devices"), list)
+    ):
+        return None
+    raw_devices = payload["devices"]
+    devices = _payload_to_devices(raw_devices)
+    if raw_devices and not devices:
+        return None
+    if [device.index for device in devices] != list(range(len(devices))):
+        return None
+    try:
+        probed_at = float(payload.get("probed_at", 0.0))
+    except (TypeError, ValueError):
+        probed_at = 0.0
+    return VulkanCapabilities(
+        devices=devices,
+        probed_at=probed_at,
+        from_cache=True,
+    )
+
+
+def _write_capabilities_cache(capabilities: VulkanCapabilities) -> None:
+    payload = {
+        "format": _CAPABILITIES_CACHE_FORMAT,
+        "version": _CAPABILITIES_CACHE_VERSION,
+        "probe_version": _CAPABILITIES_PROBE_VERSION,
+        "probed_at": capabilities.probed_at,
+        "devices": [
+            [
+                device.index,
+                device.name,
+                device.kind,
+                device.vendor_id,
+                device.device_id,
+                device.memory_mb,
+            ]
+            for device in capabilities.devices
+        ],
+    }
+    path = capabilities_cache_path()
+    temporary = path.with_name(
+        f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp"
+    )
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary.write_text(
+            json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        os.replace(temporary, path)
+    except OSError:
+        pass
+    finally:
+        try:
+            temporary.unlink()
+        except OSError:
+            pass
+
+
+def _disabled_snapshot(*, log: bool) -> VulkanCapabilities:
+    if log:
+        LOGGER.info(
+            tr("Vulkan 探测已被禁用，GPU 选项只提供“自动”和“CPU”")
+        )
+    return VulkanCapabilities(disabled=True)
+
+
+def capabilities() -> VulkanCapabilities | None:
+    """Return the current snapshot without starting a probe."""
+    global _PROBED, _SNAPSHOT
+    if _probe_disabled():
+        return _disabled_snapshot(log=False)
+    with _PROBE_LOCK:
+        if _PROBED:
+            return _SNAPSHOT
+        cached = _read_capabilities_cache()
+        if cached is not None:
+            _PROBED = True
+            _SNAPSHOT = cached
+        return cached
+
+
+def _run_probe_capabilities() -> VulkanCapabilities:
+    devices, error = _probe_subprocess_result(_probe_timeout())
+    if error:
+        return VulkanCapabilities(probed_at=time.time(), error=error)
+    if not devices:
+        LOGGER.warning(
+            "%s",
+            tr("未检测到 Vulkan 设备，GPU 选项只提供“自动”和“CPU”"),
+        )
+    return VulkanCapabilities(devices=devices, probed_at=time.time())
+
+
+def probe_capabilities(*, force: bool = False) -> VulkanCapabilities:
+    """Return cached devices or run one probe in a child process.
+
+    A successful result, including an empty device list, is persisted. A
+    failed forced probe is retained in memory for display but does not replace
+    the last successful on-disk result.
+    """
+    global _PROBED, _PROBE_RUNNING, _SNAPSHOT
+    if _probe_disabled():
+        return _disabled_snapshot(log=True)
+
+    with _PROBE_LOCK:
+        if _PROBE_RUNNING:
+            owner = False
+        else:
+            owner = True
+            if force:
+                _PROBED = False
+                _SNAPSHOT = None
+            elif _PROBED and _SNAPSHOT is not None:
+                return _SNAPSHOT
+            if not force:
+                cached = _read_capabilities_cache()
+                if cached is not None:
+                    _PROBED = True
+                    _SNAPSHOT = cached
+                    return cached
+            _PROBE_RUNNING = True
+            _PROBE_DONE.clear()
+
+    if not owner:
+        _PROBE_DONE.wait(timeout=_probe_timeout() + 5.0)
+        with _PROBE_LOCK:
+            if _PROBED and _SNAPSHOT is not None:
+                return _SNAPSHOT
+        cached = _read_capabilities_cache()
+        if cached is not None:
+            return cached
+        return VulkanCapabilities(
+            probed_at=time.time(),
+            error=tr("Vulkan 探测未完成"),
+        )
+
+    capabilities_value = VulkanCapabilities(
+        probed_at=time.time(),
+        error=tr("Vulkan 探测失败：{}", "unknown error"),
+    )
+    try:
+        capabilities_value = _run_probe_capabilities()
+        if not capabilities_value.error and not capabilities_value.disabled:
+            _write_capabilities_cache(capabilities_value)
+    except Exception as exc:  # noqa: BLE001 - keep node choices usable
+        capabilities_value = VulkanCapabilities(
+            probed_at=time.time(),
+            error=tr("Vulkan 探测失败：{}", exc),
+        )
+    finally:
+        with _PROBE_LOCK:
+            _SNAPSHOT = capabilities_value
+            _PROBED = True
+            _PROBE_RUNNING = False
+            _PROBE_DONE.set()
+    return capabilities_value
+
+
+def list_vulkan_devices() -> tuple[VulkanDevice, ...]:
+    """Return physical devices in Vulkan enumeration order.
+
+    The order matches ncnn's -g index. Probe failures degrade to an empty
+    tuple so node registration and workflows remain usable.
+    """
+    return probe_capabilities().devices
 
 
 def gpu_choices() -> tuple[tuple[str, str], ...]:

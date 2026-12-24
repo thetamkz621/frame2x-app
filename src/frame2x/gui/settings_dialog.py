@@ -30,7 +30,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .. import __version__, anime4kcpp, tools
+from .. import __version__, anime4kcpp, tools, vulkan
 from ..core.settings import (
     DEFAULT_CACHE_LIMIT_BYTES,
     DEFAULT_CPU_WORKERS,
@@ -78,6 +78,18 @@ _TOOL_LABELS = {
 }
 
 _MODEL_TOOLS = {
+    "realcugan",
+    "realesrgan",
+    "realsr",
+    "srmd",
+    "waifu2x",
+    "rife",
+    "cain",
+    "dain",
+    "ifrnet",
+}
+
+_VULKAN_TOOLS = {
     "realcugan",
     "realesrgan",
     "realsr",
@@ -165,6 +177,13 @@ class SettingsDialog(QDialog):
         self._anime4kcpp_bridge = HardwareProbeBridge(self)
         self._anime4kcpp_bridge.finished.connect(self._on_anime4kcpp_probe_finished)
         self._anime4kcpp_bridge.failed.connect(self._on_anime4kcpp_probe_failed)
+        self._vulkan_probe_running = False
+        self._vulkan_result: vulkan.VulkanCapabilities | None = None
+        self._vulkan_error = ""
+        self.vulkan_probed = False
+        self._vulkan_bridge = HardwareProbeBridge(self)
+        self._vulkan_bridge.finished.connect(self._on_vulkan_probe_finished)
+        self._vulkan_bridge.failed.connect(self._on_vulkan_probe_failed)
 
         self._translations.bind(self.setWindowTitle, lambda: self.tr("设置"))
 
@@ -391,6 +410,8 @@ class SettingsDialog(QDialog):
         self.tool_pages: dict[str, QWidget] = {}
         self.tool_items: dict[str, QTreeWidgetItem] = {}
         self.tool_status_labels: dict[str, QLabel] = {}
+        self.vulkan_status_labels: dict[str, QLabel] = {}
+        self.vulkan_probe_buttons: dict[str, QPushButton] = {}
 
         for group_label, keys in _TOOL_GROUPS:
             group = QTreeWidgetItem((self._tool_group_label(group_label), ""))
@@ -574,6 +595,27 @@ class SettingsDialog(QDialog):
             probe_header.addWidget(self.anime4kcpp_probe_button)
             probe_layout.addLayout(probe_header)
             layout.addWidget(probe_box)
+        elif key in _VULKAN_TOOLS:
+            probe_box = QGroupBox("")
+            self._translations.bind(
+                probe_box.setTitle, lambda: self.tr("Vulkan 设备探测")
+            )
+            probe_layout = QVBoxLayout(probe_box)
+            probe_header = QHBoxLayout()
+            status = QLabel("")
+            status.setObjectName("hintLabel")
+            status.setWordWrap(True)
+            button = QPushButton()
+            self._translations.bind(
+                button.setText, lambda: self.tr("重新探测")
+            )
+            button.clicked.connect(self._start_vulkan_probe)
+            probe_header.addWidget(status, 1)
+            probe_header.addWidget(button)
+            probe_layout.addLayout(probe_header)
+            layout.addWidget(probe_box)
+            self.vulkan_status_labels[key] = status
+            self.vulkan_probe_buttons[key] = button
 
         layout.addStretch(1)
         return page
@@ -588,6 +630,8 @@ class SettingsDialog(QDialog):
         key = current.data(0, Qt.ItemDataRole.UserRole)
         if isinstance(key, str) and key in self.tool_pages:
             self.tool_stack.setCurrentWidget(self.tool_pages[key])
+            if key in _VULKAN_TOOLS:
+                self._refresh_vulkan_status()
 
     def _select_tool(self, key: str) -> None:
         item = self.tool_items.get(key)
@@ -774,6 +818,8 @@ class SettingsDialog(QDialog):
             self._refresh_hardware_status()
         elif key == "anime4kcpp":
             self._refresh_anime4kcpp_status()
+        elif key in _VULKAN_TOOLS:
+            self._refresh_vulkan_status()
 
     def _current_ffmpeg(self) -> tuple[Settings, Path | None]:
         current = self.collect()
@@ -1010,6 +1056,117 @@ class SettingsDialog(QDialog):
         self._anime4kcpp_probe_running = False
         self._anime4kcpp_error = message
         self._refresh_anime4kcpp_status()
+
+    def _set_vulkan_status(self, text: str, *, enabled: bool = True) -> None:
+        for label in self.vulkan_status_labels.values():
+            label.setText(text)
+        for button in self.vulkan_probe_buttons.values():
+            button.setEnabled(enabled)
+
+    def _refresh_vulkan_status(self) -> None:
+        if not self.vulkan_status_labels:
+            return
+        if self._vulkan_probe_running:
+            self._set_vulkan_status(
+                self.tr("正在探测 Vulkan 设备…"), enabled=False
+            )
+            return
+        if self._vulkan_error:
+            self._set_vulkan_status(
+                self.tr("探测失败：{}").format(self._vulkan_error)
+            )
+            return
+
+        snapshot = self._vulkan_result
+        if snapshot is None:
+            snapshot = vulkan.capabilities()
+        if snapshot is None:
+            self._set_vulkan_status(
+                self.tr("尚未探测；点击「重新探测」检查 Vulkan 设备。")
+            )
+            return
+        if snapshot.disabled:
+            self._set_vulkan_status(
+                self.tr("Vulkan 探测已被禁用"), enabled=False
+            )
+            return
+        if snapshot.error:
+            self._set_vulkan_status(
+                self.tr("探测失败：{}").format(snapshot.error)
+            )
+            return
+
+        source = self.tr("已缓存") if snapshot.from_cache else self.tr("已探测")
+        if snapshot.probed_at:
+            timestamp = format_timestamp(snapshot.probed_at, "yyyy-MM-dd HH:mm")
+            if timestamp:
+                source += f"（{timestamp}）"
+        if not snapshot.devices:
+            missing = self.tr("未检测到 Vulkan 设备")
+            self._set_vulkan_status(f"{source}\n{missing}")
+            return
+
+        kind_labels = {
+            0: self.tr("其他"),
+            1: self.tr("核显"),
+            2: self.tr("独显"),
+            3: self.tr("虚拟"),
+            4: self.tr("软件渲染"),
+        }
+        lines: list[str] = []
+        has_software = False
+        for device in snapshot.devices:
+            metadata = [kind_labels.get(device.kind, self.tr("其他"))]
+            if device.memory_mb > 0:
+                metadata.append(f"{device.memory_mb} MB")
+            lines.append(f"{device.describe()} ({', '.join(metadata)})")
+            has_software = has_software or device.kind == 4
+        if has_software:
+            lines.append(
+                self.tr("软件渲染设备不会出现在节点的设备选项中。")
+            )
+        self._set_vulkan_status(f"{source}\n" + "\n".join(lines))
+
+    def _start_vulkan_probe(self) -> None:
+        if self._vulkan_probe_running:
+            return
+        self._vulkan_probe_running = True
+        self._vulkan_error = ""
+        self._vulkan_result = None
+        self._refresh_vulkan_status()
+        bridge = self._vulkan_bridge
+
+        def work() -> None:
+            try:
+                capabilities = vulkan.probe_capabilities(force=True)
+            except (OSError, RuntimeError) as exc:
+                try:
+                    bridge.failed.emit(str(exc) or type(exc).__name__)
+                except RuntimeError:
+                    pass
+                return
+            try:
+                bridge.finished.emit(capabilities)
+            except RuntimeError:
+                pass
+
+        threading.Thread(
+            target=work,
+            name="frame2x-settings-vulkan-probe",
+            daemon=True,
+        ).start()
+
+    def _on_vulkan_probe_finished(self, capabilities) -> None:
+        self._vulkan_probe_running = False
+        self._vulkan_result = capabilities
+        self._vulkan_error = ""
+        self.vulkan_probed = True
+        self._refresh_vulkan_status()
+
+    def _on_vulkan_probe_failed(self, message: str) -> None:
+        self._vulkan_probe_running = False
+        self._vulkan_error = message
+        self._refresh_vulkan_status()
 
     def _source_label(self, source: str) -> str:
         return {

@@ -304,6 +304,8 @@ MESSAGES: dict[str, str] = {
     "Vulkan 探测进程没有返回结果，GPU 选项只提供“自动”和“CPU”": "The Vulkan probe returned no result; GPU choices are limited to \"Automatic\" and \"CPU\"",
     "Vulkan 探测已被禁用，GPU 选项只提供“自动”和“CPU”": "Vulkan probing is disabled; GPU choices are limited to \"Automatic\" and \"CPU\"",
     "未检测到 Vulkan 设备，GPU 选项只提供“自动”和“CPU”": "No Vulkan device detected; GPU choices are limited to \"Automatic\" and \"CPU\"",
+    "Vulkan 探测未完成": "The Vulkan probe did not finish",
+    "Vulkan 探测失败：{}": "Vulkan probe failed: {}",
     "自动": "Automatic",
     "无法打开日志文件: {}": "Cannot open log file: {}",
     "无法写入崩溃报告": "Cannot write crash report",
