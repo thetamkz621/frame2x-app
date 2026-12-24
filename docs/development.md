@@ -86,7 +86,7 @@ packaging/          PyInstaller spec、入口脚本与桌面文件
 presets/            内置节点组预设
 tests/              单元、节点、GUI offscreen 与端到端测试
 docs/               使用、工具、架构、开发、本地化与插件文档
-licenses/           Qt、Python 与 PyInstaller 许可证正文
+licenses/           第三方许可证、FFmpeg attribution 与 OpenSSL 文本
 ```
 
 ## 5. 新增节点

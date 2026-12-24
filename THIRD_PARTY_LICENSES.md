@@ -27,9 +27,23 @@
 - 项目主页：https://pyinstaller.org/
 - 许可证正文：[COPYING](licenses/PyInstaller/COPYING.txt)
 
+### Qt 插件依赖的第三方组件
+
+- libjpeg-turbo (IJG + BSD-3-Clause):
+  * [LICENSE](licenses/libjpeg-turbo/LICENSE.txt)
+  * [IJG](licenses/libjpeg-turbo/IJG.txt)
+- libwebp (BSD-3-Clause): [LICENSE](licenses/libwebp/LICENSE.txt)
+- libtiff (libtiff License): [LICENSE](licenses/libtiff/LICENSE.txt)
+- FFmpeg 9.0.1 (LGPL-2.1-or-later 等):
+  * [attribution](licenses/FFmpeg/ffmpeg-attribution.json)
+  * [许可证目录](licenses/FFmpeg/)
+- OpenSSL 3 (Apache-2.0): [LICENSE](licenses/OpenSSL/LICENSE.txt)
+
 ## 未随发行包分发的外部工具和模型
 
-> 本发行包不包含下列可执行程序、动态库或模型权重。用户需自行准备，并遵守各自发布页的许可证和模型使用条款。
+> 本发行包不包含下列外部工具的可执行程序或模型权重。用户需自行准备外部工具，并遵守各自发布页的许可证和模型使用条款。
+
+> 以下 FFmpeg 指代 FFmpeg 可执行文件及其链接的动态库。Qt Multimedia 自带的 FFmpeg 运行库见上节。
 
 | 项目 | 许可 |
 |---|---|

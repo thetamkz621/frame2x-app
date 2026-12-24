@@ -79,6 +79,22 @@ REQUIRED_LICENSE_FILES = (
     Path("Qt") / "GPL-3.0-only.txt",
     Path("Python") / "LICENSE.txt",
     Path("PyInstaller") / "COPYING.txt",
+    Path("libjpeg-turbo") / "LICENSE.txt",
+    Path("libjpeg-turbo") / "IJG.txt",
+    Path("libwebp") / "LICENSE.txt",
+    Path("libtiff") / "LICENSE.txt",
+    Path("OpenSSL") / "LICENSE.txt",
+    Path("FFmpeg") / "ffmpeg-attribution.json",
+    Path("FFmpeg") / "LICENSE.LGPL-2.1-or-later.txt",
+    Path("FFmpeg") / "LICENSE.BSD-2-Clause.txt",
+    Path("FFmpeg") / "LICENSE.BSD-3-Clause.txt",
+    Path("FFmpeg") / "LICENSE.BSD-Source-Code.txt",
+    Path("FFmpeg") / "LICENSE.BSL-1.0.txt",
+    Path("FFmpeg") / "LICENSE.IJG.txt",
+    Path("FFmpeg") / "LICENSE.ISC.txt",
+    Path("FFmpeg") / "LICENSE.MIT.txt",
+    Path("FFmpeg") / "LICENSE.MPL-2.0.txt",
+    Path("FFmpeg") / "LICENSE.Zlib.txt",
 )
 REQUIRED_LINUX_DOCS = ("frame2x-app.desktop",)
 REQUIRED_EXECUTABLES = ("frame2x-app", "frame2x-run")

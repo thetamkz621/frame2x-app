@@ -166,11 +166,11 @@ def test_package_guard_requires_bundled_docs_tree(tmp_path):
 
 def test_package_guard_requires_license_files(tmp_path):
     bundle = _create_valid_bundle(tmp_path / "dist")
-    (bundle / "licenses" / "Qt" / "LGPL-3.0-only.txt").unlink()
+    (bundle / "licenses" / "libwebp" / "LICENSE.txt").unlink()
 
     problems = package_guard.verify_bundle(bundle)
     assert any(
-        "licenses/Qt/LGPL-3.0-only.txt" in problem for problem in problems
+        "licenses/libwebp/LICENSE.txt" in problem for problem in problems
     )
 
     shutil.rmtree(bundle / "licenses")
@@ -207,6 +207,7 @@ def test_copy_distribution_docs_satisfies_guard_with_staged_bundle(tmp_path):
     assert package_guard.verify_bundle(bundle) == []
     assert (bundle / "docs" / "tools.md").is_file()
     assert (bundle / "licenses" / "Qt" / "LGPL-3.0-only.txt").is_file()
+    assert (bundle / "licenses" / "FFmpeg" / "ffmpeg-attribution.json").is_file()
     assert not (bundle / "TOOLS_README.txt").exists()
     assert not (bundle / "THIRD_PARTY_LICENSES.txt").exists()
 
