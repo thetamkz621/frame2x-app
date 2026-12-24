@@ -26,7 +26,8 @@ from PySide6.QtWidgets import (
     QToolButton,
 )
 
-from .. import __version__, anime4kcpp, tools
+from .. import __version__, capabilities, tools
+from ..capabilities import ProbeKind
 from ..core.artifacts import cleanup_old_runs, directory_size, run_cleanup_candidates
 from ..core.cache import OutputCache
 from ..core.demo import demo_graph
@@ -63,6 +64,7 @@ from .history import HistoryDialog
 from .notices import NoticeStack, Toast
 from .preview import PreviewPanel
 from .preview_controller import PreviewController
+from .probe_runner import ProbeTaskRunner
 from .pseudo import PseudoPinManagerDialog, PseudoProvenanceDialog
 from .retranslation import TranslationBindings
 from .settings_dialog import SettingsDialog
@@ -100,15 +102,8 @@ class RunBridge(QObject):
     finished = Signal(object)
 
 
-class HardwareProbeBridge(QObject):
-    finished = Signal(object)
-    failed = Signal(str)
-
-
 class MainWindow(QMainWindow):
     crash_dialog_requested = Signal(object)
-    _hardware_probe_started = False
-    _anime4kcpp_probe_started = False
 
     def __init__(self) -> None:
         super().__init__()
@@ -187,14 +182,10 @@ class MainWindow(QMainWindow):
         self._bridge.preview_stream.connect(self._on_preview_stream)
         self._bridge.log.connect(self._on_log)
         self._bridge.finished.connect(self._on_run_finished)
-        self._hardware_bridge = HardwareProbeBridge()
-        self._hardware_bridge.finished.connect(self._on_hardware_probe_finished)
-        self._hardware_bridge.failed.connect(self._on_hardware_probe_failed)
-        self._anime4kcpp_bridge = HardwareProbeBridge()
-        self._anime4kcpp_bridge.finished.connect(self._on_anime4kcpp_probe_finished)
-        self._anime4kcpp_bridge.failed.connect(self._on_anime4kcpp_probe_failed)
-        QTimer.singleShot(250, self._start_hardware_probe)
-        QTimer.singleShot(250, self._start_anime4kcpp_probe)
+        self._probe_runner = ProbeTaskRunner(self)
+        self._probe_runner.finished.connect(self._on_probe_finished)
+        self._probe_runner.failed.connect(self._on_probe_failed)
+        QTimer.singleShot(250, self._start_startup_probes)
         clipboard = QApplication.clipboard()
         if clipboard is not None:
             clipboard.dataChanged.connect(self._update_edit_actions)
@@ -250,88 +241,37 @@ class MainWindow(QMainWindow):
             )
 
     # ----------------------------------------------------------- capabilities
-    def _start_hardware_probe(
-        self, force: bool = False, reload: bool = False
+    def _start_startup_probes(self) -> None:
+        for kind in (ProbeKind.FFMPEG, ProbeKind.ANIME4KCPP):
+            self._start_probe(kind)
+
+    def _start_probe(
+        self,
+        kind: ProbeKind,
+        *,
+        force: bool = False,
     ) -> None:
-        if force or reload:
-            MainWindow._hardware_probe_started = False
-        if tools.hardware_probe_complete():
-            self.canvas.refresh_runtime_choices()
+        node_types = capabilities.affected_node_types(kind)
+        if not force and capabilities.complete(kind):
+            self.canvas.refresh_runtime_choices(node_types)
             return
-        if MainWindow._hardware_probe_started:
+        if (
+            kind is ProbeKind.ANIME4KCPP
+            and tools.binary_path("anime4kcpp") is None
+        ):
             return
-        MainWindow._hardware_probe_started = True
-        bridge = self._hardware_bridge
+        self._probe_runner.start(kind, force=force)
 
-        def work() -> None:
-            try:
-                capabilities = tools.probe_hardware_capabilities(force=force)
-            except (OSError, RuntimeError) as exc:
-                try:
-                    bridge.failed.emit(str(exc))
-                except RuntimeError:
-                    pass
-                return
-            try:
-                bridge.finished.emit(capabilities)
-            except RuntimeError:
-                pass
+    def _on_probe_finished(self, kind: ProbeKind, _snapshot) -> None:
+        self.canvas.refresh_runtime_choices(
+            capabilities.affected_node_types(kind)
+        )
 
-        threading.Thread(
-            target=work,
-            name="frame2x-hardware-probe",
-            daemon=True,
-        ).start()
-
-    def _on_hardware_probe_finished(self, _capabilities) -> None:
-        self.canvas.refresh_runtime_choices()
-
-    def _on_hardware_probe_failed(self, message: str) -> None:
-        LOGGER.warning("hardware capability probe failed: %s", message)
-
-    def _start_anime4kcpp_probe(
-        self, force: bool = False, reload: bool = False
-    ) -> None:
-        if force or reload:
-            MainWindow._anime4kcpp_probe_started = False
-        if anime4kcpp.probe_complete():
-            self.canvas.refresh_runtime_choices(("anime4kcpp",))
-            return
-        if MainWindow._anime4kcpp_probe_started:
-            return
-        MainWindow._anime4kcpp_probe_started = True
-        bridge = self._anime4kcpp_bridge
-
-        def work() -> None:
-            # Resolve the tool in the worker: scanning search roots and PATH
-            # can be slow enough to delay GUI timers.
-            if tools.binary_path("anime4kcpp") is None:
-                return
-            try:
-                capabilities = anime4kcpp.probe_capabilities(force=force)
-            except (OSError, RuntimeError) as exc:
-                try:
-                    bridge.failed.emit(str(exc) or type(exc).__name__)
-                except RuntimeError:
-                    pass
-                return
-            try:
-                bridge.finished.emit(capabilities)
-            except RuntimeError:
-                pass
-
-        threading.Thread(
-            target=work,
-            name="frame2x-anime4kcpp-probe",
-            daemon=True,
-        ).start()
-
-    def _on_anime4kcpp_probe_finished(self, _capabilities) -> None:
-        self.canvas.refresh_runtime_choices(("anime4kcpp",))
-
-    def _on_anime4kcpp_probe_failed(self, message: str) -> None:
-        LOGGER.warning("Anime4KCPP capability probe failed: %s", message)
-        self.canvas.refresh_runtime_choices(("anime4kcpp",))
+    def _on_probe_failed(self, kind: ProbeKind, message: str) -> None:
+        LOGGER.warning("%s capability probe failed: %s", kind.value, message)
+        self.canvas.refresh_runtime_choices(
+            capabilities.affected_node_types(kind)
+        )
 
     # ------------------------------------------------------------------ window
     def _bind_screen(self, screen) -> None:
@@ -1983,16 +1923,19 @@ class MainWindow(QMainWindow):
             self.settings_store, self.settings, self.workspace, self
         )
         accepted = bool(dialog.exec())
-        if dialog.vulkan_probed:
-            self.canvas.refresh_runtime_choices()
+        if ProbeKind.VULKAN in dialog.probed_kinds:
+            self.canvas.refresh_runtime_choices(
+                capabilities.affected_node_types(ProbeKind.VULKAN)
+            )
         if not dialog.saved:
             return
         old_workspace = self.workspace
         self.settings = dialog.settings
         tools.clear_tool_cache()
+        capabilities.clear_memory(ProbeKind.ANIME4KCPP)
         self._refresh_environment()
-        self._start_hardware_probe(reload=True)
-        self._start_anime4kcpp_probe(reload=True)
+        self._start_probe(ProbeKind.FFMPEG)
+        self._start_probe(ProbeKind.ANIME4KCPP)
 
         selected = workspace_path(self.settings, self.settings_store.path.parent)
         effective = selected if selected is not None else default_workspace()

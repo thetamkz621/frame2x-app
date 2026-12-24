@@ -8,7 +8,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from frame2x import anime4kcpp, nodes, tools  # noqa: F401 - registers nodes
+from frame2x import anime4kcpp, capabilities, nodes, tools  # noqa: F401 - registers nodes
+from frame2x.capabilities import ProbeKind
 from frame2x.core import cache as cache_module
 from frame2x.core.cache import fingerprint
 from frame2x.core.data import FrameSequence, ImageItem, ImageSet
@@ -16,6 +17,14 @@ from frame2x.core.executor import ExecutionContext, ExecutionError, ProcessResul
 from frame2x.core.registry import REGISTRY
 from frame2x.core.settings import Settings, ToolSettings
 from frame2x.nodes import anime4kcpp as anime4kcpp_node
+
+
+@pytest.fixture(autouse=True)
+def reset_anime4kcpp_probe():
+    anime4kcpp.clear_probe_cache()
+    yield
+    anime4kcpp.clear_probe_cache()
+
 
 PROBE_OUTPUT = """Anime4KCPP CLI:
   core version: v3.2.0 (generic sse opencl cuda)
@@ -225,12 +234,12 @@ def test_capabilities_persist_and_reuse_cache_across_memory_reset(
     assert cache_path.is_file()
 
     binary.write_bytes(b"replacement binary")
-    tools.clear_tool_cache()
+    capabilities.clear_memory(ProbeKind.ANIME4KCPP)
     fresh = anime4kcpp.probe_capabilities(binary)
     assert fresh.from_cache is False
     assert len(calls) == 2
 
-    tools.clear_tool_cache()
+    capabilities.clear_memory(ProbeKind.ANIME4KCPP)
     cached = anime4kcpp.probe_capabilities(binary)
     assert len(calls) == 2
     assert cached.from_cache is True
@@ -244,7 +253,7 @@ def test_capabilities_persist_and_reuse_cache_across_memory_reset(
 
     anime4kcpp.clear_capabilities_cache()
     assert not cache_path.exists()
-    tools.clear_tool_cache()
+    capabilities.clear_memory(ProbeKind.ANIME4KCPP)
     anime4kcpp.probe_capabilities(binary)
     assert len(calls) == 4
 
@@ -294,7 +303,7 @@ def test_current_capabilities_reads_disk_cache_without_running_subprocess(
 
     anime4kcpp.probe_capabilities(binary)
     assert len(calls) == 1
-    tools.clear_tool_cache()
+    capabilities.clear_memory(ProbeKind.ANIME4KCPP)
     assert not anime4kcpp.probe_complete()
 
     cached = anime4kcpp.current_capabilities()

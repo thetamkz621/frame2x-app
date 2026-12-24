@@ -13,13 +13,18 @@ def isolate_settings(tmp_path, monkeypatch):
     monkeypatch.setenv("FRAME2X_LOG_DIR", str(tmp_path / "logs"))
     monkeypatch.setenv("FRAME2X_I18N_DIR", str(tmp_path / "i18n"))
     monkeypatch.setenv("FRAME2X_WORKSPACE", str(tmp_path / "workspace"))
-    from frame2x import tools
+    from frame2x import capabilities, tools
+    from frame2x.capabilities import PROBE_KINDS
     from frame2x.core.i18n import set_language
 
     tools.clear_tool_cache()
+    for kind in PROBE_KINDS:
+        capabilities.clear_memory(kind)
     # Most tests assert the Chinese source messages. Keep that state
     # deterministic; language-specific tests set their target explicitly.
     set_language("zh_CN")
     yield
     tools.clear_tool_cache()
+    for kind in PROBE_KINDS:
+        capabilities.clear_memory(kind)
     set_language("zh_CN")

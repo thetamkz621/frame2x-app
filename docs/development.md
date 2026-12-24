@@ -85,7 +85,8 @@ src/frame2x/
 ├─app.py            GUI 入口
 ├─cli.py            无界面入口
 ├─paths.py          用户数据、设置、日志与翻译缓存路径
-├─tools.py          外部程序、模型目录与能力探测
+├─capabilities.py   统一能力探测入口与节点刷新范围
+├─tools.py          外部程序、模型目录与 FFmpeg 能力探测
 ├─vulkan.py         Vulkan 设备枚举
 ├─anime4kcpp.py     Anime4KCPP 能力探测与选项
 └─i18n_pseudo.py    伪本地化辅助

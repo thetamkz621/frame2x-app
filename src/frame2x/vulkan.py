@@ -19,13 +19,18 @@ import os
 import struct
 import subprocess
 import sys
-import threading
 import time
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
 from .core.i18n import tr
+from .core.probe_runtime import (
+    ProbeIncompleteError,
+    ProbeState,
+    read_probe_cache,
+    write_probe_cache,
+)
 from .core.settings import SettingsStore
 from .paths import is_frozen
 
@@ -58,12 +63,6 @@ _CAPABILITIES_CACHE_FILENAME = "vulkan-devices.json"
 _CAPABILITIES_CACHE_FORMAT = "frame2x.vulkan-devices"
 _CAPABILITIES_CACHE_VERSION = 1
 _CAPABILITIES_PROBE_VERSION = 1
-
-_PROBE_LOCK = threading.Lock()
-_PROBE_RUNNING = False
-_PROBE_DONE = threading.Event()
-_PROBED = False
-_SNAPSHOT: VulkanCapabilities | None = None
 
 _DEVICE_KINDS = {
     0: "其他",
@@ -106,6 +105,9 @@ class VulkanCapabilities:
     from_cache: bool = False
     disabled: bool = False
     error: str = ""
+
+
+_PROBE: ProbeState[VulkanCapabilities] = ProbeState()
 
 
 class _VkApplicationInfo(ctypes.Structure):
@@ -464,17 +466,11 @@ def capabilities_cache_path() -> Path:
 
 def clear_probe_cache() -> None:
     """Reset only the in-process Vulkan capability snapshot."""
-    global _PROBED, _PROBE_RUNNING, _SNAPSHOT
-    with _PROBE_LOCK:
-        _PROBED = False
-        _PROBE_RUNNING = False
-        _SNAPSHOT = None
-        _PROBE_DONE.clear()
+    _PROBE.clear()
 
 
 def clear_capabilities_cache() -> None:
-    """Remove the persistent and in-process Vulkan probe results."""
-    clear_probe_cache()
+    """Remove the persistent Vulkan probe result."""
     try:
         capabilities_cache_path().unlink()
     except OSError:
@@ -482,17 +478,13 @@ def clear_capabilities_cache() -> None:
 
 
 def _read_capabilities_cache() -> VulkanCapabilities | None:
-    try:
-        payload = json.loads(capabilities_cache_path().read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    if (
-        not isinstance(payload, dict)
-        or payload.get("format") != _CAPABILITIES_CACHE_FORMAT
-        or payload.get("version") != _CAPABILITIES_CACHE_VERSION
-        or payload.get("probe_version") != _CAPABILITIES_PROBE_VERSION
-        or not isinstance(payload.get("devices"), list)
-    ):
+    payload = read_probe_cache(
+        capabilities_cache_path(),
+        format_name=_CAPABILITIES_CACHE_FORMAT,
+        cache_version=_CAPABILITIES_CACHE_VERSION,
+        probe_version=_CAPABILITIES_PROBE_VERSION,
+    )
+    if payload is None or not isinstance(payload.get("devices"), list):
         return None
     raw_devices = payload["devices"]
     devices = _payload_to_devices(raw_devices)
@@ -512,41 +504,26 @@ def _read_capabilities_cache() -> VulkanCapabilities | None:
 
 
 def _write_capabilities_cache(capabilities: VulkanCapabilities) -> None:
-    payload = {
-        "format": _CAPABILITIES_CACHE_FORMAT,
-        "version": _CAPABILITIES_CACHE_VERSION,
-        "probe_version": _CAPABILITIES_PROBE_VERSION,
-        "probed_at": capabilities.probed_at,
-        "devices": [
-            [
-                device.index,
-                device.name,
-                device.kind,
-                device.vendor_id,
-                device.device_id,
-                device.memory_mb,
-            ]
-            for device in capabilities.devices
-        ],
-    }
-    path = capabilities_cache_path()
-    temporary = path.with_name(
-        f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp"
+    write_probe_cache(
+        capabilities_cache_path(),
+        format_name=_CAPABILITIES_CACHE_FORMAT,
+        cache_version=_CAPABILITIES_CACHE_VERSION,
+        probe_version=_CAPABILITIES_PROBE_VERSION,
+        fields={
+            "probed_at": capabilities.probed_at,
+            "devices": [
+                [
+                    device.index,
+                    device.name,
+                    device.kind,
+                    device.vendor_id,
+                    device.device_id,
+                    device.memory_mb,
+                ]
+                for device in capabilities.devices
+            ],
+        },
     )
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        temporary.write_text(
-            json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
-            encoding="utf-8",
-        )
-        os.replace(temporary, path)
-    except OSError:
-        pass
-    finally:
-        try:
-            temporary.unlink()
-        except OSError:
-            pass
 
 
 def _disabled_snapshot(*, log: bool) -> VulkanCapabilities:
@@ -559,17 +536,15 @@ def _disabled_snapshot(*, log: bool) -> VulkanCapabilities:
 
 def capabilities() -> VulkanCapabilities | None:
     """Return the current snapshot without starting a probe."""
-    global _PROBED, _SNAPSHOT
     if _probe_disabled():
         return _disabled_snapshot(log=False)
-    with _PROBE_LOCK:
-        if _PROBED:
-            return _SNAPSHOT
-        cached = _read_capabilities_cache()
-        if cached is not None:
-            _PROBED = True
-            _SNAPSHOT = cached
-        return cached
+    snapshot = _PROBE.snapshot()
+    if snapshot is not None:
+        return snapshot
+    cached = _read_capabilities_cache()
+    if cached is not None:
+        _PROBE.restore(cached)
+    return cached
 
 
 def _run_probe_capabilities() -> VulkanCapabilities:
@@ -584,6 +559,19 @@ def _run_probe_capabilities() -> VulkanCapabilities:
     return VulkanCapabilities(devices=devices, probed_at=time.time())
 
 
+def _run_and_cache_capabilities() -> VulkanCapabilities:
+    try:
+        capabilities_value = _run_probe_capabilities()
+    except Exception as exc:  # noqa: BLE001 - keep node choices usable
+        return VulkanCapabilities(
+            probed_at=time.time(),
+            error=tr("Vulkan 探测失败：{}", exc),
+        )
+    if not capabilities_value.error and not capabilities_value.disabled:
+        _write_capabilities_cache(capabilities_value)
+    return capabilities_value
+
+
 def probe_capabilities(*, force: bool = False) -> VulkanCapabilities:
     """Return cached devices or run one probe in a child process.
 
@@ -591,62 +579,24 @@ def probe_capabilities(*, force: bool = False) -> VulkanCapabilities:
     failed forced probe is retained in memory for display but does not replace
     the last successful on-disk result.
     """
-    global _PROBED, _PROBE_RUNNING, _SNAPSHOT
     if _probe_disabled():
         return _disabled_snapshot(log=True)
-
-    with _PROBE_LOCK:
-        if _PROBE_RUNNING:
-            owner = False
-        else:
-            owner = True
-            if force:
-                _PROBED = False
-                _SNAPSHOT = None
-            elif _PROBED and _SNAPSHOT is not None:
-                return _SNAPSHOT
-            if not force:
-                cached = _read_capabilities_cache()
-                if cached is not None:
-                    _PROBED = True
-                    _SNAPSHOT = cached
-                    return cached
-            _PROBE_RUNNING = True
-            _PROBE_DONE.clear()
-
-    if not owner:
-        _PROBE_DONE.wait(timeout=_probe_timeout() + 5.0)
-        with _PROBE_LOCK:
-            if _PROBED and _SNAPSHOT is not None:
-                return _SNAPSHOT
-        cached = _read_capabilities_cache()
-        if cached is not None:
-            return cached
+    try:
+        return _PROBE.run(
+            _run_and_cache_capabilities,
+            force=force,
+            cached=_read_capabilities_cache,
+            wait_timeout=_probe_timeout() + 5.0,
+        )
+    except ProbeIncompleteError:
         return VulkanCapabilities(
             probed_at=time.time(),
             error=tr("Vulkan 探测未完成"),
         )
 
-    capabilities_value = VulkanCapabilities(
-        probed_at=time.time(),
-        error=tr("Vulkan 探测失败：{}", "unknown error"),
-    )
-    try:
-        capabilities_value = _run_probe_capabilities()
-        if not capabilities_value.error and not capabilities_value.disabled:
-            _write_capabilities_cache(capabilities_value)
-    except Exception as exc:  # noqa: BLE001 - keep node choices usable
-        capabilities_value = VulkanCapabilities(
-            probed_at=time.time(),
-            error=tr("Vulkan 探测失败：{}", exc),
-        )
-    finally:
-        with _PROBE_LOCK:
-            _SNAPSHOT = capabilities_value
-            _PROBED = True
-            _PROBE_RUNNING = False
-            _PROBE_DONE.set()
-    return capabilities_value
+
+def probe_complete() -> bool:
+    return _PROBE.complete()
 
 
 def list_vulkan_devices() -> tuple[VulkanDevice, ...]:

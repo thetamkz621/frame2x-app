@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-import threading
 from collections.abc import Callable
 from pathlib import Path
 
-from PySide6.QtCore import QObject, Qt, Signal
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QFontMetrics, QValidator
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -31,6 +30,8 @@ from PySide6.QtWidgets import (
 )
 
 from .. import __version__, anime4kcpp, tools, vulkan
+from .. import capabilities as probe_api
+from ..capabilities import ProbeKind
 from ..core.settings import (
     DEFAULT_CACHE_LIMIT_BYTES,
     DEFAULT_CPU_WORKERS,
@@ -47,6 +48,7 @@ from ..paths import app_root, default_workspace_root, user_data_root
 from .elided_label import ElidedLabel
 from .formatting import format_timestamp
 from .layout import fit_dialog_to_screen
+from .probe_runner import ProbeTaskRunner
 from .retranslation import TranslationBindings
 from .translations import (
     LANGUAGES,
@@ -100,11 +102,6 @@ _VULKAN_TOOLS = {
     "dain",
     "ifrnet",
 }
-
-
-class HardwareProbeBridge(QObject):
-    finished = Signal(object)
-    failed = Signal(str)
 
 
 class DefaultSpinBox(QSpinBox):
@@ -163,27 +160,18 @@ class SettingsDialog(QDialog):
         self._original = settings
         self.current_workspace = current_workspace
         self.saved = False
-        self._hardware_probe_running = False
+        self._probe_runner = ProbeTaskRunner(self)
+        self._probe_runner.finished.connect(self._on_probe_finished)
+        self._probe_runner.failed.connect(self._on_probe_failed)
+        self.probed_kinds: set[ProbeKind] = set()
         self._hardware_probe_path: Path | None = None
         self._hardware_result: tools.HardwareCapabilities | None = None
         self._hardware_error = ""
-        self._hardware_bridge = HardwareProbeBridge(self)
-        self._hardware_bridge.finished.connect(self._on_hardware_probe_finished)
-        self._hardware_bridge.failed.connect(self._on_hardware_probe_failed)
-        self._anime4kcpp_probe_running = False
         self._anime4kcpp_probe_path: Path | None = None
         self._anime4kcpp_result: anime4kcpp.Anime4KCPPCapabilities | None = None
         self._anime4kcpp_error = ""
-        self._anime4kcpp_bridge = HardwareProbeBridge(self)
-        self._anime4kcpp_bridge.finished.connect(self._on_anime4kcpp_probe_finished)
-        self._anime4kcpp_bridge.failed.connect(self._on_anime4kcpp_probe_failed)
-        self._vulkan_probe_running = False
         self._vulkan_result: vulkan.VulkanCapabilities | None = None
         self._vulkan_error = ""
-        self.vulkan_probed = False
-        self._vulkan_bridge = HardwareProbeBridge(self)
-        self._vulkan_bridge.finished.connect(self._on_vulkan_probe_finished)
-        self._vulkan_bridge.failed.connect(self._on_vulkan_probe_failed)
 
         self._translations.bind(self.setWindowTitle, lambda: self.tr("设置"))
 
@@ -834,17 +822,17 @@ class SettingsDialog(QDialog):
             and self._hardware_result.ffmpeg_path == ffmpeg
         ):
             return self._hardware_result
-        snapshot = tools.hardware_capabilities()
-        if snapshot.ffmpeg_path == ffmpeg:
+        snapshot = probe_api.snapshot(ProbeKind.FFMPEG)
+        if snapshot is not None and snapshot.ffmpeg_path == ffmpeg:
             return snapshot
-        return tools.load_hardware_capabilities_for(
-            settings, self.store.path.parent
+        return probe_api.cached_candidate(
+            ProbeKind.FFMPEG, settings, self.store.path.parent
         )
 
     def _refresh_hardware_status(self) -> None:
         if not hasattr(self, "hardware_status_label"):
             return
-        if self._hardware_probe_running:
+        if self._probe_runner.running(ProbeKind.FFMPEG):
             self.hardware_status_label.setText(
                 self.tr("正在探测 FFmpeg 编码器…")
             )
@@ -918,49 +906,21 @@ class SettingsDialog(QDialog):
         self.hardware_status_label.setText(f"{source}\n{result_text}")
 
     def _start_hardware_probe(self) -> None:
-        if self._hardware_probe_running:
+        if self._probe_runner.running(ProbeKind.FFMPEG):
             return
         settings, ffmpeg = self._current_ffmpeg()
         if ffmpeg is None:
             self._refresh_hardware_status()
             return
-        base = self.store.path.parent
-        self._hardware_probe_running = True
         self._hardware_probe_path = ffmpeg
         self._hardware_error = ""
         self._hardware_result = None
-        self._refresh_hardware_status()
-        bridge = self._hardware_bridge
-
-        def work() -> None:
-            try:
-                capabilities = tools.probe_hardware_capabilities_for(settings, base)
-            except (OSError, RuntimeError) as exc:
-                try:
-                    bridge.failed.emit(str(exc) or type(exc).__name__)
-                except RuntimeError:
-                    pass
-                return
-            try:
-                bridge.finished.emit(capabilities)
-            except RuntimeError:
-                pass
-
-        threading.Thread(
-            target=work,
-            name="frame2x-settings-hardware-probe",
-            daemon=True,
-        ).start()
-
-    def _on_hardware_probe_finished(self, capabilities) -> None:
-        self._hardware_probe_running = False
-        self._hardware_result = capabilities
-        self._hardware_error = ""
-        self._refresh_hardware_status()
-
-    def _on_hardware_probe_failed(self, message: str) -> None:
-        self._hardware_probe_running = False
-        self._hardware_error = message
+        if not self._probe_runner.start(
+            ProbeKind.FFMPEG,
+            settings=settings,
+            base=self.store.path.parent,
+        ):
+            return
         self._refresh_hardware_status()
 
     def _current_anime4kcpp(self) -> tuple[Settings, Path | None]:
@@ -973,15 +933,17 @@ class SettingsDialog(QDialog):
     ) -> anime4kcpp.Anime4KCPPCapabilities | None:
         if self._anime4kcpp_result is not None and self._anime4kcpp_result.binary_path == binary:
             return self._anime4kcpp_result
-        snapshot = anime4kcpp.capabilities()
+        snapshot = probe_api.snapshot(ProbeKind.ANIME4KCPP)
         if snapshot is not None and snapshot.binary_path == binary:
             return snapshot
-        return anime4kcpp.load_capabilities_for(settings, self.store.path.parent)
+        return probe_api.cached_candidate(
+            ProbeKind.ANIME4KCPP, settings, self.store.path.parent
+        )
 
     def _refresh_anime4kcpp_status(self) -> None:
         if not hasattr(self, "anime4kcpp_status_label"):
             return
-        if self._anime4kcpp_probe_running:
+        if self._probe_runner.running(ProbeKind.ANIME4KCPP):
             self.anime4kcpp_status_label.setText(
                 self.tr("正在探测 Anime4KCPP 后端与设备…")
             )
@@ -1035,49 +997,21 @@ class SettingsDialog(QDialog):
         self.anime4kcpp_status_label.setText(f"{source}\n" + "\n".join(details))
 
     def _start_anime4kcpp_probe(self) -> None:
-        if self._anime4kcpp_probe_running:
+        if self._probe_runner.running(ProbeKind.ANIME4KCPP):
             return
         settings, binary = self._current_anime4kcpp()
         if binary is None:
             self._refresh_anime4kcpp_status()
             return
-        base = self.store.path.parent
-        self._anime4kcpp_probe_running = True
         self._anime4kcpp_probe_path = binary
         self._anime4kcpp_error = ""
         self._anime4kcpp_result = None
-        self._refresh_anime4kcpp_status()
-        bridge = self._anime4kcpp_bridge
-
-        def work() -> None:
-            try:
-                capabilities = anime4kcpp.probe_capabilities_for(settings, base)
-            except (OSError, RuntimeError) as exc:
-                try:
-                    bridge.failed.emit(str(exc) or type(exc).__name__)
-                except RuntimeError:
-                    pass
-                return
-            try:
-                bridge.finished.emit(capabilities)
-            except RuntimeError:
-                pass
-
-        threading.Thread(
-            target=work,
-            name="frame2x-settings-anime4kcpp-probe",
-            daemon=True,
-        ).start()
-
-    def _on_anime4kcpp_probe_finished(self, capabilities) -> None:
-        self._anime4kcpp_probe_running = False
-        self._anime4kcpp_result = capabilities
-        self._anime4kcpp_error = ""
-        self._refresh_anime4kcpp_status()
-
-    def _on_anime4kcpp_probe_failed(self, message: str) -> None:
-        self._anime4kcpp_probe_running = False
-        self._anime4kcpp_error = message
+        if not self._probe_runner.start(
+            ProbeKind.ANIME4KCPP,
+            settings=settings,
+            base=self.store.path.parent,
+        ):
+            return
         self._refresh_anime4kcpp_status()
 
     def _set_vulkan_status(self, text: str, *, enabled: bool = True) -> None:
@@ -1089,7 +1023,7 @@ class SettingsDialog(QDialog):
     def _refresh_vulkan_status(self) -> None:
         if not self.vulkan_status_labels:
             return
-        if self._vulkan_probe_running:
+        if self._probe_runner.running(ProbeKind.VULKAN):
             self._set_vulkan_status(
                 self.tr("正在探测 Vulkan 设备…"), enabled=False
             )
@@ -1102,7 +1036,7 @@ class SettingsDialog(QDialog):
 
         snapshot = self._vulkan_result
         if snapshot is None:
-            snapshot = vulkan.capabilities()
+            snapshot = probe_api.snapshot(ProbeKind.VULKAN)
         if snapshot is None:
             self._set_vulkan_status(
                 self.tr("尚未探测；点击「重新探测」检查 Vulkan 设备。")
@@ -1151,45 +1085,39 @@ class SettingsDialog(QDialog):
         self._set_vulkan_status(f"{source}\n" + "\n".join(lines))
 
     def _start_vulkan_probe(self) -> None:
-        if self._vulkan_probe_running:
+        if self._probe_runner.running(ProbeKind.VULKAN):
             return
-        self._vulkan_probe_running = True
         self._vulkan_error = ""
         self._vulkan_result = None
-        self._refresh_vulkan_status()
-        bridge = self._vulkan_bridge
-
-        def work() -> None:
-            try:
-                capabilities = vulkan.probe_capabilities(force=True)
-            except (OSError, RuntimeError) as exc:
-                try:
-                    bridge.failed.emit(str(exc) or type(exc).__name__)
-                except RuntimeError:
-                    pass
-                return
-            try:
-                bridge.finished.emit(capabilities)
-            except RuntimeError:
-                pass
-
-        threading.Thread(
-            target=work,
-            name="frame2x-settings-vulkan-probe",
-            daemon=True,
-        ).start()
-
-    def _on_vulkan_probe_finished(self, capabilities) -> None:
-        self._vulkan_probe_running = False
-        self._vulkan_result = capabilities
-        self._vulkan_error = ""
-        self.vulkan_probed = True
+        if not self._probe_runner.start(ProbeKind.VULKAN, force=True):
+            return
         self._refresh_vulkan_status()
 
-    def _on_vulkan_probe_failed(self, message: str) -> None:
-        self._vulkan_probe_running = False
-        self._vulkan_error = message
-        self._refresh_vulkan_status()
+    def _on_probe_finished(self, kind: ProbeKind, snapshot) -> None:
+        self.probed_kinds.add(kind)
+        if kind is ProbeKind.FFMPEG:
+            self._hardware_result = snapshot
+            self._hardware_error = ""
+            self._refresh_hardware_status()
+        elif kind is ProbeKind.ANIME4KCPP:
+            self._anime4kcpp_result = snapshot
+            self._anime4kcpp_error = ""
+            self._refresh_anime4kcpp_status()
+        else:
+            self._vulkan_result = snapshot
+            self._vulkan_error = ""
+            self._refresh_vulkan_status()
+
+    def _on_probe_failed(self, kind: ProbeKind, message: str) -> None:
+        if kind is ProbeKind.FFMPEG:
+            self._hardware_error = message
+            self._refresh_hardware_status()
+        elif kind is ProbeKind.ANIME4KCPP:
+            self._anime4kcpp_error = message
+            self._refresh_anime4kcpp_status()
+        else:
+            self._vulkan_error = message
+            self._refresh_vulkan_status()
 
     def _source_label(self, source: str) -> str:
         return {

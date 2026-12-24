@@ -25,13 +25,18 @@ import os
 import re
 import shutil
 import subprocess
-import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
 
 from .core.executor import ExecutionError
 from .core.i18n import tr
+from .core.probe_runtime import (
+    ProbeIncompleteError,
+    ProbeState,
+    read_probe_cache,
+    write_probe_cache,
+)
 from .core.settings import Settings, SettingsError, SettingsStore
 from .paths import app_root, user_data_root
 
@@ -140,17 +145,6 @@ _HARDWARE_ENCODERS: dict[str, tuple[str, str, tuple[str, ...]]] = {
     "hevc_amf": ("amd", "hevc", ("yuv420p", "p010le")),
     "av1_amf": ("amd", "av1", ("yuv420p", "p010le")),
 }
-_HARDWARE_PROBE_LOCK = threading.Lock()
-_HARDWARE_PROBE_DONE = threading.Event()
-_HARDWARE_PROBE_RUNNING = False
-_HARDWARE_PROBED = False
-_HARDWARE_ENCODER_FORMATS: dict[str, frozenset[str]] = {}
-_HARDWARE_SOFTWARE_ENCODERS: frozenset[str] | None = None
-_HARDWARE_AUDIO_ENCODERS: frozenset[str] | None = None
-_HARDWARE_FFMPEG_PATH: Path | None = None
-_HARDWARE_PROBED_AT = 0.0
-_HARDWARE_FROM_CACHE = False
-
 _HARDWARE_CACHE_FILENAME = "ffmpeg-hardware.json"
 _HARDWARE_CACHE_FORMAT = "frame2x.ffmpeg-hardware"
 _HARDWARE_CACHE_VERSION = 2
@@ -193,6 +187,9 @@ class HardwareCapabilities:
     from_cache: bool = False
     software_video_encoders: frozenset[str] | None = None
     audio_encoders: frozenset[str] | None = None
+
+
+_FFMPEG_PROBE: ProbeState[HardwareCapabilities] = ProbeState()
 
 
 @dataclass(frozen=True)
@@ -442,30 +439,12 @@ def require_binary(key: str, label: str) -> Path:
 
 def clear_tool_cache() -> None:
     global _SETTINGS, _SETTINGS_PATH, _SETTINGS_ERROR
-    global _HARDWARE_PROBED, _HARDWARE_PROBE_RUNNING
-    global _HARDWARE_FFMPEG_PATH, _HARDWARE_PROBED_AT, _HARDWARE_FROM_CACHE
-    global _HARDWARE_SOFTWARE_ENCODERS, _HARDWARE_AUDIO_ENCODERS
     _CACHE.clear()
     _WHICH_CACHE.clear()
     _SETTINGS = None
     _SETTINGS_PATH = None
     _SETTINGS_ERROR = ""
-    with _HARDWARE_PROBE_LOCK:
-        _HARDWARE_PROBED = False
-        _HARDWARE_PROBE_RUNNING = False
-        _HARDWARE_PROBE_DONE.clear()
-        _HARDWARE_ENCODER_FORMATS.clear()
-        _HARDWARE_SOFTWARE_ENCODERS = None
-        _HARDWARE_AUDIO_ENCODERS = None
-        _HARDWARE_FFMPEG_PATH = None
-        _HARDWARE_PROBED_AT = 0.0
-        _HARDWARE_FROM_CACHE = False
-    try:
-        from . import anime4kcpp
-    except ImportError:
-        pass
-    else:
-        anime4kcpp.clear_probe_cache()
+    _FFMPEG_PROBE.clear()
 
 
 def _is_model_dir(path: Path) -> bool:
@@ -873,17 +852,13 @@ def _read_hardware_probe_cache(ffmpeg: Path | None) -> HardwareCapabilities | No
     identity = _ffmpeg_cache_identity(ffmpeg)
     if identity is None:
         return None
-    try:
-        payload = json.loads(hardware_probe_cache_path().read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    if (
-        not isinstance(payload, dict)
-        or payload.get("format") != _HARDWARE_CACHE_FORMAT
-        or payload.get("version") != _HARDWARE_CACHE_VERSION
-        or payload.get("probe_version") != _HARDWARE_PROBE_VERSION
-        or payload.get("ffmpeg") != identity
-    ):
+    payload = read_probe_cache(
+        hardware_probe_cache_path(),
+        format_name=_HARDWARE_CACHE_FORMAT,
+        cache_version=_HARDWARE_CACHE_VERSION,
+        probe_version=_HARDWARE_PROBE_VERSION,
+    )
+    if payload is None or payload.get("ffmpeg") != identity:
         return None
 
     raw_encoders = payload.get("encoders")
@@ -931,38 +906,25 @@ def _write_hardware_probe_cache(capabilities: HardwareCapabilities) -> None:
         or capabilities.audio_encoders is None
     ):
         return
-    payload = {
-        "format": _HARDWARE_CACHE_FORMAT,
-        "version": _HARDWARE_CACHE_VERSION,
-        "probe_version": _HARDWARE_PROBE_VERSION,
-        "ffmpeg": identity,
-        "probed_at": capabilities.probed_at,
-        "software_video_encoders": sorted(capabilities.software_video_encoders),
-        "audio_encoders": sorted(capabilities.audio_encoders),
-        "encoders": {
-            encoder: sorted(formats)
-            for encoder, formats in sorted(capabilities.encoders.items())
-            if formats
+    write_probe_cache(
+        hardware_probe_cache_path(),
+        format_name=_HARDWARE_CACHE_FORMAT,
+        cache_version=_HARDWARE_CACHE_VERSION,
+        probe_version=_HARDWARE_PROBE_VERSION,
+        fields={
+            "ffmpeg": identity,
+            "probed_at": capabilities.probed_at,
+            "software_video_encoders": sorted(
+                capabilities.software_video_encoders
+            ),
+            "audio_encoders": sorted(capabilities.audio_encoders),
+            "encoders": {
+                encoder: sorted(formats)
+                for encoder, formats in sorted(capabilities.encoders.items())
+                if formats
+            },
         },
-    }
-    path = hardware_probe_cache_path()
-    temporary = path.with_name(
-        f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp"
     )
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        temporary.write_text(
-            json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
-            encoding="utf-8",
-        )
-        os.replace(temporary, path)
-    except OSError:
-        pass
-    finally:
-        try:
-            temporary.unlink()
-        except OSError:
-            pass
 
 
 def clear_hardware_probe_cache() -> None:
@@ -1032,81 +994,34 @@ def _run_hardware_probe(ffmpeg: Path | None) -> HardwareCapabilities:
     )
 
 
-def _store_hardware_snapshot(capabilities: HardwareCapabilities) -> None:
-    """Store a capability snapshot in the process-wide cache."""
-    global _HARDWARE_PROBED, _HARDWARE_FFMPEG_PATH, _HARDWARE_PROBED_AT
-    global _HARDWARE_FROM_CACHE, _HARDWARE_SOFTWARE_ENCODERS
-    global _HARDWARE_AUDIO_ENCODERS
-    _HARDWARE_ENCODER_FORMATS.clear()
-    _HARDWARE_ENCODER_FORMATS.update(capabilities.encoders)
-    _HARDWARE_SOFTWARE_ENCODERS = capabilities.software_video_encoders
-    _HARDWARE_AUDIO_ENCODERS = capabilities.audio_encoders
-    _HARDWARE_FFMPEG_PATH = capabilities.ffmpeg_path
-    _HARDWARE_PROBED_AT = capabilities.probed_at
-    _HARDWARE_FROM_CACHE = capabilities.from_cache
-    _HARDWARE_PROBED = True
-
-
-def _current_hardware_snapshot() -> HardwareCapabilities:
-    return HardwareCapabilities(
-        encoders=dict(_HARDWARE_ENCODER_FORMATS),
-        ffmpeg_path=_HARDWARE_FFMPEG_PATH,
-        probed_at=_HARDWARE_PROBED_AT,
-        from_cache=_HARDWARE_FROM_CACHE,
-        software_video_encoders=_HARDWARE_SOFTWARE_ENCODERS,
-        audio_encoders=_HARDWARE_AUDIO_ENCODERS,
-    )
+def _run_and_cache_hardware_probe(
+    ffmpeg: Path | None,
+) -> HardwareCapabilities:
+    capabilities = _run_hardware_probe(ffmpeg)
+    _write_hardware_probe_cache(capabilities)
+    return capabilities
 
 
 def probe_hardware_capabilities(force: bool = False) -> HardwareCapabilities:
     """Return encoder support, reusing the persistent result when possible."""
-    global _HARDWARE_PROBED, _HARDWARE_PROBE_RUNNING
-    global _HARDWARE_SOFTWARE_ENCODERS, _HARDWARE_AUDIO_ENCODERS
     ffmpeg = binary_path("ffmpeg")
-    with _HARDWARE_PROBE_LOCK:
-        if not _HARDWARE_PROBE_RUNNING:
-            if force:
-                _HARDWARE_PROBED = False
-                _HARDWARE_PROBE_DONE.clear()
-                _HARDWARE_ENCODER_FORMATS.clear()
-                _HARDWARE_SOFTWARE_ENCODERS = None
-                _HARDWARE_AUDIO_ENCODERS = None
-            if _HARDWARE_PROBED and _HARDWARE_FFMPEG_PATH == ffmpeg:
-                return _current_hardware_snapshot()
-            if not force:
-                cached = _read_hardware_probe_cache(ffmpeg)
-                if cached is not None:
-                    _store_hardware_snapshot(cached)
-                    _HARDWARE_PROBE_DONE.set()
-                    return cached
-            _HARDWARE_PROBE_RUNNING = True
-            _HARDWARE_PROBE_DONE.clear()
-            owner = True
-        else:
-            owner = False
-
-    if not owner:
-        _HARDWARE_PROBE_DONE.wait(timeout=90.0)
-        if force:
-            return probe_hardware_capabilities(force=True)
-        return hardware_capabilities()
-
-    capabilities: HardwareCapabilities | None = None
     try:
-        capabilities = _run_hardware_probe(ffmpeg)
-        _write_hardware_probe_cache(capabilities)
-        return capabilities
-    finally:
-        with _HARDWARE_PROBE_LOCK:
-            if capabilities is None:
-                capabilities = HardwareCapabilities(
-                    encoders={},
-                    ffmpeg_path=ffmpeg,
-                    probed_at=time.time(),
-                )
-            _store_hardware_snapshot(capabilities)
-            _HARDWARE_PROBE_RUNNING = False
-            _HARDWARE_PROBE_DONE.set()
+        return _FFMPEG_PROBE.run(
+            lambda: _run_and_cache_hardware_probe(ffmpeg),
+            identity=ffmpeg,
+            force=force,
+            cached=lambda: _read_hardware_probe_cache(ffmpeg),
+            wait_timeout=90.0,
+        )
+    except ProbeIncompleteError:
+        snapshot = _FFMPEG_PROBE.snapshot()
+        if snapshot is not None:
+            return snapshot
+        return HardwareCapabilities(
+            encoders={},
+            ffmpeg_path=ffmpeg,
+            probed_at=time.time(),
+        )
 
 
 def load_hardware_capabilities_for(
@@ -1122,20 +1037,21 @@ def probe_hardware_capabilities_for(
 ) -> HardwareCapabilities:
     """Probe the FFmpeg selected by an unsaved settings snapshot."""
     ffmpeg, _source = _resolve_binary("ffmpeg", settings, base)
-    capabilities = _run_hardware_probe(ffmpeg)
-    _write_hardware_probe_cache(capabilities)
-    return capabilities
+    return _run_and_cache_hardware_probe(ffmpeg)
 
 
 def hardware_capabilities() -> HardwareCapabilities:
-    """Return the current snapshot without starting a hardware probe."""
-    with _HARDWARE_PROBE_LOCK:
-        return _current_hardware_snapshot()
+    """Return the current snapshot without starting a probe."""
+    return _FFMPEG_PROBE.snapshot() or HardwareCapabilities(encoders={})
 
 
 def hardware_probe_complete() -> bool:
-    with _HARDWARE_PROBE_LOCK:
-        return _HARDWARE_PROBED
+    return _FFMPEG_PROBE.complete()
+
+
+def clear_probe_cache() -> None:
+    """Reset only the in-process FFmpeg capability snapshot."""
+    _FFMPEG_PROBE.clear()
 
 
 def hardware_encoder_formats(encoder: str) -> frozenset[str]:

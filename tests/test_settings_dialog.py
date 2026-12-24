@@ -13,6 +13,7 @@ from PySide6.QtCore import QCoreApplication, QEvent
 from PySide6.QtWidgets import QApplication
 
 from frame2x import anime4kcpp, tools, vulkan
+from frame2x.capabilities import ProbeKind
 from frame2x.core.settings import (
     DEFAULT_CACHE_LIMIT_BYTES,
     DEFAULT_CPU_WORKERS,
@@ -253,12 +254,12 @@ def test_hardware_probe_panel_shows_cache_and_can_reprobe(app, tmp_path, monkeyp
 
     dialog.hardware_probe_button.click()
     deadline = time.monotonic() + 2.0
-    while dialog._hardware_probe_running and time.monotonic() < deadline:
+    while dialog._probe_runner.running(ProbeKind.FFMPEG) and time.monotonic() < deadline:
         app.processEvents()
         time.sleep(0.01)
     app.processEvents()
 
-    assert not dialog._hardware_probe_running
+    assert not dialog._probe_runner.running(ProbeKind.FFMPEG)
     status = dialog.hardware_status_label.text()
     assert "已探测" in status
     assert "软件视频编码器：libx264" in status
@@ -321,12 +322,12 @@ def test_anime4kcpp_probe_panel_shows_cache_and_can_reprobe(
 
     dialog.anime4kcpp_probe_button.click()
     deadline = time.monotonic() + 2.0
-    while dialog._anime4kcpp_probe_running and time.monotonic() < deadline:
+    while dialog._probe_runner.running(ProbeKind.ANIME4KCPP) and time.monotonic() < deadline:
         app.processEvents()
         time.sleep(0.01)
     app.processEvents()
 
-    assert not dialog._anime4kcpp_probe_running
+    assert not dialog._probe_runner.running(ProbeKind.ANIME4KCPP)
     assert len(calls) == 2
     status = dialog.anime4kcpp_status_label.text()
     assert "已探测" in status
@@ -395,14 +396,14 @@ def test_vulkan_probe_panel_can_reprobe_from_any_ncnn_page(
 
     dialog.vulkan_probe_buttons["rife"].click()
     deadline = time.monotonic() + 2.0
-    while dialog._vulkan_probe_running and time.monotonic() < deadline:
+    while dialog._probe_runner.running(ProbeKind.VULKAN) and time.monotonic() < deadline:
         app.processEvents()
         time.sleep(0.01)
     app.processEvents()
 
     assert calls == [True]
-    assert dialog.vulkan_probed
-    assert not dialog._vulkan_probe_running
+    assert ProbeKind.VULKAN in dialog.probed_kinds
+    assert not dialog._probe_runner.running(ProbeKind.VULKAN)
     status = dialog.vulkan_status_labels["rife"].text()
     assert "已探测" in status
     assert "0: GPU A (独显, 8192 MB)" in status

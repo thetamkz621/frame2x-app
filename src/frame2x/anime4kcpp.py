@@ -18,11 +18,8 @@ The cache mirrors the FFmpeg hardware-capability probe:
 
 from __future__ import annotations
 
-import json
-import os
 import re
 import subprocess
-import threading
 import time
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -30,6 +27,12 @@ from pathlib import Path
 from . import tools
 from .core.executor import ExecutionError
 from .core.i18n import tr
+from .core.probe_runtime import (
+    ProbeIncompleteError,
+    ProbeState,
+    read_probe_cache,
+    write_probe_cache,
+)
 from .core.settings import Settings, SettingsStore
 
 DEFAULT_MODEL = "acnet-f8b8-hdn"
@@ -58,13 +61,6 @@ _BACKEND_LABELS = {
     "opencl": "OpenCL",
     "cuda": "CUDA",
 }
-
-_PROBE_LOCK = threading.Lock()
-_PROBE_DONE = threading.Event()
-_PROBE_RUNNING = False
-_PROBED = False
-_PROBED_BINARY: Path | None = None
-_SNAPSHOT: Anime4KCPPCapabilities | None = None
 
 
 class Anime4KCPPProbeError(ExecutionError):
@@ -108,16 +104,12 @@ class Anime4KCPPCapabilities:
         return tuple(backends)
 
 
+_PROBE: ProbeState[Anime4KCPPCapabilities] = ProbeState()
+
+
 def clear_probe_cache() -> None:
     """Reset in-memory probe state; the persistent cache remains reusable."""
-
-    global _PROBE_RUNNING, _PROBED, _PROBED_BINARY, _SNAPSHOT
-    with _PROBE_LOCK:
-        _PROBED = False
-        _PROBE_RUNNING = False
-        _PROBED_BINARY = None
-        _SNAPSHOT = None
-        _PROBE_DONE.clear()
+    _PROBE.clear()
 
 
 def capabilities_cache_path() -> Path:
@@ -156,17 +148,13 @@ def _read_capabilities_cache(binary: Path | None) -> Anime4KCPPCapabilities | No
     identity = _binary_identity(binary)
     if identity is None:
         return None
-    try:
-        payload = json.loads(capabilities_cache_path().read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    if (
-        not isinstance(payload, dict)
-        or payload.get("format") != _CAPABILITIES_CACHE_FORMAT
-        or payload.get("version") != _CAPABILITIES_CACHE_VERSION
-        or payload.get("probe_version") != _CAPABILITIES_PROBE_VERSION
-        or payload.get("binary") != identity
-    ):
+    payload = read_probe_cache(
+        capabilities_cache_path(),
+        format_name=_CAPABILITIES_CACHE_FORMAT,
+        cache_version=_CAPABILITIES_CACHE_VERSION,
+        probe_version=_CAPABILITIES_PROBE_VERSION,
+    )
+    if payload is None or payload.get("binary") != identity:
         return None
 
     processors = payload.get("processors")
@@ -227,57 +215,29 @@ def _write_capabilities_cache(capabilities: Anime4KCPPCapabilities) -> None:
     identity = _binary_identity(capabilities.binary_path)
     if identity is None:
         return
-    payload = {
-        "format": _CAPABILITIES_CACHE_FORMAT,
-        "version": _CAPABILITIES_CACHE_VERSION,
-        "probe_version": _CAPABILITIES_PROBE_VERSION,
-        "binary": identity,
-        "probed_at": float(capabilities.probed_at or time.time()),
-        "core_version": capabilities.version,
-        "video_module": capabilities.video_module,
-        "license": capabilities.license,
-        "processors": list(capabilities.processors),
-        "devices": [
-            {
-                "backend": device.backend,
-                "index": device.index,
-                "description": device.description,
-            }
-            for device in capabilities.devices
-        ],
-        "models": list(capabilities.models),
-    }
-    path = capabilities_cache_path()
-    temporary = path.with_name(
-        f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp"
+    write_probe_cache(
+        capabilities_cache_path(),
+        format_name=_CAPABILITIES_CACHE_FORMAT,
+        cache_version=_CAPABILITIES_CACHE_VERSION,
+        probe_version=_CAPABILITIES_PROBE_VERSION,
+        fields={
+            "binary": identity,
+            "probed_at": float(capabilities.probed_at or time.time()),
+            "core_version": capabilities.version,
+            "video_module": capabilities.video_module,
+            "license": capabilities.license,
+            "processors": list(capabilities.processors),
+            "devices": [
+                {
+                    "backend": device.backend,
+                    "index": device.index,
+                    "description": device.description,
+                }
+                for device in capabilities.devices
+            ],
+            "models": list(capabilities.models),
+        },
     )
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        temporary.write_text(
-            json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
-            encoding="utf-8",
-        )
-        os.replace(temporary, path)
-    except OSError:
-        pass
-    finally:
-        try:
-            temporary.unlink()
-        except OSError:
-            pass
-
-
-def _store_snapshot(capabilities: Anime4KCPPCapabilities) -> None:
-    """Store a capability snapshot in the process-wide cache."""
-
-    global _PROBED, _PROBED_BINARY, _SNAPSHOT
-    _SNAPSHOT = capabilities
-    _PROBED_BINARY = (
-        capabilities.binary_path.expanduser().resolve()
-        if capabilities.binary_path is not None
-        else None
-    )
-    _PROBED = True
 
 
 def parse_probe_output(output: str) -> Anime4KCPPCapabilities:
@@ -407,10 +367,6 @@ def _run_probe(binary: Path) -> Anime4KCPPCapabilities:
     )
 
 
-def _current_snapshot() -> Anime4KCPPCapabilities | None:
-    return _SNAPSHOT if _PROBED else None
-
-
 def probe_capabilities(
     binary: str | Path | None = None,
     *,
@@ -419,11 +375,8 @@ def probe_capabilities(
     """Return cached or freshly probed capabilities for Anime4KCPP.
 
     A persistent result is reused unless ``force`` is true or the executable
-    identity changed.  Concurrent callers wait for the in-flight probe, like
-    the FFmpeg hardware probe.
+    identity changed. Concurrent callers wait for the in-flight probe.
     """
-
-    global _PROBE_RUNNING, _PROBED, _PROBED_BINARY, _SNAPSHOT
     if binary is None:
         found = tools.binary_path("anime4kcpp")
         if found is None:
@@ -436,54 +389,21 @@ def probe_capabilities(
     if _binary_identity(path) is None:
         raise Anime4KCPPProbeError(tr("无法运行 Anime4KCPP: {}", path))
 
-    with _PROBE_LOCK:
-        if not _PROBE_RUNNING:
-            if force:
-                _PROBED = False
-                _PROBE_DONE.clear()
-                _SNAPSHOT = None
-                _PROBED_BINARY = None
-            elif _PROBED and _PROBED_BINARY == path:
-                return _current_snapshot()  # type: ignore[return-value]
-            elif _PROBED:
-                _PROBED = False
-                _SNAPSHOT = None
-                _PROBED_BINARY = None
-            if not force:
-                cached = _read_capabilities_cache(path)
-                if cached is not None:
-                    _store_snapshot(cached)
-                    _PROBE_DONE.set()
-                    return cached
-            _PROBE_RUNNING = True
-            _PROBE_DONE.clear()
-            owner = True
-        else:
-            owner = False
+    def run_and_cache() -> Anime4KCPPCapabilities:
+        capabilities_value = _run_probe(path)
+        _write_capabilities_cache(capabilities_value)
+        return capabilities_value
 
-    if not owner:
-        _PROBE_DONE.wait(timeout=_PROBE_WAIT_TIMEOUT)
-        if force:
-            return probe_capabilities(path, force=True)
-        with _PROBE_LOCK:
-            if _PROBED and _PROBED_BINARY == path:
-                return _current_snapshot()  # type: ignore[return-value]
-        cached = _read_capabilities_cache(path)
-        if cached is not None:
-            return cached
-        raise Anime4KCPPProbeError(tr("Anime4KCPP 探测未完成"))
-
-    capabilities: Anime4KCPPCapabilities | None = None
     try:
-        capabilities = _run_probe(path)
-        _write_capabilities_cache(capabilities)
-        return capabilities
-    finally:
-        with _PROBE_LOCK:
-            if capabilities is not None:
-                _store_snapshot(capabilities)
-            _PROBE_RUNNING = False
-            _PROBE_DONE.set()
+        return _PROBE.run(
+            run_and_cache,
+            identity=path,
+            force=force,
+            cached=lambda: _read_capabilities_cache(path),
+            wait_timeout=_PROBE_WAIT_TIMEOUT,
+        )
+    except ProbeIncompleteError as exc:
+        raise Anime4KCPPProbeError(tr("Anime4KCPP 探测未完成")) from exc
 
 
 def load_capabilities_for(
@@ -507,23 +427,19 @@ def probe_capabilities_for(
         raise Anime4KCPPProbeError(
             tr("未找到 Anime4KCPP，无法探测后端与设备")
         )
-    capabilities = _run_probe(binary)
-    _write_capabilities_cache(capabilities)
-    return capabilities
+    capabilities_value = _run_probe(binary)
+    _write_capabilities_cache(capabilities_value)
+    return capabilities_value
 
 
 def capabilities() -> Anime4KCPPCapabilities | None:
     """Return the current capability snapshot without starting a probe."""
-
-    with _PROBE_LOCK:
-        return _current_snapshot()
+    return _PROBE.snapshot()
 
 
 def probe_complete() -> bool:
     """Whether a capability snapshot has been loaded or probed."""
-
-    with _PROBE_LOCK:
-        return _PROBED
+    return _PROBE.complete()
 
 
 def require_binary() -> tuple[Path, Anime4KCPPCapabilities]:
@@ -536,31 +452,23 @@ def require_binary() -> tuple[Path, Anime4KCPPCapabilities]:
 def current_capabilities() -> Anime4KCPPCapabilities | None:
     """Return an in-memory or on-disk snapshot without running a subprocess.
 
-    Node option callbacks use this best-effort view.  The GUI starts the
+    Node option callbacks use this best-effort view. The GUI starts the
     asynchronous probe after launch and refreshes node editors when it
     completes; headless execution probes synchronously through
     :func:`require_binary`.
     """
-
     binary = tools.binary_path("anime4kcpp")
     if binary is None:
         return None
     path = binary.expanduser().resolve()
-    with _PROBE_LOCK:
-        if _PROBED and _PROBED_BINARY == path:
-            return _current_snapshot()
-        if _PROBE_RUNNING:
-            return None
+    snapshot = _PROBE.snapshot(identity=path)
+    if snapshot is not None or _PROBE.running():
+        return snapshot
     cached = _read_capabilities_cache(path)
-    if cached is None:
+    if cached is None or _PROBE.running():
         return None
-    with _PROBE_LOCK:
-        if _PROBE_RUNNING:
-            if _PROBED and _PROBED_BINARY == path:
-                return _current_snapshot()
-            return None
-        _store_snapshot(cached)
-        return _current_snapshot()
+    _PROBE.restore(cached, identity=path)
+    return _PROBE.snapshot(identity=path)
 
 
 def backend_choices() -> tuple[tuple[str, str], ...]:

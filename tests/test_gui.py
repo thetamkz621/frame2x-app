@@ -31,6 +31,8 @@ from frame2x import (
     tools,
     vulkan,
 )
+from frame2x import capabilities as probe_api
+from frame2x.capabilities import ProbeKind, affected_node_types
 from frame2x.core.cache import OutputCache
 from frame2x.core.data import FrameSequence, ImageItem, ImageSet, VideoData
 from frame2x.core.execution_signature import execution_signatures
@@ -59,6 +61,7 @@ from frame2x.gui.main_window import MIN_WINDOW_SIZE, MainWindow
 from frame2x.gui.notices import MAX_CARD_WIDTH, MIN_CARD_WIDTH
 from frame2x.gui.path_list_editor import PathListEditor
 from frame2x.gui.preview import PreviewPanel
+from frame2x.gui.probe_runner import ProbeTaskRunner
 
 
 def make_group_graph() -> WorkflowGraph:
@@ -199,6 +202,72 @@ def test_window_builds_demo(app):
         close_window(window)
 
 
+def test_probe_runner_delivers_failure_on_gui_thread(app, monkeypatch):
+    monkeypatch.setattr(
+        probe_api,
+        "probe_current",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(RuntimeError("boom")),
+    )
+    runner = ProbeTaskRunner()
+    failures: list[tuple[ProbeKind, str, bool]] = []
+    runner.failed.connect(
+        lambda kind, message: failures.append(
+            (kind, message, threading.current_thread() is threading.main_thread())
+        )
+    )
+
+    assert runner.start(ProbeKind.ANIME4KCPP) is True
+    assert wait_until(app, lambda: bool(failures))
+    assert failures == [(ProbeKind.ANIME4KCPP, "boom", True)]
+    assert not runner.running(ProbeKind.ANIME4KCPP)
+
+
+def test_probe_runner_coalesces_and_delivers_on_gui_thread(app, monkeypatch):
+    started = threading.Event()
+    release = threading.Event()
+    worker_threads: list[str] = []
+    snapshot = object()
+
+    def fake_probe(kind, *, force=False):
+        worker_threads.append(threading.current_thread().name)
+        assert kind is ProbeKind.FFMPEG
+        assert force is False
+        started.set()
+        assert release.wait(timeout=2.0)
+        return snapshot
+
+    monkeypatch.setattr(probe_api, "probe_current", fake_probe)
+    runner = ProbeTaskRunner()
+    results: list[tuple[ProbeKind, object, bool]] = []
+    runner.finished.connect(
+        lambda kind, result: results.append(
+            (kind, result, threading.current_thread() is threading.main_thread())
+        )
+    )
+
+    assert runner.start(ProbeKind.FFMPEG) is True
+    assert runner.start(ProbeKind.FFMPEG) is False
+    assert started.wait(timeout=2.0)
+    release.set()
+    assert wait_until(app, lambda: bool(results))
+    assert results == [(ProbeKind.FFMPEG, snapshot, True)]
+    assert worker_threads == ["frame2x-probe-ffmpeg"]
+    assert not runner.running(ProbeKind.FFMPEG)
+
+
+def test_startup_schedules_only_ffmpeg_and_anime_probes(app):
+    window = MainWindow()
+    calls: list[ProbeKind] = []
+    try:
+        window._start_probe = (
+            lambda kind, *, force=False: calls.append(kind)
+        )
+        window._start_startup_probes()
+        assert calls == [ProbeKind.FFMPEG, ProbeKind.ANIME4KCPP]
+    finally:
+        close_window(window)
+
+
 def test_startup_log_omits_ready_environment_and_hardware_probe(
     app, tmp_path, monkeypatch
 ):
@@ -228,15 +297,17 @@ def test_startup_log_omits_ready_environment_and_hardware_probe(
         assert window._environment_report is report
         assert window.log_view.toPlainText() == ""
 
-        window._on_hardware_probe_finished(
-            tools.HardwareCapabilities(encoders={})
+        window._on_probe_finished(
+            ProbeKind.FFMPEG,
+            tools.HardwareCapabilities(encoders={}),
         )
         assert window.log_view.toPlainText() == ""
 
-        window._on_hardware_probe_finished(
+        window._on_probe_finished(
+            ProbeKind.FFMPEG,
             tools.HardwareCapabilities(
                 encoders={"h264_nvenc": frozenset({"yuv420p"})}
-            )
+            ),
         )
         assert window.log_view.toPlainText() == ""
     finally:
@@ -2171,13 +2242,49 @@ def test_canvas_arrow_keys_do_not_scroll(app):
         close_window(window)
 
 
+def test_settings_save_resets_and_reprobes_tool_capabilities(app, monkeypatch):
+    import frame2x.gui.main_window as main_window_module
+
+    class FakeSettingsDialog:
+        def __init__(self, _store, settings, *_args):
+            self.settings = settings
+            self.saved = True
+            self.probed_kinds = set()
+
+        def exec(self):
+            return 1
+
+    monkeypatch.setattr(main_window_module, "SettingsDialog", FakeSettingsDialog)
+    window = MainWindow()
+    started: list[ProbeKind] = []
+    cleared: list[ProbeKind] = []
+    monkeypatch.setattr(
+        probe_api,
+        "clear_memory",
+        lambda kind: cleared.append(kind),
+    )
+    monkeypatch.setattr(
+        window,
+        "_start_probe",
+        lambda kind, *, force=False: started.append(kind),
+    )
+    monkeypatch.setattr(window, "_refresh_environment", lambda: None)
+    monkeypatch.setattr(window, "_show_hint", lambda *_args: None)
+    try:
+        window.open_settings()
+        assert cleared == [ProbeKind.ANIME4KCPP]
+        assert started == [ProbeKind.FFMPEG, ProbeKind.ANIME4KCPP]
+    finally:
+        close_window(window)
+
+
 def test_vulkan_reprobe_from_settings_refreshes_node_choices(app, monkeypatch):
     import frame2x.gui.main_window as main_window_module
 
     class FakeSettingsDialog:
         def __init__(self, *_args):
             self.saved = False
-            self.vulkan_probed = True
+            self.probed_kinds = {ProbeKind.VULKAN}
 
         def exec(self):
             return 0
@@ -2192,7 +2299,9 @@ def test_vulkan_reprobe_from_settings_refreshes_node_choices(app, monkeypatch):
     )
     try:
         window.open_settings()
-        assert calls == [()]
+        assert calls == [
+            (affected_node_types(ProbeKind.VULKAN),)
+        ]
     finally:
         close_window(window)
 
