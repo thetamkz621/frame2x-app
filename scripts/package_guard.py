@@ -52,6 +52,10 @@ FORBIDDEN_QT_PREFIXES = (
     "libqt6pdf",
     "qpdf",
     "libqpdf",
+    "qt6virtualkeyboard",
+    "qtvirtualkeyboard",
+    "libqt6virtualkeyboard",
+    "libqtvirtualkeyboard",
 )
 
 FORBIDDEN_MODEL_SUFFIXES = (".param", ".bin")

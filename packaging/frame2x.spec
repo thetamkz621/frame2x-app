@@ -98,10 +98,16 @@ cli_a = Analysis(
 )
 
 
-def _without_qt_pdf(entries):
-    """Drop QtPdf libraries and the qpdf image-format plugin."""
+def _without_unused_qt(entries):
+    """Drop unused QtPdf and Qt Virtual Keyboard libraries and plugins."""
 
-    markers = ("qt6pdf", "qtpdf", "qpdf")
+    markers = (
+        "qt6pdf",
+        "qtpdf",
+        "qpdf",
+        "qt6virtualkeyboard",
+        "qtvirtualkeyboard",
+    )
     return [
         entry
         for entry in entries
@@ -110,8 +116,8 @@ def _without_qt_pdf(entries):
 
 
 for _analysis in (gui_a, cli_a):
-    _analysis.binaries = _without_qt_pdf(_analysis.binaries)
-    _analysis.datas = _without_qt_pdf(_analysis.datas)
+    _analysis.binaries = _without_unused_qt(_analysis.binaries)
+    _analysis.datas = _without_unused_qt(_analysis.datas)
 
 MERGE(
     (gui_a, "frame2x-app", "frame2x-app"),

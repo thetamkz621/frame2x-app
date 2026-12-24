@@ -104,6 +104,27 @@ def test_package_guard_rejects_bloated_qt_and_missing_assets(tmp_path):
     qpdf = bundle / "_internal" / "PySide6" / "plugins" / "imageformats" / "qpdf.dll"
     qpdf.parent.mkdir(parents=True)
     qpdf.write_text("dll", encoding="utf-8")
+    vkb = (
+        bundle
+        / "_internal"
+        / "PySide6"
+        / "Qt"
+        / "plugins"
+        / "platforminputcontexts"
+        / "libqtvirtualkeyboardplugin.so"
+    )
+    vkb.parent.mkdir(parents=True)
+    vkb.write_text("plugin", encoding="utf-8")
+    vkb_lib = (
+        bundle
+        / "_internal"
+        / "PySide6"
+        / "Qt"
+        / "lib"
+        / "libQt6VirtualKeyboard.so.6"
+    )
+    vkb_lib.parent.mkdir(parents=True)
+    vkb_lib.write_text("lib", encoding="utf-8")
     (bundle / ".docs").mkdir()
 
     problems = package_guard.verify_bundle(bundle)
@@ -111,6 +132,8 @@ def test_package_guard_rejects_bloated_qt_and_missing_assets(tmp_path):
     assert "frame2x_en.qm" in joined
     assert "Qt6WebEngineCore.dll" in joined
     assert "qpdf.dll" in joined
+    assert "libqtvirtualkeyboardplugin.so" in joined
+    assert "libQt6VirtualKeyboard.so.6" in joined
     assert ".docs" in joined
 
 
