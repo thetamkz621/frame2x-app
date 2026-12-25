@@ -21,6 +21,8 @@ from ..core.registry import (
 )
 from .common import as_bool, as_str
 
+_INCLUDE_INDEX_HELP = "序号作为前缀。重名时自动追加后缀。"
+
 
 def _unique_target(directory: Path, name: str, reserved: set[Path]) -> Path:
     candidate = directory / name
@@ -137,6 +139,7 @@ REGISTRY.register(
                 label="文件名包含序号",
                 kind="bool",
                 default=True,
+                help=_INCLUDE_INDEX_HELP,
             ),
         ),
         executor=ImageExportExecutor,

@@ -59,8 +59,10 @@ class GpuSelector(QWidget):
             QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
         )
         self._combo.setMinimumWidth(0)
-        for label, stored in self._choices:
-            self._combo.addItem(node_text.translate(label), stored)
+        for index, (label, stored) in enumerate(self._choices):
+            display = node_text.translate(label)
+            self._combo.addItem(display, stored)
+            self._combo.setItemData(index, display, Qt.ItemDataRole.ToolTipRole)
         self._combo.currentIndexChanged.connect(self._on_combo)
         self._combo.blockSignals(True)
         self._combo.setCurrentIndex(max(self._combo.findData(self._value), 0))
@@ -132,6 +134,17 @@ class GpuSelector(QWidget):
         layout.addWidget(self._scroll)
 
         self.set_multi(bool(multi) and bool(self._devices), seed_all=False)
+
+    def set_help(self, text: str) -> None:
+        """Apply one help tooltip to the selector and its interactive children."""
+        self.setToolTip(text)
+        self._combo.set_help(text)
+        self._scroll.setToolTip(text)
+        self._scroll.viewport().setToolTip(text)
+        for label in self._device_labels.values():
+            label.setToolTip(text)
+        for _stored, box in self._rows:
+            box.setToolTip(text)
 
     def retranslate_ui(self) -> None:
         """Refresh choice text without changing the selected device values."""

@@ -45,9 +45,18 @@ def registry_strings() -> set[str]:
         for port in (*definition.inputs, *definition.outputs):
             strings.add(port.label)
         for param in definition.params:
-            strings.update({param.label, param.placeholder, param.file_filter})
+            strings.update(
+                {param.label, param.placeholder, param.file_filter, param.help}
+            )
             for label, _value in param.resolved_choices():
                 strings.add(label)
+        for interface in definition.interfaces:
+            for param in interface.params:
+                strings.update(
+                    {param.label, param.placeholder, param.file_filter, param.help}
+                )
+                for label, _value in param.resolved_choices():
+                    strings.add(label)
     return {text for text in strings if text and CJK.search(text)}
 
 

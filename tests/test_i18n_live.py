@@ -76,6 +76,26 @@ def test_main_window_switches_without_rebuilding_state(app):
         editor.setFocus()
         app.processEvents()
         assert editor.hasFocus()
+        rife = next(
+            node
+            for node in window.canvas.node_items.values()
+            if node.node.type == "rife"
+        )
+        rife_help = rife.definition.param("tta", rife.node.variant).help
+        rife_editor = rife.param_editor("tta")
+        assert rife_editor.toolTip() == node_text.translate(rife_help)
+        split = next(
+            node
+            for node in window.canvas.node_items.values()
+            if node.node.type == "frame_extract"
+        )
+        vfr_help = split.definition.param("vfr_policy", split.node.variant).help
+        vfr_editor = split.param_editor("vfr_policy")
+        vfr_label = split._param_labels["vfr_policy"]
+        assert vfr_editor.toolTip() == (
+            f"{node_text.translate(vfr_help)}\n{vfr_editor.currentText()}"
+        )
+        assert vfr_label.toolTip() == node_text.translate(vfr_help)
 
         code = language_controller(app).apply("en_US")
 
@@ -93,6 +113,12 @@ def test_main_window_switches_without_rebuilding_state(app):
         )
         assert editor is item._param_editors[param_id]
         assert editor.hasFocus()
+        assert rife.param_editor("tta") is rife_editor
+        assert rife_editor.toolTip() == node_text.translate(rife_help)
+        assert vfr_editor.toolTip() == (
+            f"{node_text.translate(vfr_help)}\n{vfr_editor.currentText()}"
+        )
+        assert vfr_label.toolTip() == node_text.translate(vfr_help)
         assert window.action_settings.text() == translated(
             "MainWindow", "设置…"
         )

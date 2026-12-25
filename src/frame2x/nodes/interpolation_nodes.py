@@ -29,6 +29,11 @@ from ..core.registry import (
 from ..core.threads import JOBS_INPUT_PATTERN, JobCountError, resolve_jobs
 from ..vulkan import gpu_choices, gpu_memories
 from .common import (
+    JOBS_HELP,
+    TILE_HELP,
+    TTA_HELP,
+    UHD_HELP,
+    VULKAN_GPU_HELP,
     as_bool,
     as_int,
     as_str,
@@ -294,6 +299,7 @@ def _register_interpolator(executor, spec: InterpolationSpec) -> None:
                 default="2",
                 choices=choices,
                 depends_on=("model",),
+                help="4x 仅在使用 GoPro 模型时可用。" if spec.key == "ifrnet" else "",
             )
         )
     params.append(
@@ -317,6 +323,7 @@ def _register_interpolator(executor, spec: InterpolationSpec) -> None:
                 minimum=128,
                 maximum=1024,
                 step=32,
+                help=TILE_HELP,
             )
         )
     params.extend(
@@ -326,16 +333,32 @@ def _register_interpolator(executor, spec: InterpolationSpec) -> None:
                 label="线程分配",
                 default="",
                 placeholder="自动",
-                help="格式：加载:处理:保存，例如 1:2:2；留空自动。",
+                help=JOBS_HELP,
                 pattern=JOBS_INPUT_PATTERN,
                 affects_cache=False,
             ),
         ]
     )
     if spec.supports_tta:
-        params.append(ParamDef(id="tta", label="TTA 模式", kind="bool", default=False))
+        params.append(
+            ParamDef(
+                id="tta",
+                label="TTA 模式",
+                kind="bool",
+                default=False,
+                help=TTA_HELP,
+            )
+        )
     if spec.supports_uhd:
-        params.append(ParamDef(id="uhd", label="UHD 模式", kind="bool", default=False))
+        params.append(
+            ParamDef(
+                id="uhd",
+                label="UHD 模式",
+                kind="bool",
+                default=False,
+                help=UHD_HELP,
+            )
+        )
     params.extend(
         [
             ParamDef(
@@ -353,6 +376,7 @@ def _register_interpolator(executor, spec: InterpolationSpec) -> None:
                 choices=lambda _parameters=None: gpu_choices(),
                 exclusive_values=("auto", "cpu"),
                 toggle_param="multi_gpu",
+                help=VULKAN_GPU_HELP,
             ),
         ]
     )

@@ -29,6 +29,9 @@ from ..core.registry import (
 from ..core.threads import JOBS_INPUT_PATTERN, JobCountError, resolve_jobs
 from ..vulkan import gpu_choices, gpu_memories
 from .common import (
+    JOBS_HELP,
+    UHD_HELP,
+    VULKAN_GPU_HELP,
     as_bool,
     as_int,
     as_str,
@@ -37,6 +40,9 @@ from .common import (
     output_image_format,
     require_directory,
 )
+
+_SPATIAL_TTA_HELP = "翻转、转置画面并多次推理取平均，可能改善细节，但会明显变慢。"
+_TEMPORAL_TTA_HELP = "交换前后帧再推理一次并取平均，可能改善相邻帧一致性，但会明显变慢。"
 
 
 class RifeExecutor(NodeExecutor):
@@ -249,13 +255,31 @@ REGISTRY.register(
                 label="线程分配",
                 default="",
                 placeholder="自动",
-                help="格式：加载:处理:保存，例如 1:2:2；留空自动。",
+                help=JOBS_HELP,
                 pattern=JOBS_INPUT_PATTERN,
                 affects_cache=False,
             ),
-            ParamDef(id="tta", label="空间 TTA", kind="bool", default=False),
-            ParamDef(id="temporal_tta", label="时间 TTA", kind="bool", default=False),
-            ParamDef(id="uhd", label="UHD 模式", kind="bool", default=False),
+            ParamDef(
+                id="tta",
+                label="空间 TTA",
+                kind="bool",
+                default=False,
+                help=_SPATIAL_TTA_HELP,
+            ),
+            ParamDef(
+                id="temporal_tta",
+                label="时间 TTA",
+                kind="bool",
+                default=False,
+                help=_TEMPORAL_TTA_HELP,
+            ),
+            ParamDef(
+                id="uhd",
+                label="UHD 模式",
+                kind="bool",
+                default=False,
+                help=UHD_HELP,
+            ),
             ParamDef(
                 id="multi_gpu",
                 label="多显卡",
@@ -271,6 +295,7 @@ REGISTRY.register(
                 choices=lambda _parameters=None: gpu_choices(),
                 exclusive_values=("auto", "cpu"),
                 toggle_param="multi_gpu",
+                help=VULKAN_GPU_HELP,
             ),
         ),
         executor=RifeExecutor,

@@ -1806,8 +1806,48 @@ Node-based video split / interpolation / upscaling / encoding workbench.</transl
         <translation>Temporal TTA</translation>
     </message>
     <message>
-        <source>tile 之间接缝的修正强度：0 关闭最快，1 精确（画质最好），2 粗略，3 最粗略；部分显卡上 3 反而更慢。</source>
-        <translation>Seam correction strength between tiles: 0 disables it (fastest), 1 is exact (best quality), 2 is rough, 3 is very rough; 3 can be slower on some GPUs.</translation>
+        <source>在较低分辨率下估算帧间运动，再放大回原尺寸。可减少高分辨率输入的计算量，但可能损失运动细节。</source>
+        <translation>Estimates frame-to-frame motion at a lower resolution, then scales it back up. This reduces computation on high-resolution input, but may lose motion detail.</translation>
+    </message>
+    <message>
+        <source>按画面内容或用途调整编码，例如适配动画、保留胶片颗粒或降低延迟。</source>
+        <translation>Adjusts encoding for the content or use case, such as tuning for animation, preserving film grain, or reducing latency.</translation>
+    </message>
+    <message>
+        <source>数值增大通常更快，但部分显卡上 3 反而比 2 更慢。</source>
+        <translation>Higher values are usually faster, but 3 can be slower than 2 on some GPUs.</translation>
+    </message>
+    <message>
+        <source>格式：加载:处理:保存，例如 1:2:2。多显卡时，每张卡的处理线程数用逗号分隔，例如 1:2,4:2。</source>
+        <translation>Format: load:process:save, e.g. 1:2:2. For multiple GPUs, separate the per-GPU process thread counts with commas, e.g. 1:2,4:2.</translation>
+    </message>
+    <message>
+        <source>每个线程处理一张图片；显存或内存不足时保持 1。</source>
+        <translation>Each thread processes one image; keep at 1 if VRAM or memory is limited.</translation>
+    </message>
+    <message>
+        <source>每块处理区域的边长（像素）。减小可降低显存占用，增大通常更快。</source>
+        <translation>Side length in pixels of each processing tile. Smaller tiles use less VRAM; larger tiles are usually faster.</translation>
+    </message>
+    <message>
+        <source>每行一条命令；不经过 shell。
+常用变量：{frames} {audio} {output} {ffmpeg}</source>
+        <translation>One command per line; no shell is used.
+Common variables: {frames} {audio} {output} {ffmpeg}</translation>
+    </message>
+    <message>
+        <source>每行一条命令；不经过 shell。
+常用变量：{video} {frames_pattern} {audio} {ffmpeg}</source>
+        <translation>One command per line; no shell is used.
+Common variables: {video} {frames_pattern} {audio} {ffmpeg}</translation>
+    </message>
+    <message>
+        <source>自动使用默认 Vulkan 设备。</source>
+        <translation>Auto uses the default Vulkan device.</translation>
+    </message>
+    <message>
+        <source>转为 CFR 会增删帧以保持音画同步；保留平均帧率不增删帧，但可能导致音画不同步；拒绝则直接报错。</source>
+        <translation>CFR conversion adds or drops frames to preserve A/V sync; preserving the average frame rate keeps the frame count but may cause audio and video to drift apart; rejecting stops with an error.</translation>
     </message>
     <message>
         <source>VFR 处理</source>
@@ -1930,6 +1970,46 @@ Node-based video split / interpolation / upscaling / encoding workbench.</transl
         <translation>Interpolate a frame sequence at 2x with dain-ncnn-vulkan.</translation>
     </message>
     <message>
+        <source>4x 仅在使用 GoPro 模型时可用。</source>
+        <translation>4x is available only with GoPro models.</translation>
+    </message>
+    <message>
+        <source>交换前后帧再推理一次并取平均，可能改善相邻帧一致性，但会明显变慢。</source>
+        <translation>Runs a second inference with the frame order reversed and averages the results for potentially better frame-to-frame consistency; noticeably slower.</translation>
+    </message>
+    <message>
+        <source>值越小，码率的短时波动越受限制；值越大，允许的波动越大。</source>
+        <translation>Smaller values restrict short-term bitrate changes; larger values allow greater variation.</translation>
+    </message>
+    <message>
+        <source>序号作为前缀。重名时自动追加后缀。</source>
+        <translation>The index is used as a prefix. File names that collide get a suffix automatically.</translation>
+    </message>
+    <message>
+        <source>恒定质量以画质为目标，文件大小随画面变化。VBR 按平均码率控制体积，CBR 尽量保持固定码率。</source>
+        <translation>Constant quality targets visual quality, so file size varies with the content. VBR controls size through an average bitrate, while CBR aims for a constant bitrate.</translation>
+    </message>
+    <message>
+        <source>数值越低，目标画质越高，文件通常越大。</source>
+        <translation>Lower values target higher quality and usually produce larger files.</translation>
+    </message>
+    <message>
+        <source>测试时增强（TTA）：对翻转、转置后的输入多次推理并取平均，可能改善画质，但会明显变慢。</source>
+        <translation>Test-time augmentation (TTA) averages multiple inferences on flipped and transposed inputs for potentially better quality, but is noticeably slower.</translation>
+    </message>
+    <message>
+        <source>翻转、转置画面并多次推理取平均，可能改善细节，但会明显变慢。</source>
+        <translation>Averages multiple inferences on flipped and transposed frames for potentially better detail, but is noticeably slower.</translation>
+    </message>
+    <message>
+        <source>追加到 FFmpeg 输出参数。不支持管道、重定向等 shell 语法。</source>
+        <translation>Appended to the FFmpeg output arguments. Shell syntax such as pipes and redirection is not supported.</translation>
+    </message>
+    <message>
+        <source>数值越大降噪越强，-1 表示不降噪。</source>
+        <translation>Higher values denoise more strongly; -1 disables denoising.</translation>
+    </message>
+    <message>
         <source>使用 ifrnet-ncnn-vulkan 对帧序列进行 2x/4x 插帧。</source>
         <translation>Interpolate a frame sequence at 2x/4x with ifrnet-ncnn-vulkan.</translation>
     </message>
@@ -1968,10 +2048,6 @@ Node-based video split / interpolation / upscaling / encoding workbench.</transl
     <message>
         <source>精确 (1)</source>
         <translation>Exact (1)</translation>
-    </message>
-    <message>
-        <source>格式：加载:处理:保存，例如 1:2:2；留空自动。</source>
-        <translation>Format: load:process:save, e.g. 1:2:2; leave empty for automatic.</translation>
     </message>
     <message>
         <source>线程分配</source>
@@ -2096,19 +2172,6 @@ Node-based video split / interpolation / upscaling / encoding workbench.</transl
     <message>
         <source>把输入编码为视频</source>
         <translation>Encode input as video</translation>
-    </message>
-    <message>
-        <source>每行一条命令
-常用变量：{frames} {audio} {output} {ffmpeg}
-</source>
-        <translation>One command per line
-Common variables: {frames} {audio} {output} {ffmpeg}</translation>
-    </message>
-    <message>
-        <source>每行一条命令；
-常用变量：{video} {frames_pattern} {audio} {ffmpeg}</source>
-        <translation>One command per line;
-Common variables: {video} {frames_pattern} {audio} {ffmpeg}</translation>
     </message>
     <message>
         <source>使用 rife-ncnn-vulkan 对帧序列进行插帧</source>
@@ -2273,10 +2336,6 @@ Common variables: {video} {frames_pattern} {audio} {ffmpeg}</translation>
     <message>
         <source>处理后端</source>
         <translation>Processing backend</translation>
-    </message>
-    <message>
-        <source>每批同时处理的图片数；显存或内存不足时保持 1，0 表示由 Anime4KCPP 自动决定。</source>
-        <translation>Images processed in parallel per batch; keep at 1 if VRAM or memory is limited; 0 lets Anime4KCPP decide automatically.</translation>
     </message>
     <message>
         <source>线程数 (0=自动)</source>

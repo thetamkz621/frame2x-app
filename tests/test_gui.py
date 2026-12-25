@@ -55,7 +55,7 @@ from frame2x.core.registry import REGISTRY
 from frame2x.core.scheduler import NodeRecord, NodeState, RunReport
 from frame2x.core.session import SessionStore
 from frame2x.core.settings import Settings, SettingsStore, UiSettings
-from frame2x.gui import node_info, theme
+from frame2x.gui import node_info, node_text, theme
 from frame2x.gui.history import HistoryDialog
 from frame2x.gui.main_window import MIN_WINDOW_SIZE, MainWindow
 from frame2x.gui.notices import MAX_CARD_WIDTH, MIN_CARD_WIDTH
@@ -1214,6 +1214,67 @@ def test_extra_ncnn_nodes_expose_their_parameter_editors(app):
             assert params <= set(item._param_editors)
             if node_type in {"anime4kcpp", "realesrgan", "realsr", "srmd", "waifu2x"}:
                 assert item._variant_combo is not None
+    finally:
+        close_window(window)
+
+
+def test_node_parameter_help_is_applied_to_controls(app, monkeypatch):
+    monkeypatch.setattr(vulkan, "list_vulkan_devices", lambda: ())
+    window = MainWindow()
+    try:
+        graph = WorkflowGraph()
+        graph.add_node("frame_extract", node_id="split")
+        graph.add_node("rife", node_id="rife")
+        graph.add_node("encode_video", node_id="encode")
+        images = graph.add_node("image_input", node_id="images")
+        images.variant = "queue"
+        graph.add_node("image_export", node_id="export")
+        window.canvas.set_graph(graph)
+        app.processEvents()
+
+        split = window.canvas.node_items["split"]
+        vfr_help = node_text.translate(
+            "转为 CFR 会增删帧以保持音画同步；保留平均帧率不增删帧，"
+            "但可能导致音画不同步；拒绝则直接报错。"
+        )
+        vfr_combo = split.param_editor("vfr_policy")
+        assert split._param_labels["vfr_policy"].toolTip() == vfr_help
+        assert vfr_combo.toolTip() == f"{vfr_help}\n{vfr_combo.currentText()}"
+        vfr_combo.setCurrentIndex(vfr_combo.findData("reject"))
+        app.processEvents()
+        assert vfr_combo.toolTip() == f"{vfr_help}\n{vfr_combo.currentText()}"
+
+        rife = window.canvas.node_items["rife"]
+        assert rife.param_editor("tta").toolTip() == node_text.translate(
+            "翻转、转置画面并多次推理取平均，可能改善细节，但会明显变慢。"
+        )
+        gpu_help = node_text.translate("自动使用默认 Vulkan 设备。")
+        selector = rife.param_editor("gpu")
+        assert selector.toolTip() == gpu_help
+        assert selector._combo.toolTip() == (
+            f"{gpu_help}\n{selector._combo.currentText()}"
+        )
+
+        encode = window.canvas.node_items["encode"]
+        crf_help = node_text.translate("数值越低，目标画质越高，文件通常越大。")
+        assert encode.param_editor("crf").toolTip() == crf_help
+        assert encode._param_labels["crf"].toolTip() == crf_help
+        assert encode.param_editor("extra_args").toolTip() == node_text.translate(
+            "追加到 FFmpeg 输出参数。不支持管道、重定向等 shell 语法。"
+        )
+        codec_combo = encode.param_editor("codec")
+        assert codec_combo.toolTip() == codec_combo.currentText()
+
+        images_item = window.canvas.node_items["images"]
+        list_help = node_text.translate("列表顺序即处理与导出顺序；可拖放调整。")
+        paths_editor = images_item.param_editor("paths")
+        assert paths_editor.toolTip() == list_help
+        assert paths_editor.list_widget.toolTip() == list_help
+
+        export = window.canvas.node_items["export"]
+        assert export.param_editor("include_index").toolTip() == node_text.translate(
+            "序号作为前缀。重名时自动追加后缀。"
+        )
     finally:
         close_window(window)
 

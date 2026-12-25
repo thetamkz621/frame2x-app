@@ -193,12 +193,12 @@ def test_node_items_expand_for_pseudo_text_without_clipping(app, pseudo, tmp_pat
                 for checkbox in container.findChildren(QCheckBox):
                     if checkbox.isHidden():
                         continue
-                    assert checkbox.toolTip() == checkbox.text()
+                    assert checkbox.toolTip()
                     assert checkbox.width() + 1 >= checkbox.sizeHint().width()
                 for combo in container.findChildren(QComboBox):
                     if combo.isHidden() or not combo.currentText():
                         continue
-                    assert combo.toolTip() == combo.currentText()
+                    assert combo.currentText() in combo.toolTip()
 
             if definition.type == "video_source":
                 panel = item._info_panel

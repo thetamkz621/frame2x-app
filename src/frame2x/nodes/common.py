@@ -12,6 +12,14 @@ from ..core.media_formats import IMAGE_FORMATS as IMAGE_FORMAT_IDS
 from ..core.media_formats import normalise_image_format
 from ..vulkan import gpu_indices
 
+# Shared parameter help kept identical across related node types.
+JOBS_HELP = "格式：加载:处理:保存，例如 1:2:2。多显卡时，每张卡的处理线程数用逗号分隔，例如 1:2,4:2。"
+TILE_HELP = "每块处理区域的边长（像素）。减小可降低显存占用，增大通常更快。"
+TTA_HELP = "测试时增强（TTA）：对翻转、转置后的输入多次推理并取平均，可能改善画质，但会明显变慢。"
+UHD_HELP = "在较低分辨率下估算帧间运动，再放大回原尺寸。可减少高分辨率输入的计算量，但可能损失运动细节。"
+VULKAN_GPU_HELP = "自动使用默认 Vulkan 设备。"
+NUMERIC_NOISE_HELP = "数值越大降噪越强，-1 表示不降噪。"
+
 
 def as_str(value, default: str = "") -> str:
     if value is None:

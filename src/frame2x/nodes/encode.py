@@ -31,6 +31,15 @@ from ..core.registry import (
 from .common import as_float, as_str, ensure_parent, ffmpeg_common
 from .template import TemplateError, render_commands
 
+_TUNE_HELP = "按画面内容或用途调整编码，例如适配动画、保留胶片颗粒或降低延迟。"
+_RATE_MODE_HELP = (
+    "恒定质量以画质为目标，文件大小随画面变化。VBR 按平均码率控制体积，"
+    "CBR 尽量保持固定码率。"
+)
+_QUALITY_VALUE_HELP = "数值越低，目标画质越高，文件通常越大。"
+_BUFFER_HELP = "值越小，码率的短时波动越受限制；值越大，允许的波动越大。"
+_EXTRA_ARGS_HELP = "追加到 FFmpeg 输出参数。不支持管道、重定向等 shell 语法。"
+
 
 @dataclass(frozen=True)
 class CodecSpec:
@@ -1204,6 +1213,7 @@ REGISTRY.register(
                 choices=tune_choices,
                 depends_on=("codec",),
                 visible_when=_tune_visible,
+                help=_TUNE_HELP,
             ),
             ParamDef(
                 id="rate_mode",
@@ -1212,6 +1222,7 @@ REGISTRY.register(
                 default="quality",
                 choices=rate_mode_choices,
                 depends_on=("codec",),
+                help=_RATE_MODE_HELP,
             ),
             ParamDef(
                 id="crf",
@@ -1224,6 +1235,7 @@ REGISTRY.register(
                 visible_when=_is_vendor("software"),
                 label_source=_crf_label,
                 maximum_source=_software_quality_max,
+                help=_QUALITY_VALUE_HELP,
             ),
             ParamDef(
                 id="nvenc_cq",
@@ -1234,6 +1246,7 @@ REGISTRY.register(
                 maximum=51,
                 depends_on=("codec", "rate_mode"),
                 visible_when=_quality_visible("nvenc"),
+                help=_QUALITY_VALUE_HELP,
             ),
             ParamDef(
                 id="qsv_icq",
@@ -1244,6 +1257,7 @@ REGISTRY.register(
                 maximum=51,
                 depends_on=("codec", "rate_mode"),
                 visible_when=_quality_visible("qsv"),
+                help=_QUALITY_VALUE_HELP,
             ),
             ParamDef(
                 id="amf_qvbr",
@@ -1254,6 +1268,7 @@ REGISTRY.register(
                 maximum=51,
                 depends_on=("codec", "rate_mode"),
                 visible_when=_quality_visible("amf"),
+                help=_QUALITY_VALUE_HELP,
             ),
             ParamDef(
                 id="bitrate_kbps",
@@ -1286,6 +1301,7 @@ REGISTRY.register(
                 maximum=500000,
                 depends_on=("rate_mode",),
                 visible_when=_buffer_visible,
+                help=_BUFFER_HELP,
             ),
             ParamDef(
                 id="pixel_format",
@@ -1329,6 +1345,7 @@ REGISTRY.register(
                 kind="text",
                 default="",
                 placeholder="例如 -g 120",
+                help=_EXTRA_ARGS_HELP,
             ),
             ParamDef(
                 id="template_mode",
@@ -1347,8 +1364,8 @@ REGISTRY.register(
                 section="command",
                 placeholder="每行一条命令；变量：{frames} {audio} {output} {ffmpeg}",
                 help=(
-                    "每行一条命令\n"
-                    "常用变量：{frames} {audio} {output} {ffmpeg}\n"
+                    "每行一条命令；不经过 shell。\n"
+                    "常用变量：{frames} {audio} {output} {ffmpeg}"
                 ),
             ),
         ),

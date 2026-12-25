@@ -529,7 +529,7 @@ def _register() -> None:
             minimum=0,
             maximum=anime4kcpp.MAX_THREADS,
             step=1,
-            help="每批同时处理的图片数；显存或内存不足时保持 1，0 表示由 Anime4KCPP 自动决定。",
+            help="每个线程处理一张图片；显存或内存不足时保持 1。",
             affects_cache=False,
         ),
     )

@@ -101,6 +101,12 @@ class PathListEditor(QWidget):
         layout.addLayout(buttons)
         self.set_paths(paths)
 
+    def set_help(self, text: str) -> None:
+        """Show parameter help over the list while keeping item path tooltips."""
+        self.setToolTip(text)
+        self.list_widget.setToolTip(text)
+        self.list_widget.viewport().setToolTip(text)
+
     def retranslate_ui(
         self,
         *,

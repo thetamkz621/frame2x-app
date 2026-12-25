@@ -378,6 +378,36 @@ class NodeItem(QGraphicsObject):
         combo.setCurrentIndex(max(combo.findData(current), 0))
         combo.blockSignals(False)
 
+    def _param_tooltip(self, param: ParamDef, fallback: str = "") -> str:
+        return node_text.translate(param.help) or fallback
+
+    def _apply_param_tooltip(self, param: ParamDef, editor: QWidget) -> None:
+        """Apply the parameter help to every interactive control it owns."""
+        help_text = node_text.translate(param.help)
+        if isinstance(editor, QCheckBox):
+            editor.setToolTip(help_text or node_text.translate(param.label))
+            return
+        if isinstance(editor, GpuSelector):
+            editor.set_help(help_text)
+            return
+        if isinstance(editor, NodeComboBox):
+            editor.set_help(help_text)
+            return
+        if isinstance(editor, PathListEditor):
+            editor.set_help(help_text)
+            return
+        if param.kind == "path":
+            tooltip = help_text or node_text.translate(param.placeholder)
+            editor.setToolTip(tooltip)
+            edit = editor.findChild(QLineEdit)
+            if edit is not None:
+                edit.setToolTip(tooltip)
+            return
+        if isinstance(editor, (QLineEdit, QPlainTextEdit)):
+            editor.setToolTip(help_text or node_text.translate(param.placeholder))
+            return
+        editor.setToolTip(help_text)
+
     def _build_parameters(self, params: tuple[ParamDef, ...]) -> QWidget | None:
         if not params:
             return None
@@ -396,13 +426,13 @@ class NodeItem(QGraphicsObject):
             if param.kind == "bool":
                 label_text = node_text.translate(param.label)
                 checkbox = QCheckBox(label_text)
-                checkbox.setToolTip(label_text)
                 checkbox.setChecked(bool(value))
                 checkbox.toggled.connect(
                     lambda checked, pid=param.id: self._set_param(pid, bool(checked))
                 )
                 self._param_editors[param.id] = checkbox
                 self._param_rows[param.id] = (checkbox,)
+                self._apply_param_tooltip(param, checkbox)
                 layout.addWidget(checkbox)
                 checkbox.setVisible(param.is_visible(self._param_values()))
                 continue
@@ -412,7 +442,7 @@ class NodeItem(QGraphicsObject):
             )
             label = QLabel(label_text)
             label.setWordWrap(True)
-            label.setToolTip(label_text)
+            label.setToolTip(self._param_tooltip(param, label_text))
             label.setSizePolicy(
                 QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred
             )
@@ -425,6 +455,7 @@ class NodeItem(QGraphicsObject):
             if editor is not None:
                 self._param_editors[param.id] = editor
                 self._param_rows[param.id] = (label, editor)
+                self._apply_param_tooltip(param, editor)
                 layout.addWidget(editor)
                 visible = param.is_visible(self._param_values())
                 label.setVisible(visible)
@@ -510,8 +541,6 @@ class NodeItem(QGraphicsObject):
             edit = QLineEdit(str(value))
             edit.setPlaceholderText(placeholder)
             edit.setMinimumWidth(0)
-            if placeholder:
-                edit.setToolTip(placeholder)
             button = QPushButton("…")
             button.setObjectName("pathBrowse")
             button.setFixedSize(28, edit.sizeHint().height())
@@ -580,8 +609,6 @@ class NodeItem(QGraphicsObject):
             text_edit.setPlaceholderText(placeholder)
             text_edit.setFixedHeight(120)
             text_edit.setTabChangesFocus(True)
-            tooltip = node_text.translate(param.help) or placeholder
-            text_edit.setToolTip(tooltip)
             text_edit.textChanged.connect(
                 lambda pid=param.id, editor=text_edit: self._set_param(pid, editor.toPlainText())
             )
@@ -594,9 +621,6 @@ class NodeItem(QGraphicsObject):
             edit.setValidator(
                 QRegularExpressionValidator(QRegularExpression(param.pattern))
             )
-        tooltip = node_text.translate(param.help) or placeholder
-        if tooltip:
-            edit.setToolTip(tooltip)
         edit.textChanged.connect(lambda text, pid=param.id: self._set_param(pid, text))
         return edit
 
@@ -698,9 +722,7 @@ class NodeItem(QGraphicsObject):
             editor.setCurrentIndex(max(editor.findData(current), 0))
             editor.blockSignals(False)
         elif isinstance(editor, QCheckBox):
-            label_text = node_text.translate(param.label)
-            editor.setText(label_text)
-            editor.setToolTip(label_text)
+            editor.setText(node_text.translate(param.label))
         elif isinstance(editor, GpuSelector):
             editor.retranslate_ui()
         elif isinstance(editor, PathListEditor):
@@ -715,23 +737,9 @@ class NodeItem(QGraphicsObject):
         elif param.kind == "path":
             path_edit = editor.findChild(QLineEdit)
             if path_edit is not None:
-                placeholder = node_text.translate(param.placeholder)
-                path_edit.setPlaceholderText(placeholder)
-                path_edit.setToolTip(placeholder)
-        elif isinstance(editor, QPlainTextEdit):
-            placeholder = node_text.translate(param.placeholder)
-            editor.setPlaceholderText(placeholder)
-            tooltip = node_text.translate(param.help) or placeholder
-            editor.setToolTip(tooltip)
-        elif isinstance(editor, QLineEdit):
-            placeholder = node_text.translate(param.placeholder)
-            editor.setPlaceholderText(placeholder)
-            tooltip = (
-                placeholder
-                if param.kind == "path"
-                else node_text.translate(param.help) or placeholder
-            )
-            editor.setToolTip(tooltip)
+                path_edit.setPlaceholderText(node_text.translate(param.placeholder))
+        elif isinstance(editor, (QPlainTextEdit, QLineEdit)):
+            editor.setPlaceholderText(node_text.translate(param.placeholder))
         elif isinstance(editor, (QSpinBox, QDoubleSpinBox)):
             minimum = param.resolved_minimum(values)
             maximum = param.resolved_maximum(values)
@@ -749,11 +757,13 @@ class NodeItem(QGraphicsObject):
                     if param.kind == "int"
                     else float(clamped)
                 )
+        if editor is not None:
+            self._apply_param_tooltip(param, editor)
         label = self._param_labels.get(param.id)
         if label is not None:
             label_text = node_text.translate(param.resolved_label(values))
             label.setText(label_text)
-            label.setToolTip(label_text)
+            label.setToolTip(self._param_tooltip(param, label_text))
         self._apply_param_visibility(param.id)
 
     def _refresh_tooltip(self) -> None:

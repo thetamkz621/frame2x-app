@@ -107,7 +107,8 @@ class NodeComboBox(QComboBox):
         self.setSizePolicy(
             QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
         )
-        self.currentTextChanged.connect(self.setToolTip)
+        self._help_tooltip = ""
+        self.currentTextChanged.connect(self._refresh_tooltip)
         self.view().setObjectName(POPUP_VIEW_OBJECT_NAME)
         self.view().setUniformItemSizes(True)
         self._popup_proxy: QGraphicsProxyWidget | None = None
@@ -117,6 +118,17 @@ class NodeComboBox(QComboBox):
         self._canvas_popup_active = False
         self._watched_viewport = None
         self._popup_generation = 0
+
+    def set_help(self, text: str) -> None:
+        """Set parameter help while retaining the full selected option text."""
+        self._help_tooltip = str(text or "")
+        self._refresh_tooltip()
+
+    def _refresh_tooltip(self, *_args) -> None:
+        current = self.currentText()
+        self.setToolTip(
+            "\n".join(part for part in (self._help_tooltip, current) if part)
+        )
 
     def _owner_proxy(self):
         widget = self.parentWidget()

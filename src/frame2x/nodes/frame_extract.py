@@ -38,6 +38,10 @@ from .template import TemplateError, render_commands
 _MP4_AUDIO_CODECS = {"aac", "alac", "mp3"}
 _VFR_POLICIES = {"cfr", "passthrough", "reject"}
 _IMAGE_FORMATS = set(IMAGE_FORMAT_IDS)
+_VFR_POLICY_HELP = (
+    "转为 CFR 会增删帧以保持音画同步；保留平均帧率不增删帧，"
+    "但可能导致音画不同步；拒绝则直接报错。"
+)
 
 
 def _frame_rate_policy(video: VideoData, policy: str) -> tuple[float, str]:
@@ -449,6 +453,7 @@ REGISTRY.register(
                         ("拒绝 VFR", "reject"),
                     ]
                 ),
+                help=_VFR_POLICY_HELP,
             ),
             ParamDef(
                 id="template_mode",
@@ -467,7 +472,7 @@ REGISTRY.register(
                 section="command",
                 placeholder="每行一条命令；变量：{video} {frames_pattern} {audio} {ffmpeg}",
                 help=(
-                    "每行一条命令；\n"
+                    "每行一条命令；不经过 shell。\n"
                     "常用变量：{video} {frames_pattern} {audio} {ffmpeg}"
                 ),
             ),
