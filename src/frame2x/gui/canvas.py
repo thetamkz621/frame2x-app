@@ -96,6 +96,7 @@ from .breadcrumb import BreadcrumbLabel
 from .commands import GraphSnapshotCommand
 from .edge_item import EdgeBadgeOverlay, EdgeItem, edge_path
 from .node_item import NodeItem
+from .node_tooltip import NodeTooltipFilter
 
 
 class NodeCanvas(QGraphicsView):
@@ -167,6 +168,10 @@ class NodeCanvas(QGraphicsView):
         self._scene = QGraphicsScene(self)
         self._scene.setSceneRect(-20000.0, -20000.0, 40000.0, 40000.0)
         self.setScene(self._scene)
+        self._tooltip_filter = NodeTooltipFilter(self)
+        app = QApplication.instance()
+        if app is not None:
+            app.installEventFilter(self._tooltip_filter)
         self.setRenderHints(
             QPainter.RenderHint.Antialiasing
             | QPainter.RenderHint.TextAntialiasing

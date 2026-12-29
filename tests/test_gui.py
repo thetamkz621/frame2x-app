@@ -11,7 +11,14 @@ from dataclasses import replace
 from pathlib import Path
 
 from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QContextMenuEvent, QPalette, QPixmap, QWheelEvent
+from PySide6.QtGui import (
+    QColor,
+    QContextMenuEvent,
+    QHelpEvent,
+    QPalette,
+    QPixmap,
+    QWheelEvent,
+)
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
     QApplication,
@@ -23,6 +30,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QPushButton,
     QSpinBox,
+    QToolTip,
 )
 
 from frame2x import (
@@ -1275,6 +1283,126 @@ def test_node_parameter_help_is_applied_to_controls(app, monkeypatch):
         assert export.param_editor("include_index").toolTip() == node_text.translate(
             "序号作为前缀。重名时自动追加后缀。"
         )
+    finally:
+        close_window(window)
+
+
+def test_canvas_tooltips_use_global_style_at_cursor(app, monkeypatch):
+    monkeypatch.setattr(vulkan, "list_vulkan_devices", lambda: ())
+    window = MainWindow()
+    try:
+        graph = WorkflowGraph()
+        graph.add_node("frame_extract", node_id="split")
+        window.canvas.set_graph(graph)
+        window.show()
+        app.processEvents()
+
+        item = window.canvas.node_items["split"]
+        widgets = (item._param_labels["format"], item.param_editor("format"))
+        cursor_pos = QPoint(300, 300)
+        styles = []
+        origins = []
+        for widget in widgets:
+            event = QHelpEvent(QEvent.Type.ToolTip, QPoint(5, 5), cursor_pos)
+            QApplication.sendEvent(widget, event)
+            app.processEvents()
+            tip = next(
+                (
+                    top
+                    for top in QApplication.topLevelWidgets()
+                    if top.isVisible()
+                    and isinstance(top, QLabel)
+                    and (top.windowFlags() & Qt.WindowType.WindowType_Mask)
+                    == Qt.WindowType.ToolTip
+                ),
+                None,
+            )
+            assert tip is not None
+            styles.append(
+                (
+                    tip.font().pixelSize(),
+                    tip.font().pointSizeF(),
+                    tip.palette().base().color().rgba(),
+                    tip.palette().text().color().rgba(),
+                )
+            )
+            origins.append(tip.mapToGlobal(QPoint(0, 0)))
+            QToolTip.hideText()
+            app.processEvents()
+
+        assert styles[0] == styles[1]
+        assert styles[0][2] == QColor(theme.TOOLTIP_BG).rgba()
+        assert all(
+            abs(origin.x() - cursor_pos.x()) <= 40
+            and 0 <= origin.y() - cursor_pos.y() <= 40
+            for origin in origins
+        )
+    finally:
+        close_window(window)
+
+
+def test_canvas_tooltips_anchor_to_viewport_and_keep_item_text(
+    app, monkeypatch, tmp_path
+):
+    monkeypatch.setattr(vulkan, "list_vulkan_devices", lambda: ())
+    window = MainWindow()
+    calls = []
+
+    def record_show_text(pos, text, widget=None, *_args, **_kwargs):
+        calls.append((pos, text, widget))
+
+    monkeypatch.setattr(QToolTip, "showText", record_show_text)
+    try:
+        graph = WorkflowGraph()
+        graph.add_node("frame_extract", node_id="split")
+        images = graph.add_node("image_input", node_id="images")
+        images.variant = "queue"
+        window.canvas.set_graph(graph)
+        window.show()
+        app.processEvents()
+
+        viewport = window.canvas.viewport()
+        cursor_pos = QPoint(321, 234)
+        split = window.canvas.node_items["split"]
+        label = split._param_labels["vfr_policy"]
+        combo = split.param_editor("vfr_policy")
+        calls.clear()
+        QApplication.sendEvent(
+            label,
+            QHelpEvent(QEvent.Type.ToolTip, QPoint(5, 5), cursor_pos),
+        )
+        QApplication.sendEvent(
+            combo,
+            QHelpEvent(QEvent.Type.ToolTip, QPoint(5, 5), cursor_pos),
+        )
+        assert calls == [
+            (cursor_pos, label.toolTip(), viewport),
+            (cursor_pos, combo.toolTip(), viewport),
+        ]
+
+        image = tmp_path / "image.png"
+        image.write_bytes(b"image")
+        editor = window.canvas.node_items["images"].param_editor("paths")
+        editor.set_paths([str(image)])
+        app.processEvents()
+        list_widget = editor.list_widget
+        item_rect = list_widget.visualItemRect(list_widget.item(0))
+        blank = QPoint(item_rect.center().x(), list_widget.viewport().height() - 2)
+        assert not list_widget.indexAt(blank).isValid()
+
+        calls.clear()
+        QApplication.sendEvent(
+            list_widget.viewport(),
+            QHelpEvent(QEvent.Type.ToolTip, item_rect.center(), cursor_pos),
+        )
+        QApplication.sendEvent(
+            list_widget.viewport(),
+            QHelpEvent(QEvent.Type.ToolTip, blank, cursor_pos),
+        )
+        assert calls == [
+            (cursor_pos, str(image.resolve()), viewport),
+            (cursor_pos, list_widget.toolTip(), viewport),
+        ]
     finally:
         close_window(window)
 
