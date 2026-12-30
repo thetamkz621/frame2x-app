@@ -140,6 +140,8 @@ class ParamDef:
     minimum_source: ParamNumberSource | None = None
     maximum_source: ParamNumberSource | None = None
     default_source: ParamDefaultSource | None = None
+    # User-visible persistent output written by this parameter in a batch job.
+    batch_output: str = ""  # "" | file | directory
 
     def is_visible(self, parameters: dict[str, Any] | None = None) -> bool:
         if self.visible_when is None:
@@ -288,6 +290,8 @@ class NodeInterface:
     sections: tuple[str, ...] = ()
     validator: NodeValidator | None = None
     input_constraints: tuple[InputConstraint, ...] = ()
+    # A path-list parameter whose items become separate batch jobs.
+    batch_source_param: str = ""
 
 
 @dataclass(frozen=True)
@@ -459,6 +463,7 @@ class NodeDefinition:
                     "minimum": param.minimum,
                     "maximum": param.maximum,
                     "pattern": param.pattern,
+                    "batch_output": param.batch_output,
                 }
                 for param in self.params
             ],
@@ -486,6 +491,7 @@ class NodeDefinition:
                     ],
                     "params": [param.id for param in interface.params],
                     "sections": list(interface.sections),
+                    "batch_source_param": interface.batch_source_param,
                     "input_constraints": [
                         {"ports": list(item.ports), "mode": item.mode}
                         for item in interface.input_constraints

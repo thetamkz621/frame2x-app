@@ -8,6 +8,7 @@ import time
 from pathlib import Path
 
 from . import __version__, nodes, tools  # noqa: F401  (registers built-in nodes)
+from .core.batch import BatchHooks, BatchRunner, prepare_batch
 from .core.graph import GraphError, WorkflowGraph
 from .core.history import HistoryStore
 from .core.i18n import set_language, tr
@@ -62,6 +63,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="skip a node and block its downstream dependencies (repeatable)",
     )
     parser.add_argument("--workspace", type=Path, default=None, help="workspace directory")
+    parser.add_argument(
+        "--batch-output",
+        type=Path,
+        default=None,
+        help="parent directory for outputs produced by a video queue",
+    )
     parser.add_argument(
         "--workers",
         type=int,
@@ -173,6 +180,50 @@ def main(argv: list[str] | None = None) -> int:
     targets = args.target or graph.terminal_nodes()
     try:
         try:
+            batch_plan = prepare_batch(
+                graph,
+                targets,
+                registry=REGISTRY,
+                workspace=workspace,
+                output_parent=args.batch_output or (workspace / "outputs"),
+                force=targets if args.force else (),
+                skip=args.skip or (),
+            )
+            if batch_plan is not None:
+                batch_hooks = BatchHooks(
+                    log=None if args.quiet else _log,
+                    job_state=lambda index, state, message: _log(
+                        "", tr("批次"), f"{index}: {state} {message}".strip()
+                    )
+                    if not args.quiet
+                    else None,
+                )
+                batch_report = BatchRunner(
+                    workspace=workspace,
+                    hooks=batch_hooks,
+                    max_workers=workers,
+                    use_cache=not args.no_cache,
+                    record_history=not args.no_history,
+                    workflow_path=args.workflow,
+                    session_id=session.session_id,
+                ).run(batch_plan)
+                print(
+                    tr(
+                        "批量运行 {}: {} ({:.1f}s)",
+                        batch_report.batch_id,
+                        batch_report.state,
+                        batch_report.elapsed,
+                    )
+                )
+                for job in batch_report.jobs:
+                    print(f"  {job.job.index:04d} {job.state:<10} {job.job.source}")
+                    for output in job.outputs:
+                        print(f"    {output}")
+                print(tr("输出目录: {}", batch_report.output_root))
+                if batch_report.history_path is not None:
+                    print(tr("执行历史: {}", batch_report.history_path))
+                return 0 if batch_report.state == "succeeded" else 1
+
             report = scheduler.run(
                 graph,
                 targets=args.target,

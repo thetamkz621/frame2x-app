@@ -99,6 +99,10 @@
         <translation>Search nodes, runs, or artifacts…</translation>
     </message>
     <message>
+        <source>批次 {} · 第 {} 项</source>
+        <translation>Batch {} · item {}</translation>
+    </message>
+    <message>
         <source>工作流: {}</source>
         <translation>Workflow: {}</translation>
     </message>
@@ -805,6 +809,10 @@ The file or directory will be deleted and this cannot be undone.</translation>
         <translation>No runnable nodes in the workflow</translation>
     </message>
     <message>
+        <source>选择批量输出目录</source>
+        <translation>Choose batch output folder</translation>
+    </message>
+    <message>
         <source>运行中 {}/{}</source>
         <translation>Running {}/{}</translation>
     </message>
@@ -827,6 +835,14 @@ The file or directory will be deleted and this cannot be undone.</translation>
     <message>
         <source>运行失败: {}</source>
         <translation>Run failed: {}</translation>
+    </message>
+    <message>
+        <source>批量运行 {}/{} · {}</source>
+        <translation>Batch run {}/{} · {}</translation>
+    </message>
+    <message>
+        <source>批量运行失败: {}</source>
+        <translation>Batch run failed: {}</translation>
     </message>
     <message>
         <source>运行期间不能打开执行历史</source>
@@ -859,6 +875,42 @@ The file or directory will be deleted and this cannot be undone.</translation>
     <message>
         <source>已恢复历史工作流，尚未运行</source>
         <translation>Historical workflow restored; it has not been run.</translation>
+    </message>
+    <message>
+        <source>成功 {} · 失败 {} · 取消 {}</source>
+        <translation>Succeeded {} · Failed {} · Cancelled {}</translation>
+    </message>
+    <message>
+        <source>批量运行成功 · {:.1f}s</source>
+        <translation>Batch run succeeded · {:.1f}s</translation>
+    </message>
+    <message>
+        <source>批量运行完成：{}</source>
+        <translation>Batch run completed: {}</translation>
+    </message>
+    <message>
+        <source>批量运行已取消</source>
+        <translation>Batch run cancelled</translation>
+    </message>
+    <message>
+        <source>批量运行失败 · {:.1f}s</source>
+        <translation>Batch run failed · {:.1f}s</translation>
+    </message>
+    <message>
+        <source>批量运行结束：{}</source>
+        <translation>Batch run finished: {}</translation>
+    </message>
+    <message>
+        <source>批量运行结束：{}。输出目录：{}</source>
+        <translation>Batch run finished: {}. Output folder: {}</translation>
+    </message>
+    <message>
+        <source>批量失败原因: {}</source>
+        <translation>Batch failure details: {}</translation>
+    </message>
+    <message>
+        <source>批量运行失败</source>
+        <translation>Batch run failed</translation>
     </message>
     <message>
         <source>先选择要清除失败的子图</source>
@@ -1790,10 +1842,6 @@ Node-based video split / interpolation / upscaling / encoding workbench.</transl
         <translation>Video input</translation>
     </message>
     <message>
-        <source>选择要处理的视频文件</source>
-        <translation>Choose the video to process.</translation>
-    </message>
-    <message>
         <source>插帧</source>
         <translation>Interpolation</translation>
     </message>
@@ -1852,6 +1900,22 @@ Common variables: {video} {frames_pattern} {audio} {ffmpeg}</translation>
     <message>
         <source>列表顺序即处理与导出顺序；新内容追加到末尾，可拖放、右键移动或排序。</source>
         <translation>List order controls processing and export. New items are appended; drag, right-click, or sort to reorder.</translation>
+    </message>
+    <message>
+        <source>单个视频</source>
+        <translation>Single video</translation>
+    </message>
+    <message>
+        <source>每项单独运行整条工作流；列表顺序也是输出顺序。</source>
+        <translation>Runs the workflow separately for each item; list order is also output order.</translation>
+    </message>
+    <message>
+        <source>视频文件 (*.mp4 *.mkv *.mov *.webm *.avi *.m4v *.flv *.ts *.mts *.m2ts);;所有文件 (*)</source>
+        <translation>Video files (*.mp4 *.mkv *.mov *.webm *.avi *.m4v *.flv *.ts *.mts *.m2ts);;All files (*)</translation>
+    </message>
+    <message>
+        <source>视频队列</source>
+        <translation>Video queue</translation>
     </message>
     <message>
         <source>VFR 处理</source>
@@ -2006,6 +2070,10 @@ Common variables: {video} {frames_pattern} {audio} {ffmpeg}</translation>
         <translation>Appended to the FFmpeg output arguments. Shell syntax such as pipes and redirection is not supported.</translation>
     </message>
     <message>
+        <source>选择一个视频，或按队列批量处理多个视频</source>
+        <translation>Choose one video, or process a queue of videos as separate runs</translation>
+    </message>
+    <message>
         <source>数值越大降噪越强，-1 表示不降噪。</source>
         <translation>Higher values denoise more strongly; -1 disables denoising.</translation>
     </message>
@@ -2068,10 +2136,6 @@ Common variables: {video} {frames_pattern} {audio} {ffmpeg}</translation>
     <message>
         <source>选择或输入视频路径</source>
         <translation>Choose or enter a video path</translation>
-    </message>
-    <message>
-        <source>视频文件 (*.mp4 *.mkv *.mov *.webm *.avi *.m4v *.flv);;所有文件 (*)</source>
-        <translation>Video files (*.mp4 *.mkv *.mov *.webm *.avi *.m4v *.flv);;All files (*)</translation>
     </message>
     <message>
         <source>组输入</source>
@@ -2401,6 +2465,42 @@ Common variables: {video} {frames_pattern} {audio} {ffmpeg}</translation>
         <translation>Inaccessible</translation>
     </message>
     <message>
+        <source>等待</source>
+        <translation>Pending</translation>
+    </message>
+    <message>
+        <source>处理中</source>
+        <translation>Processing</translation>
+    </message>
+    <message>
+        <source>成功</source>
+        <translation>Succeeded</translation>
+    </message>
+    <message>
+        <source>失败</source>
+        <translation>Failed</translation>
+    </message>
+    <message>
+        <source>已取消</source>
+        <translation>Cancelled</translation>
+    </message>
+    <message>
+        <source>就绪</source>
+        <translation>Ready</translation>
+    </message>
+    <message>
+        <source>尚未添加视频</source>
+        <translation>No videos added</translation>
+    </message>
+    <message>
+        <source>{} 个视频 · {} 项不可用</source>
+        <translation>{} videos · {} unavailable</translation>
+    </message>
+    <message>
+        <source>{} 个视频</source>
+        <translation>{} videos</translation>
+    </message>
+    <message>
         <source>尚未添加图片</source>
         <translation>No images added</translation>
     </message>
@@ -2433,20 +2533,36 @@ Common variables: {video} {frames_pattern} {audio} {ffmpeg}</translation>
         <translation>; </translation>
     </message>
     <message>
-        <source>已添加 {} 张图片，{} 项未添加</source>
-        <translation>Added {} images; {} items not added</translation>
+        <source>所选文件夹中没有受支持的视频</source>
+        <translation>The selected folder contains no supported videos</translation>
     </message>
     <message>
         <source>未添加：{}</source>
         <translation>Not added: {}</translation>
     </message>
     <message>
+        <source>已添加 {} 个视频，{} 项未添加</source>
+        <translation>Added {} videos; {} items not added</translation>
+    </message>
+    <message>
+        <source>未添加视频（{} 项不可用）</source>
+        <translation>No videos added ({} items unavailable)</translation>
+    </message>
+    <message>
+        <source>已添加 {} 张图片，{} 项未添加</source>
+        <translation>Added {} images; {} items not added</translation>
+    </message>
+    <message>
         <source>未添加图片（{} 项不可用）</source>
-        <translation>No images added ({} unavailable)</translation>
+        <translation>No images added ({} items unavailable)</translation>
     </message>
     <message>
         <source>选择图片</source>
         <translation>Select images</translation>
+    </message>
+    <message>
+        <source>选择视频</source>
+        <translation>Select video</translation>
     </message>
     <message>
         <source>所有文件 (*)</source>
@@ -2457,8 +2573,16 @@ Common variables: {video} {frames_pattern} {audio} {ffmpeg}</translation>
         <translation>Select image folder</translation>
     </message>
     <message>
+        <source>选择视频文件夹</source>
+        <translation>Select video folder</translation>
+    </message>
+    <message>
         <source>正在收集图片…</source>
         <translation>Collecting images…</translation>
+    </message>
+    <message>
+        <source>正在收集视频…</source>
+        <translation>Collecting videos…</translation>
     </message>
     <message>
         <source>无法读取所选文件夹</source>
@@ -2490,6 +2614,10 @@ Common variables: {video} {frames_pattern} {audio} {ffmpeg}</translation>
     <message>
         <source>即时预览</source>
         <translation>Live preview</translation>
+    </message>
+    <message>
+        <source>选择队列项以预览视频</source>
+        <translation>Select a queue item to preview</translation>
     </message>
     <message>
         <source>选择视频文件后即可预览</source>
@@ -3269,6 +3397,33 @@ This will not delete artifacts, cache, run directories, or execution history. Co
     <message>
         <source>播放</source>
         <translation>Play</translation>
+    </message>
+</context>
+<context>
+    <name>VideoQueueInfoPanel</name>
+    <message>
+        <source>选择队列项以查看视频信息</source>
+        <translation>Select a queue item to view video information</translation>
+    </message>
+    <message>
+        <source>正在读取视频信息…</source>
+        <translation>Reading video information…</translation>
+    </message>
+    <message>
+        <source>文件不存在: {}</source>
+        <translation>File does not exist: {}</translation>
+    </message>
+    <message>
+        <source>无法读取视频信息</source>
+        <translation>Cannot read video information</translation>
+    </message>
+    <message>
+        <source>含音频</source>
+        <translation>Has audio</translation>
+    </message>
+    <message>
+        <source>无音频</source>
+        <translation>No audio</translation>
     </message>
 </context>
 <context>

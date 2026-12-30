@@ -35,6 +35,19 @@ def video_source_path(parameters: dict, workspace: Path) -> Path | None:
     return resolve_path(raw, workspace) if raw else None
 
 
+
+def video_source_paths(parameters: dict, workspace: Path) -> list[Path]:
+    """Resolve an explicit video queue while preserving its stored order."""
+    values = parameters.get("paths")
+    if not isinstance(values, (list, tuple)):
+        return []
+    return [
+        resolve_path(str(value), workspace)
+        for value in values
+        if str(value).strip()
+    ]
+
+
 def frame_sequence_source_settings(
     parameters: dict, workspace: Path
 ) -> tuple[Path | None, float]:

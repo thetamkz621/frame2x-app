@@ -133,6 +133,7 @@ REGISTRY.register(
                 default="outputs/images",
                 path_mode="directory",
                 required=True,
+                batch_output="directory",
             ),
             ParamDef(
                 id="include_index",

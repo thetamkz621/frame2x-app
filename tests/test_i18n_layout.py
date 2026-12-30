@@ -291,7 +291,7 @@ def test_node_file_dialogs_use_translated_titles_and_filters(
 
     assert open_file_calls[-1][1] == node_text.translate("视频文件")
     assert open_file_calls[-1][3] == node_text.translate(
-        "视频文件 (*.mp4 *.mkv *.mov *.webm *.avi *.m4v *.flv);;所有文件 (*)"
+        "视频文件 (*.mp4 *.mkv *.mov *.webm *.avi *.m4v *.flv *.ts *.mts *.m2ts);;所有文件 (*)"
     )
     assert open_files_calls[-1][1] == node_text.translate("图片队列")
     assert open_files_calls[-1][3] == node_text.translate(

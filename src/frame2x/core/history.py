@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import __version__ as APP_VERSION
+from .batch_history import BatchHistoryStore
 from .data_types import DATA_TYPES
 from .i18n import tr
 from .migrations import MigrationError, identity, migrate, register_format
@@ -27,8 +28,16 @@ from .run_log import RunLogEntry, load_run_log
 from .settings import DEFAULT_MAX_RUNS, load_quiet
 
 HISTORY_FORMAT = "frame2x.history"
-HISTORY_VERSION = 6
+HISTORY_VERSION = 7
 HISTORY_DIRNAME = "history"
+
+
+def history_v6_to_v7(payload: dict[str, Any]) -> dict[str, Any]:
+    """Attach normal runs to their parent batch when applicable."""
+    result = dict(payload)
+    result.setdefault("batch_id", "")
+    result.setdefault("batch_index", 0)
+    return result
 
 
 def history_v5_to_v6(payload: dict[str, Any]) -> dict[str, Any]:
@@ -93,6 +102,7 @@ register_format(
         3: history_v3_to_v4,
         4: history_v4_to_v5,
         5: history_v5_to_v6,
+        6: history_v6_to_v7,
     },
     "执行历史",
 )
@@ -298,6 +308,8 @@ class RunHistory:
     graph_digest: str = ""
     workflow_snapshot: dict[str, Any] | None = None
     execution_snapshot: dict[str, Any] | None = None
+    batch_id: str = ""
+    batch_index: int = 0
 
     @property
     def duration(self) -> float:
@@ -318,6 +330,8 @@ class RunHistory:
             "graph_digest": self.graph_digest,
             "workflow_snapshot": self.workflow_snapshot,
             "execution_snapshot": self.execution_snapshot,
+            "batch_id": self.batch_id,
+            "batch_index": self.batch_index,
             "records": [record.to_dict() for record in self.records],
         }
 
@@ -352,6 +366,8 @@ class RunHistory:
                     if isinstance(payload.get("execution_snapshot"), dict)
                     else None
                 ),
+                batch_id=str(payload.get("batch_id", "")),
+                batch_index=max(0, int(payload.get("batch_index", 0) or 0)),
                 records=[
                     ExecutionRecord.from_dict(item)
                     for item in payload.get("records") or []
@@ -461,10 +477,11 @@ class HistoryStore:
                     failed += 1
                 else:
                     deleted += 1
+        self._drop_orphan_batches()
         return HistoryDeleteResult(deleted=deleted, kept=kept, failed=failed)
 
     def clear(self, *, keep_run_ids: Collection[str] = ()) -> HistoryDeleteResult:
-        """Clear retained runs and logs."""
+        """Clear retained runs, logs, and batch parents."""
         if not self.root.is_dir():
             return HistoryDeleteResult()
         run_ids = {path.stem for path in self.root.glob("*.json")}
@@ -472,7 +489,13 @@ class HistoryStore:
             path.name.removesuffix(".log.jsonl")
             for path in self.root.glob("*.log.jsonl")
         )
-        return self.delete_runs(run_ids, keep_run_ids=keep_run_ids)
+        result = self.delete_runs(run_ids, keep_run_ids=keep_run_ids)
+        if not keep_run_ids:
+            batches = BatchHistoryStore(self.workspace)
+            if batches.root.is_dir():
+                for path in batches.root.glob("*.json"):
+                    path.unlink(missing_ok=True)
+        return result
 
     def save(self, history: RunHistory, *, final: bool = True) -> Path:
         with self._lock:
@@ -645,22 +668,130 @@ class HistoryStore:
             self._write(path_file, payload)
             return True
 
-    def _prune(self) -> None:
+    def attach_to_batch(
+        self, run_id: str, batch_id: str, batch_index: int
+    ) -> bool:
+        """Associate a completed child run with its batch parent."""
+        with self._lock:
+            path = self.root / f"{run_id}.json"
+            payload = self._read(path)
+            if payload is None:
+                return False
+            payload["batch_id"] = batch_id
+            payload["batch_index"] = max(0, int(batch_index))
+            self._write(path, payload)
+            return True
+
+    def mark_failed(self, run_id: str, error: str) -> bool:
+        """Correct a completed record when final output publication fails."""
+        with self._lock:
+            path = self.root / f"{run_id}.json"
+            payload = self._read(path)
+            if payload is None:
+                return False
+            payload["state"] = "failed"
+            payload["error"] = str(error)
+            self._write(path, payload)
+            return True
+
+    def relocate_paths(self, replacements: list[tuple[Path, Path]]) -> int:
+        """Rewrite artifact and serialized output paths after publishing."""
+        if not replacements:
+            return 0
+        pairs = [
+            (Path(old).expanduser().resolve(), Path(new).expanduser().resolve())
+            for old, new in replacements
+        ]
+
+        def rewrite(value):
+            if isinstance(value, str):
+                for old, new in pairs:
+                    try:
+                        candidate = Path(value).expanduser().resolve()
+                    except (OSError, RuntimeError, ValueError):
+                        continue
+                    try:
+                        relative = candidate.relative_to(old)
+                    except ValueError:
+                        continue
+                    return str(new / relative)
+                return value
+            if isinstance(value, list):
+                return [rewrite(item) for item in value]
+            if isinstance(value, dict):
+                return {key: rewrite(item) for key, item in value.items()}
+            return value
+
+        changed = 0
+        with self._lock:
+            for path in self.root.glob("*.json"):
+                payload = self._read(path)
+                if payload is None:
+                    continue
+                rewritten = rewrite(payload)
+                if rewritten != payload:
+                    self._write(path, rewritten)
+                    changed += 1
+        return changed
+
+    def batch_run_ids(self, batch_id: str) -> set[str]:
+        return {
+            path.stem
+            for path in self.root.glob("*.json")
+            if (payload := self._read(path)) is not None
+            and str(payload.get("batch_id", "")) == batch_id
+        }
+
+    def prune(self, *, preserve_batches: Collection[str] = ()) -> None:
+        with self._lock:
+            self._prune(preserve_batches=preserve_batches)
+
+    def _prune(self, *, preserve_batches: Collection[str] = ()) -> None:
         if self.max_runs <= 0:
             return
         files = list(self.root.glob("*.json"))
         if len(files) <= self.max_runs:
             return
-        files.sort(key=lambda path: (path.stat().st_mtime_ns, path.name))
-        for path in files[: len(files) - self.max_runs]:
-            try:
-                path.unlink()
-            except OSError:
-                pass
-            try:
-                self.log_path(path.stem).unlink()
-            except OSError:
-                pass
+        preserve = set(preserve_batches)
+        units: dict[str, list[Path]] = {}
+        for path in files:
+            payload = self._read(path)
+            batch_id = str((payload or {}).get("batch_id", ""))
+            key = f"batch:{batch_id}" if batch_id else f"run:{path.stem}"
+            units.setdefault(key, []).append(path)
+        ordered = sorted(
+            units.items(),
+            key=lambda item: min(
+                (path.stat().st_mtime_ns, path.name) for path in item[1]
+            ),
+        )
+        remaining = len(files)
+        for key, group in ordered:
+            if remaining <= self.max_runs:
+                break
+            if key.removeprefix("batch:") in preserve:
+                continue
+            for path in group:
+                try:
+                    path.unlink()
+                    self.log_path(path.stem).unlink(missing_ok=True)
+                    remaining -= 1
+                except OSError:
+                    pass
+        self._drop_orphan_batches()
+
+    def _drop_orphan_batches(self) -> None:
+        batches = BatchHistoryStore(self.workspace)
+        if not batches.root.is_dir():
+            return
+        for path in batches.root.glob("*.json"):
+            record = batches.load(path.stem)
+            if record is None:
+                continue
+            referenced = {job.run_id for job in record.jobs if job.run_id}
+            # A failed preflight has no child runs but is still a valid record.
+            if referenced and not (referenced & self.batch_run_ids(path.stem)):
+                path.unlink(missing_ok=True)
 
     # ------------------------------------------------------------------- read
     def load(self, run_id: str) -> RunHistory | None:

@@ -53,7 +53,6 @@ CATALOG = (
     QT_TRANSLATE_NOOP("NodeText", "视频输入"),
     QT_TRANSLATE_NOOP("NodeText", "视频文件"),
     QT_TRANSLATE_NOOP("NodeText", "选择或输入视频路径"),
-    QT_TRANSLATE_NOOP("NodeText", "视频文件 (*.mp4 *.mkv *.mov *.webm *.avi *.m4v *.flv);;所有文件 (*)"),
     QT_TRANSLATE_NOOP("NodeText", "组输入"),
     QT_TRANSLATE_NOOP("NodeText", "组输出"),
     QT_TRANSLATE_NOOP("NodeText", "节点组"),
@@ -80,7 +79,6 @@ CATALOG = (
     QT_TRANSLATE_NOOP("NodeText", "使用 rife-ncnn-vulkan 对帧序列进行插帧"),
     QT_TRANSLATE_NOOP("NodeText", "将视频拆分为帧序列与独立音轨"),
     QT_TRANSLATE_NOOP("NodeText", "把输入编码为视频"),
-    QT_TRANSLATE_NOOP("NodeText", "选择要处理的视频文件"),
     QT_TRANSLATE_NOOP("NodeText", "插帧"),
     QT_TRANSLATE_NOOP("NodeText", "超分"),
     QT_TRANSLATE_NOOP("NodeText", "时间 TTA"),
@@ -189,6 +187,11 @@ CATALOG = (
     QT_TRANSLATE_NOOP("NodeText", "自动使用默认 Vulkan 设备。"),
     QT_TRANSLATE_NOOP("NodeText", "转为 CFR 会增删帧以保持音画同步；保留平均帧率不增删帧，但可能导致音画不同步；拒绝则直接报错。"),
     QT_TRANSLATE_NOOP("NodeText", "列表顺序即处理与导出顺序；新内容追加到末尾，可拖放、右键移动或排序。"),
+    QT_TRANSLATE_NOOP("NodeText", "单个视频"),
+    QT_TRANSLATE_NOOP("NodeText", "每项单独运行整条工作流；列表顺序也是输出顺序。"),
+    QT_TRANSLATE_NOOP("NodeText", "视频文件 (*.mp4 *.mkv *.mov *.webm *.avi *.m4v *.flv *.ts *.mts *.m2ts);;所有文件 (*)"),
+    QT_TRANSLATE_NOOP("NodeText", "视频队列"),
+    QT_TRANSLATE_NOOP("NodeText", "选择一个视频，或按队列批量处理多个视频"),
 )
 
 

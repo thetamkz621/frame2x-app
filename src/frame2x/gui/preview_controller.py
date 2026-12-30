@@ -502,10 +502,21 @@ class PreviewController(QObject):
         parameters = dict(node.parameters)
         variant = node.variant or ""
         workspace = self.canvas.workspace
+        selected_video = None
+        if node.type == "video_source" and variant == "queue":
+            from .path_list_editor import PathListEditor
+
+            editor = item.param_editor("paths")
+            if isinstance(editor, PathListEditor):
+                selected_video = editor.current_path()
 
         def task() -> SourcePreviewData:
             return self._resolve_source(
-                node.type, parameters, variant, workspace
+                node.type,
+                parameters,
+                variant,
+                workspace,
+                selected_video=selected_video,
             )
 
         self.panel.show_waiting(
@@ -521,9 +532,18 @@ class PreviewController(QObject):
         parameters: dict,
         variant: str,
         workspace: Path,
+        *,
+        selected_video: Path | None = None,
     ) -> SourcePreviewData:
         if node_type == "video_source":
-            path = video_source_path(parameters, workspace)
+            if variant == "queue":
+                path = selected_video
+                if path is None:
+                    return SourcePreviewData(
+                        message=self.tr("选择队列项以预览视频")
+                    )
+            else:
+                path = video_source_path(parameters, workspace)
             if path is None:
                 return SourcePreviewData(
                     message=self.tr("选择视频文件后即可预览")

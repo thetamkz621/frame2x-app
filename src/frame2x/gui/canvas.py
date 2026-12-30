@@ -112,6 +112,7 @@ class NodeCanvas(QGraphicsView):
     rerun_node_requested = Signal(str)
     retry_branch_requested = Signal(str)
     reset_failure_requested = Signal(str)
+    source_selection_changed = Signal(str)
 
     def __init__(
         self,
@@ -1633,6 +1634,10 @@ class NodeCanvas(QGraphicsView):
             self.tr("水平等距") if axis == "horizontal" else self.tr("垂直等距"),
         )
         return True
+
+    def on_source_selection_changed(self, node_id: str) -> None:
+        """Refresh previews without marking the graph as edited."""
+        self.source_selection_changed.emit(node_id)
 
     def on_node_parameters_changed(self, node_id: str) -> None:
         if not self._edit_allowed():

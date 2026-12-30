@@ -597,6 +597,10 @@ class NodeItem(QGraphicsObject):
                     else ""
                 ),
                 dialog_title=node_text.translate(param.label),
+                media="video" if self.node.type == "video_source" else "image",
+            )
+            editor.selection_changed.connect(
+                lambda _index, node_id=self.node.id: self.canvas.on_source_selection_changed(node_id)
             )
             editor.value_changed.connect(
                 lambda paths, pid=param.id: self._set_param(pid, tuple(paths))
@@ -1221,7 +1225,21 @@ class NodeItem(QGraphicsObject):
         )
         self.setAcceptHoverEvents(not self._run_locked)
         for proxy in self._param_proxies:
-            proxy.setEnabled(not self._run_locked)
+            widget = proxy.widget()
+            editors = (
+                [widget]
+                if isinstance(widget, PathListEditor)
+                else list(widget.findChildren(PathListEditor))
+                if widget is not None
+                else []
+            )
+            if editors:
+                # Keep row selection available for source preview without edits.
+                for editor in editors:
+                    editor.set_read_only(self._run_locked)
+                proxy.setEnabled(True)
+            else:
+                proxy.setEnabled(not self._run_locked)
         if self._variant_combo is not None:
             self._variant_combo.setEnabled(not self._run_locked)
 

@@ -1188,6 +1188,7 @@ REGISTRY.register(
                     "视频文件 (*.mp4 *.mkv *.mov *.m4v *.webm);;所有文件 (*)"
                 ),
                 required=True,
+                batch_output="file",
             ),
             ParamDef(
                 id="codec",

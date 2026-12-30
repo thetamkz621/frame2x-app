@@ -29,6 +29,14 @@ from PySide6.QtWidgets import (
 from .. import __version__, capabilities, tools
 from ..capabilities import ProbeKind
 from ..core.artifacts import cleanup_old_runs, directory_size, run_cleanup_candidates
+from ..core.batch import (
+    BatchError,
+    BatchHooks,
+    BatchPlan,
+    BatchReport,
+    BatchRunner,
+    prepare_batch,
+)
 from ..core.cache import OutputCache
 from ..core.demo import demo_graph
 from ..core.failures import migrate_legacy_failures
@@ -94,6 +102,8 @@ def environment_problem_lines(
 
 class RunBridge(QObject):
     node_state = Signal(str, str, str)
+    batch_job_state = Signal(int, str, str)
+    batch_progress = Signal(int, int, str)
     node_progress = Signal(str, object)
     node_progress_text = Signal(str, str)
     node_output = Signal(str, object)
@@ -142,12 +152,14 @@ class MainWindow(QMainWindow):
         self._dirty = False
         self._running = False
         self._scheduler: Scheduler | None = None
+        self._batch_runner: BatchRunner | None = None
         self._thread: threading.Thread | None = None
         self._run_started = 0.0
         self._node_total = 0
         self._node_done = 0
         self._node_states: dict[str, str] = {}
         self._last_report: RunReport | None = None
+        self._batch_plan: BatchPlan | None = None
         self._dismissed_failures: set[str] = set()
         self._pending_document_action: tuple[str, object] | None = None
         self._screen_connected = False
@@ -171,11 +183,14 @@ class MainWindow(QMainWindow):
         self.canvas.rerun_node_requested.connect(self._rerun_node)
         self.canvas.retry_branch_requested.connect(self.retry_failed_branch)
         self.canvas.reset_failure_requested.connect(self.reset_failure_state)
+        self.canvas.source_selection_changed.connect(lambda _node_id: self._update_preview())
         self.canvas.scene().selectionChanged.connect(self._on_selection_changed)
         self.canvas.context_changed.connect(self._on_context_changed)
 
         self._bridge = RunBridge()
         self._bridge.node_state.connect(self._on_node_state)
+        self._bridge.batch_job_state.connect(self._on_batch_job_state)
+        self._bridge.batch_progress.connect(self._on_batch_progress)
         self._bridge.node_progress.connect(self._on_node_progress)
         self._bridge.node_progress_text.connect(self._on_node_progress_text)
         self._bridge.node_output.connect(self._on_node_output)
@@ -1182,9 +1197,44 @@ class MainWindow(QMainWindow):
             self._show_hint(self.tr("工作流中没有可运行的节点"), "warning")
             return
         snapshot = WorkflowGraph.from_dict(self.canvas.root_graph.to_dict())
-        plan_graph = snapshot
-        plan_targets = list(targets)
-        if snapshot.groups:
+        batch_plan: BatchPlan | None = None
+        try:
+            batch_plan = prepare_batch(
+                snapshot,
+                targets,
+                registry=self.registry,
+                workspace=self.workspace,
+                output_parent=self.workspace / "outputs",
+                force=force or (),
+                skip=skip or (),
+            )
+        except BatchError as exc:
+            self._show_hint(str(exc), "error")
+            return
+        if batch_plan is not None:
+            start = self.workspace / "outputs"
+            chosen = QFileDialog.getExistingDirectory(
+                self,
+                self.tr("选择批量输出目录"),
+                str(start if start.exists() else self.workspace),
+                QFileDialog.Option.ShowDirsOnly
+                | QFileDialog.Option.DontUseNativeDialog,
+            )
+            if not chosen:
+                return
+            batch_plan = prepare_batch(
+                snapshot,
+                targets,
+                registry=self.registry,
+                workspace=self.workspace,
+                output_parent=Path(chosen),
+                force=force or (),
+                skip=skip or (),
+                batch_id=batch_plan.batch_id,
+            )
+        plan_graph = batch_plan.expanded_graph if batch_plan is not None else snapshot
+        plan_targets = list(batch_plan.targets) if batch_plan is not None else list(targets)
+        if batch_plan is None and snapshot.groups:
             try:
                 plan_graph, target_map = expand_workflow(snapshot)
             except GraphError as exc:
@@ -1196,13 +1246,23 @@ class MainWindow(QMainWindow):
                 for node_id in target_map.get(target, [target])
             ]
         plan = plan_graph.ancestors(plan_targets)
-        forced = [node_id for node_id in (force or []) if node_id in plan]
-        skipped: list[str] = []
-        for node_id in skip or []:
-            mapped = target_map.get(node_id, [node_id]) if snapshot.groups else [node_id]
-            skipped.extend(item for item in mapped if item in plan)
-        skipped = sorted(set(skipped))
+        if batch_plan is not None:
+            forced = sorted(batch_plan.force)
+            skipped = sorted(batch_plan.skip)
+        else:
+            forced = [node_id for node_id in (force or []) if node_id in plan]
+            skipped = []
+            for node_id in skip or []:
+                mapped = (
+                    target_map.get(node_id, [node_id])
+                    if snapshot.groups
+                    else [node_id]
+                )
+                skipped.extend(item for item in mapped if item in plan)
+            skipped = sorted(set(skipped))
         self.canvas.reset_states()
+        self._batch_plan = batch_plan
+        self._reset_batch_queue_states()
         self._node_states.clear()
         self._dismissed_failures.clear()
         self._running = True
@@ -1250,19 +1310,44 @@ class MainWindow(QMainWindow):
             ),
             log=lambda node_id, label, message: self._bridge.log.emit(node_id, label, message),
         )
-        self._scheduler = Scheduler(
-            workspace=self.workspace,
-            hooks=hooks,
-            max_workers=self.settings.runtime.cpu_workers,
-            workflow_path=self._current_path,
-            session_id=self.session.session_id,
-        )
-        self._thread = threading.Thread(
-            target=self._run_worker,
-            args=(snapshot, list(targets), forced, skipped),
-            name="frame2x-run",
-            daemon=True,
-        )
+        if batch_plan is not None:
+            batch_hooks = BatchHooks(
+                node_state=hooks.node_state,
+                node_progress=hooks.node_progress,
+                node_progress_text=hooks.node_progress_text,
+                log=hooks.emit_log,
+                job_state=lambda index, state, message: self._bridge.batch_job_state.emit(index, state, message),
+                progress=lambda done, total, label: self._bridge.batch_progress.emit(done, total, label),
+            )
+            self._scheduler = None
+            self._batch_runner = BatchRunner(
+                workspace=self.workspace,
+                hooks=batch_hooks,
+                max_workers=self.settings.runtime.cpu_workers,
+                workflow_path=self._current_path,
+                session_id=self.session.session_id,
+            )
+            self._thread = threading.Thread(
+                target=self._run_batch_worker,
+                args=(batch_plan,),
+                name="frame2x-batch",
+                daemon=True,
+            )
+        else:
+            self._scheduler = Scheduler(
+                workspace=self.workspace,
+                hooks=hooks,
+                max_workers=self.settings.runtime.cpu_workers,
+                workflow_path=self._current_path,
+                session_id=self.session.session_id,
+            )
+            self._batch_runner = None
+            self._thread = threading.Thread(
+                target=self._run_worker,
+                args=(snapshot, list(targets), forced, skipped),
+                name="frame2x-run",
+                daemon=True,
+            )
         self._thread.start()
 
     def _run_worker(
@@ -1278,19 +1363,91 @@ class MainWindow(QMainWindow):
             payload = {"report": None, "state": "failed", "error": str(exc)}
         self._bridge.finished.emit(payload)
 
+    def _batch_queue_editor(self):
+        if self._batch_plan is None:
+            return None
+        expanded_id = self._batch_plan.source_node_id
+        item = self.canvas.node_items.get(expanded_id)
+        if item is None:
+            item = self.canvas.node_items.get(expanded_id.rsplit("::", 1)[-1])
+        if item is None:
+            return None
+        return item.param_editor("paths")
+
+    def _reset_batch_queue_states(self) -> None:
+        editor = self._batch_queue_editor()
+        if editor is not None and hasattr(editor, "reset_item_states"):
+            editor.reset_item_states()
+
+    def _on_batch_job_state(self, index: int, state: str, message: str) -> None:
+        editor = self._batch_queue_editor()
+        if editor is not None and hasattr(editor, "set_item_state"):
+            editor.set_item_state(index - 1, state, message)
+
+    def _on_batch_progress(self, done: int, total: int, label: str) -> None:
+        self.progress_bar.setRange(0, max(1, total))
+        self.progress_bar.setValue(min(done, total))
+        self.progress_bar.setFormat(f"%v / {total}")
+        self._set_run_status(
+            self.tr("批量运行 {}/{} · {}").format(done, total, label),
+            "running",
+        )
+
+    def _run_batch_worker(self, plan: BatchPlan) -> None:
+        runner = self._batch_runner
+        assert runner is not None
+        try:
+            report = runner.run(plan)
+            payload = {
+                "report": report,
+                "state": report.state,
+                "error": report.error,
+                "batch": True,
+            }
+        except Exception as exc:  # noqa: BLE001 - report unexpected batch failures
+            self._bridge.log.emit("", "运行", self.tr("批量运行失败: {}").format(exc))
+            payload = {
+                "report": None,
+                "state": "failed",
+                "error": str(exc),
+                "batch": True,
+            }
+        self._bridge.finished.emit(payload)
+
     def cancel_run(self) -> None:
-        if not self._running or self._scheduler is None:
+        if not self._running or (self._scheduler is None and self._batch_runner is None):
             return
         self.action_cancel.setEnabled(False)
         self._set_run_status(self.tr("正在取消…"), "running")
         self._append_log("运行", self.tr("已请求取消"))
-        self._scheduler.cancel()
+        if self._batch_runner is not None:
+            self._batch_runner.cancel()
+        elif self._scheduler is not None:
+            self._scheduler.cancel()
 
     def _on_node_state(self, node_id: str, state: str, message: str) -> None:
         root, separator, _ = node_id.partition("::")
         if separator:
-            # expanded group member: the visible container is still running
-            self.canvas.set_node_state(root, "running", self.tr("执行中"))
+            # Expanded members roll their state into the visible container.
+            container_state = (
+                state
+                if state
+                in {
+                    "succeeded",
+                    "cached",
+                    "replayed",
+                    "failed",
+                    "cancelled",
+                    "blocked",
+                    "skipped",
+                }
+                else "running"
+            )
+            self.canvas.set_node_state(
+                root,
+                container_state,
+                message or self.tr("执行中"),
+            )
         self.canvas.set_node_state(node_id, state, message)
         previous = self._node_states.get(node_id)
         self._node_states[node_id] = state
@@ -1304,7 +1461,7 @@ class MainWindow(QMainWindow):
             "cancelled",
             "blocked",
             "skipped",
-        }:
+        } and self._batch_plan is None:
             self._node_done += 1
             self.progress_bar.setValue(min(self._node_done, self._node_total))
             if self._running:
@@ -1432,55 +1589,103 @@ class MainWindow(QMainWindow):
         self.action_run_skip.setEnabled(True)
         self.action_cancel.setEnabled(False)
         self.progress_bar.hide()
+        is_batch = bool(payload.get("batch"))
         report = payload.get("report")
-        self._last_report = report
+        self._last_report = None if is_batch else report
         self._update_failure_actions()
         state = payload.get("state", "failed")
         error = payload.get("error", "")
         elapsed = report.elapsed if report is not None else 0.0
-        if report is not None:
-            self.canvas.set_outputs(report.outputs)
-            for node_id, record in report.records.items():
-                self.canvas.set_node_state(node_id, record.state.value, record.message)
-            self._apply_group_states(report)
-            self.canvas.record_execution_snapshots(report.records)
-        self.preview_controller.on_run_finished(
-            report.outputs if report is not None else {}
-        )
-        if state == "succeeded":
-            cached = (
-                sum(1 for record in report.records.values() if record.state.value == "cached")
-                if report is not None
-                else 0
-            )
-            suffix = self.tr(" · {} 个命中缓存").format(cached) if cached else ""
-            self._set_run_status(
-                self.tr("运行成功 · {:.1f}s{}").format(elapsed, suffix), "success"
-            )
-            self._show_hint(
-                self.tr("运行完成 · {:.1f}s{}").format(elapsed, suffix), "success"
-            )
-            self._append_log(
-                "运行", self.tr("完成，用时 {:.1f}s{}").format(elapsed, suffix)
-            )
-        elif state == "cancelled":
-            self._set_run_status(self.tr("已取消"))
-            self._show_hint(self.tr("运行已取消"), "info")
-            self._append_log("运行", self.tr("运行已取消"))
+        if is_batch:
+            self.preview_controller.on_run_finished({})
+            if isinstance(report, BatchReport):
+                succeeded = sum(job.state == "succeeded" for job in report.jobs)
+                failed = sum(job.state == "failed" for job in report.jobs)
+                cancelled = sum(job.state == "cancelled" for job in report.jobs)
+                detail = self.tr("成功 {} · 失败 {} · 取消 {}").format(
+                    succeeded, failed, cancelled
+                )
+                if state == "succeeded":
+                    self._set_run_status(
+                        self.tr("批量运行成功 · {:.1f}s").format(elapsed), "success"
+                    )
+                    self._show_hint(
+                        self.tr("批量运行完成：{}").format(detail), "success"
+                    )
+                elif state == "cancelled":
+                    self._set_run_status(self.tr("批量运行已取消"))
+                    self._show_hint(detail, "info")
+                else:
+                    self._set_run_status(
+                        self.tr("批量运行失败 · {:.1f}s").format(elapsed), "error"
+                    )
+                    first_error = error.strip().splitlines()[0] if error.strip() else ""
+                    self._show_hint(
+                        first_error or self.tr("批量运行结束：{}").format(detail),
+                        "error",
+                    )
+                self._append_log(
+                    "运行", self.tr("批量运行结束：{}。输出目录：{}").format(
+                        detail, report.output_root
+                    )
+                )
+                if state == "failed" and error:
+                    self._append_log("运行", self.tr("批量失败原因: {}").format(error))
+            else:
+                self._set_run_status(self.tr("批量运行失败"), "error")
+                self._show_hint(self.tr("批量运行失败"), "error")
+                self._append_log("运行", self.tr("批量运行失败"))
         else:
-            self._set_run_status(
-                self.tr("运行失败 · {:.1f}s").format(elapsed), "error"
+            if report is not None:
+                self.canvas.set_outputs(report.outputs)
+                for node_id, record in report.records.items():
+                    self.canvas.set_node_state(node_id, record.state.value, record.message)
+                self._apply_group_states(report)
+                self.canvas.record_execution_snapshots(report.records)
+            self.preview_controller.on_run_finished(
+                report.outputs if report is not None else {}
             )
-            self._show_hint(
-                self.tr("运行失败：{}").format(error) if error else self.tr("运行失败"),
-                "error",
-            )
-            self._append_log("运行", self.tr("失败: {}").format(error))
+            if state == "succeeded":
+                cached = (
+                    sum(
+                        1
+                        for record in report.records.values()
+                        if record.state.value == "cached"
+                    )
+                    if report is not None
+                    else 0
+                )
+                suffix = self.tr(" · {} 个命中缓存").format(cached) if cached else ""
+                self._set_run_status(
+                    self.tr("运行成功 · {:.1f}s{}").format(elapsed, suffix), "success"
+                )
+                self._show_hint(
+                    self.tr("运行完成 · {:.1f}s{}").format(elapsed, suffix), "success"
+                )
+                self._append_log(
+                    "运行", self.tr("完成，用时 {:.1f}s{}").format(elapsed, suffix)
+                )
+            elif state == "cancelled":
+                self._set_run_status(self.tr("已取消"))
+                self._show_hint(self.tr("运行已取消"), "info")
+                self._append_log("运行", self.tr("运行已取消"))
+            else:
+                self._set_run_status(
+                    self.tr("运行失败 · {:.1f}s").format(elapsed), "error"
+                )
+                self._show_hint(
+                    self.tr("运行失败：{}").format(error)
+                    if error
+                    else self.tr("运行失败"),
+                    "error",
+                )
+                self._append_log("运行", self.tr("失败: {}").format(error))
         if report is not None and report.history_path is not None:
             self._append_log(
                 "运行", self.tr("执行历史: {}").format(report.history_path)
             )
         self._scheduler = None
+        self._batch_runner = None
         self._thread = None
         self.canvas.setFocus()
         pending = self._pending_document_action

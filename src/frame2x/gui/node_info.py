@@ -311,7 +311,125 @@ class VideoSourceInfoPanel(NodeInfoPanel):
         self._show_empty()
 
 
+class VideoQueueInfoPanel(NodeInfoPanel):
+    """Compact details for the selected video without probing the whole queue."""
+
+    def __init__(self, item: NodeItem) -> None:
+        super().__init__(item)
+        self.setObjectName("node_info")
+        self.setFixedHeight(44)
+        self._timer = QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.setInterval(250)
+        self._timer.timeout.connect(self.refresh)
+        self._key: tuple[str, int, int] | None = None
+        self._cache: dict[tuple[str, int, int], VideoData | None] = {}
+        self._text = ""
+        self._error = False
+        self.label = QLabel()
+        self.label.setWordWrap(True)
+        self.label.setFixedHeight(32)
+        self.label.setAlignment(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(8, 5, 8, 5)
+        layout.addWidget(self.label)
+        editor = self._editor()
+        if editor is not None:
+            editor.selection_changed.connect(lambda _index: self._schedule())
+            editor.value_changed.connect(lambda _paths: self._schedule())
+        self._show(self.tr("选择队列项以查看视频信息"), error=False)
+
+    def _editor(self):
+        from .path_list_editor import PathListEditor
+
+        widget = self.item.param_editor("paths")
+        return widget if isinstance(widget, PathListEditor) else None
+
+    def _show(self, text: str, *, error: bool) -> None:
+        self._text = text
+        self._error = error
+        self.label.setText(text)
+        self.label.setToolTip(text)
+        color = theme.ERROR if error else theme.TEXT
+        border = theme.ERROR if error else theme.INFO_BORDER
+        self.setStyleSheet(
+            f"QWidget#node_info {{ background: {theme.INFO_BG}; "
+            f"border: 1px solid {border}; border-radius: 5px; }}"
+            "QWidget#node_info QLabel { background: transparent; border: none; "
+            f"color: {color}; font-size: 10px; }}"
+        )
+
+    def _schedule(self) -> None:
+        self._key = None
+        self._show(self.tr("正在读取视频信息…"), error=False)
+        self._timer.start()
+
+    def refresh(self) -> None:
+        editor = self._editor()
+        path = editor.current_path() if editor is not None else None
+        if path is None:
+            self._key = None
+            self._show(self.tr("选择队列项以查看视频信息"), error=False)
+            return
+        try:
+            stat = path.stat()
+        except OSError:
+            self._key = None
+            self._show(self.tr("文件不存在: {}").format(path.name), error=True)
+            return
+        key = (str(path), stat.st_mtime_ns, stat.st_size)
+        if key == self._key:
+            return
+        self._key = key
+        if key in self._cache:
+            cached = self._cache[key]
+            if cached is not None:
+                self._show(self._format_video(cached), error=False)
+                return
+        try:
+            video = VideoData.from_path(path)
+        except Exception as exc:  # noqa: BLE001 - surface probe errors in the node
+            text = str(exc).strip().splitlines()
+            message = text[0] if text else self.tr("无法读取视频信息")
+            self._cache[key] = None
+            self._show(message, error=True)
+            return
+        self._cache[key] = video
+        self._show(self._format_video(video), error=False)
+
+    def _format_video(self, video: VideoData) -> str:
+        parts = []
+        if video.width and video.height:
+            parts.append(f"{video.width}×{video.height}")
+        if video.fps:
+            parts.append(f"{video.fps:.3g} fps")
+        if video.duration:
+            parts.append(format_duration(video.duration))
+        if video.codec:
+            parts.append(video.codec.upper())
+        if video.has_audio:
+            parts.append(video.audio_codec.upper() or self.tr("含音频"))
+        else:
+            parts.append(self.tr("无音频"))
+        return " · ".join(parts)
+
+    def on_parameters_changed(self, param_id: str) -> None:
+        if param_id == "paths":
+            self._schedule()
+
+    def retranslate_ui(self) -> None:
+        if self._error:
+            self.refresh()
+        elif self._key is not None:
+            self._key = None
+            self.refresh()
+        else:
+            self._show(self.tr("选择队列项以查看视频信息"), error=False)
+
+
 def create_node_info(item: NodeItem) -> NodeInfoPanel | None:
     if item.definition.type == "video_source":
+        if item.node.variant == "queue":
+            return VideoQueueInfoPanel(item)
         return VideoSourceInfoPanel(item)
     return None

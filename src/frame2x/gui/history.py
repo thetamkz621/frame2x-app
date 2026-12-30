@@ -570,8 +570,24 @@ class HistoryDialog(QDialog):
         self.run_list.clear()
         for run in self._filtered_runs:
             stamp = format_timestamp(run.started_at)
+            batch = (
+                self.tr("批次 {} · 第 {} 项").format(
+                    run.batch_id, run.batch_index
+                )
+                if run.batch_id
+                else ""
+            )
             item = QListWidgetItem(
-                f"{stamp} · {state_label(run.state)} · {run.run_id}"
+                " · ".join(
+                    part
+                    for part in (
+                        stamp,
+                        state_label(run.state),
+                        batch,
+                        run.run_id,
+                    )
+                    if part
+                )
             )
             item.setData(Qt.ItemDataRole.UserRole, run.run_id)
             lines = [

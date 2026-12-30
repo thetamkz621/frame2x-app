@@ -1,4 +1,4 @@
-"""Ordered editor for explicit image queues."""
+"""Ordered editor for explicit media queues."""
 
 from __future__ import annotations
 
@@ -29,10 +29,17 @@ from ..core.image_queue import (
     snapshot_image_folder,
     sort_image_paths,
 )
+from ..core.video_queue import (
+    VideoQueueIssue,
+    inspect_video_queue,
+    snapshot_video_folder,
+    sort_video_paths,
+)
 
 _PATH_ROLE = Qt.ItemDataRole.UserRole
 _RESOLVED_ROLE = Qt.ItemDataRole.UserRole + 1
 _ISSUE_ROLE = Qt.ItemDataRole.UserRole + 2
+_STATE_ROLE = Qt.ItemDataRole.UserRole + 3
 
 
 class _PathListWidget(QListWidget):
@@ -79,9 +86,10 @@ class _FolderScanSignals(QObject):
 
 
 class PathListEditor(QWidget):
-    """An explicit image queue with batch additions, ordering, and status."""
+    """An explicit media queue with batch additions, ordering, and status."""
 
     value_changed = Signal(object)
+    selection_changed = Signal(int)
 
     def __init__(
         self,
@@ -91,14 +99,19 @@ class PathListEditor(QWidget):
         dialog_parent: QWidget | None = None,
         file_filter: str = "",
         dialog_title: str = "",
+        media: str = "image",
         parent=None,
     ) -> None:
         super().__init__(parent)
+        if media not in {"image", "video"}:
+            raise ValueError(f"unknown queue media: {media}")
+        self._media = media
         self._workspace = Path(workspace) if workspace is not None else Path.cwd()
         self._dialog_parent = dialog_parent
         self._file_filter = file_filter
         self._dialog_title = dialog_title
         self._emit_enabled = True
+        self._read_only = False
         self._folder_scan_serial = 0
         self._folder_scan_signals: _FolderScanSignals | None = None
 
@@ -111,12 +124,12 @@ class PathListEditor(QWidget):
             self._on_order_changed, Qt.ConnectionType.QueuedConnection
         )
         self.list_widget.refresh_requested.connect(self.refresh_statuses)
-        self.list_widget.itemSelectionChanged.connect(self._refresh_summary)
+        self.list_widget.itemSelectionChanged.connect(self._on_selection_changed)
         self.list_widget.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.list_widget.customContextMenuRequested.connect(self._show_context_menu)
 
         self.add_button = QPushButton(self.tr("添加…"))
-        self.add_menu = QMenu(self.add_button)
+        self.add_menu = self._create_menu()
         self._add_file_action = self.add_menu.addAction(self.tr("添加文件…"))
         self._add_folder_action = self.add_menu.addAction(self.tr("添加文件夹…"))
         self._add_recursive_action = self.add_menu.addAction(
@@ -134,7 +147,7 @@ class PathListEditor(QWidget):
         self.remove_button = QPushButton(self.tr("移除"))
         self.clear_button = QPushButton(self.tr("清空"))
         self.sort_button = QPushButton(self.tr("排序…"))
-        self.sort_menu = QMenu(self.sort_button)
+        self.sort_menu = self._create_menu()
         self._sort_name_action = self.sort_menu.addAction(self.tr("按文件名排序"))
         self._sort_path_action = self.sort_menu.addAction(self.tr("按路径排序"))
         self._sort_name_action.triggered.connect(lambda: self._sort_entries("name"))
@@ -165,6 +178,27 @@ class PathListEditor(QWidget):
         layout.addLayout(buttons)
         layout.addWidget(self.notice_label)
         self.set_paths(paths)
+
+    def _create_menu(self) -> QMenu:
+        # Menus owned by a button inside a QGraphicsProxyWidget are embedded
+        # in that proxy and can be painted below later node sections. Parent
+        # them to the top-level canvas instead so they remain real popups.
+        menu = QMenu(self._dialog_parent)
+        self.destroyed.connect(menu.deleteLater)
+        return menu
+
+    def set_read_only(self, read_only: bool) -> None:
+        """Keep row selection available while disabling queue mutations."""
+        self._read_only = bool(read_only)
+        self.list_widget.setDragEnabled(not self._read_only)
+        self.list_widget.setAcceptDrops(not self._read_only)
+        self.list_widget.setContextMenuPolicy(
+            Qt.ContextMenuPolicy.NoContextMenu
+            if self._read_only
+            else Qt.ContextMenuPolicy.CustomContextMenu
+        )
+        self.add_button.setEnabled(not self._read_only)
+        self._refresh_summary()
 
     def set_help(self, text: str) -> None:
         """Show parameter help over the list while keeping item path tooltips."""
@@ -207,35 +241,108 @@ class PathListEditor(QWidget):
             path = Path(raw).expanduser()
             return path if path.is_absolute() else self._workspace / path
 
-    def _issue_text(self, issue: ImageQueueIssue) -> str:
+    def _inspect(self, paths):
+        if self._media == "video":
+            return inspect_video_queue(paths)
+        return inspect_image_queue(paths)
+
+    def _select_importable(self, paths):
+        if self._media == "video":
+            entries = inspect_video_queue(paths)
+            accepted = tuple(entry.path for entry in entries if entry.available)
+            rejected = tuple(entry for entry in entries if not entry.available)
+            return accepted, rejected
+        return select_importable_images(paths)
+
+    def _snapshot_folder(self, path: Path, *, recursive: bool):
+        if self._media == "video":
+            return snapshot_video_folder(path, recursive=recursive)
+        return snapshot_image_folder(path, recursive=recursive)
+
+    def _sort_paths(self, paths, *, by: str):
+        if self._media == "video":
+            return sort_video_paths(paths, by=by)
+        return sort_image_paths(paths, by=by)
+
+    def _issue_text(self, issue) -> str:
         labels = {
-            ImageQueueIssue.MISSING: self.tr("文件不存在"),
-            ImageQueueIssue.NOT_FILE: self.tr("不是文件"),
-            ImageQueueIssue.UNSUPPORTED: self.tr("不支持的格式"),
-            ImageQueueIssue.UNREADABLE: self.tr("无法访问"),
+            ImageQueueIssue.MISSING.value: self.tr("文件不存在"),
+            ImageQueueIssue.NOT_FILE.value: self.tr("不是文件"),
+            ImageQueueIssue.UNSUPPORTED.value: self.tr("不支持的格式"),
+            ImageQueueIssue.UNREADABLE.value: self.tr("无法访问"),
+            VideoQueueIssue.MISSING.value: self.tr("文件不存在"),
+            VideoQueueIssue.NOT_FILE.value: self.tr("不是文件"),
+            VideoQueueIssue.UNREADABLE.value: self.tr("无法访问"),
         }
-        return labels[issue]
+        return labels[getattr(issue, "value", str(issue))]
+
+    def current_index(self) -> int:
+        rows = self._selected_rows()
+        return rows[0] if rows else -1
+
+    def current_path(self) -> Path | None:
+        index = self.current_index()
+        if index < 0:
+            return None
+        item = self.list_widget.item(index)
+        return Path(str(item.data(_RESOLVED_ROLE)))
+
+    def set_item_state(self, index: int, state: str, message: str = "") -> None:
+        if index < 0 or index >= self.list_widget.count():
+            return
+        item = self.list_widget.item(index)
+        item.setData(_STATE_ROLE, (state, message))
+        self._style_item(item, self._inspect((Path(str(item.data(_RESOLVED_ROLE))),))[0])
+
+    def _clear_item_states(self) -> None:
+        for index in range(self.list_widget.count()):
+            self.list_widget.item(index).setData(_STATE_ROLE, None)
+
+    def reset_item_states(self) -> None:
+        for index in range(self.list_widget.count()):
+            self.list_widget.item(index).setData(_STATE_ROLE, None)
+        self.refresh_statuses()
 
     def _make_item(self, raw: str) -> QListWidgetItem:
         resolved = self._resolve(raw)
-        entry = inspect_image_queue((resolved,))[0]
         item = QListWidgetItem()
         item.setData(_PATH_ROLE, raw)
         item.setData(_RESOLVED_ROLE, str(resolved))
-        self._style_item(item, entry)
         return item
 
     def _style_item(self, item: QListWidgetItem, entry) -> None:
         issue = entry.issue
         item.setData(_ISSUE_ROLE, issue.value if issue is not None else "")
         parent = str(entry.path.parent)
-        second_line = (
-            parent if issue is None else f"{self._issue_text(issue)} · {parent}"
-        )
-        item.setText(f"{entry.path.name or str(entry.path)}\n{second_line}")
+        state = item.data(_STATE_ROLE)
+        if self._media == "video":
+            index = self.list_widget.row(item) + 1
+            first = f"{index:04d}  {entry.path.name or str(entry.path)}"
+            if issue is not None:
+                second = self._issue_text(issue)
+            elif isinstance(state, tuple) and state:
+                labels = {
+                    "pending": self.tr("等待"),
+                    "running": self.tr("处理中"),
+                    "succeeded": self.tr("成功"),
+                    "failed": self.tr("失败"),
+                    "cancelled": self.tr("已取消"),
+                }
+                second = labels.get(str(state[0]), str(state[0]))
+            else:
+                second = self.tr("就绪")
+            text = f"{first}\n{second}"
+        else:
+            second_line = (
+                parent if issue is None else f"{self._issue_text(issue)} · {parent}"
+            )
+            text = f"{entry.path.name or str(entry.path)}\n{second_line}"
+        item.setText(text)
         tooltip = str(entry.path)
         if issue is not None:
             tooltip += f"\n{self._issue_text(issue)}"
+        elif isinstance(state, tuple) and len(state) > 1 and state[1]:
+            tooltip += f"\n{state[1]}"
         item.setToolTip(tooltip)
         if issue is None:
             item.setIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_FileIcon))
@@ -253,6 +360,7 @@ class PathListEditor(QWidget):
             self.list_widget.addItem(item)
             if selected is not None and raw in selected:
                 item.setSelected(True)
+        self._restyle_all()
         self._refresh_summary()
 
     def set_paths(self, paths) -> None:
@@ -264,14 +372,21 @@ class PathListEditor(QWidget):
         finally:
             self._emit_enabled = True
 
-    def refresh_statuses(self) -> None:
-        """Recheck metadata without changing stored paths or queue order."""
+    def _restyle_all(self) -> None:
         for index in range(self.list_widget.count()):
             item = self.list_widget.item(index)
             resolved = Path(str(item.data(_RESOLVED_ROLE)))
-            entry = inspect_image_queue((resolved,))[0]
+            entry = self._inspect((resolved,))[0]
             self._style_item(item, entry)
+
+    def refresh_statuses(self) -> None:
+        """Recheck metadata without changing stored paths or queue order."""
+        self._restyle_all()
         self._refresh_summary()
+
+    def _on_selection_changed(self) -> None:
+        self._refresh_summary()
+        self.selection_changed.emit(self.current_index())
 
     def _refresh_summary(self) -> None:
         count = self.list_widget.count()
@@ -280,7 +395,14 @@ class PathListEditor(QWidget):
             for index in range(count)
             if self.list_widget.item(index).data(_ISSUE_ROLE)
         )
-        if count == 0:
+        if self._media == "video":
+            if count == 0:
+                text = self.tr("尚未添加视频")
+            elif unavailable:
+                text = self.tr("{} 个视频 · {} 项不可用").format(count, unavailable)
+            else:
+                text = self.tr("{} 个视频").format(count)
+        elif count == 0:
             text = self.tr("尚未添加图片")
         elif unavailable:
             text = self.tr("{} 张图片 · {} 项不可用").format(count, unavailable)
@@ -288,9 +410,11 @@ class PathListEditor(QWidget):
             text = self.tr("{} 张图片").format(count)
         self.summary_label.setText(text)
         self.summary_label.setToolTip(text)
-        self.remove_button.setEnabled(bool(self.list_widget.selectedItems()))
-        self.clear_button.setEnabled(count > 0)
-        self.sort_button.setEnabled(count > 1)
+        self.remove_button.setEnabled(
+            not self._read_only and bool(self.list_widget.selectedItems())
+        )
+        self.clear_button.setEnabled(not self._read_only and count > 0)
+        self.sort_button.setEnabled(not self._read_only and count > 1)
 
     def _show_notice(self, text: str) -> None:
         self.notice_label.setText(text)
@@ -310,8 +434,8 @@ class PathListEditor(QWidget):
 
     def _add_paths(self, paths) -> None:
         normalized = [self._normalize_new(raw) for raw in paths]
-        accepted, rejected = select_importable_images(normalized)
-        accepted = sort_image_paths(accepted, by="name")
+        accepted, rejected = self._select_importable(normalized)
+        accepted = self._sort_paths(accepted, by="name")
         if accepted:
             self._rebuild(list(self.paths()) + [str(path) for path in accepted])
             self._emit_value()
@@ -325,7 +449,12 @@ class PathListEditor(QWidget):
     def _rejected_notice(self, accepted: int, rejected) -> tuple[str, str]:
         counts = Counter(entry.issue for entry in rejected)
         parts = []
-        for issue in ImageQueueIssue:
+        issue_types = (
+            (VideoQueueIssue.MISSING, VideoQueueIssue.NOT_FILE, VideoQueueIssue.UNREADABLE)
+            if self._media == "video"
+            else tuple(ImageQueueIssue)
+        )
+        for issue in issue_types:
             count = counts.get(issue)
             if not count:
                 continue
@@ -337,22 +466,23 @@ class PathListEditor(QWidget):
             }
             parts.append(labels[issue].format(count))
         reason = self.tr("；").join(parts)
+        if self._media == "video":
+            added = self.tr("已添加 {} 个视频，{} 项未添加")
+            none = self.tr("未添加视频（{} 项不可用）")
+        else:
+            added = self.tr("已添加 {} 张图片，{} 项未添加")
+            none = self.tr("未添加图片（{} 项不可用）")
         if accepted:
-            short = self.tr("已添加 {} 张图片，{} 项未添加").format(
-                accepted, len(rejected)
-            )
+            short = added.format(accepted, len(rejected))
             detail = self.tr("未添加：{}").format(reason)
             return short, detail
-        return (
-            self.tr("未添加图片（{} 项不可用）").format(len(rejected)),
-            self.tr("未添加：{}").format(reason),
-        )
+        return none.format(len(rejected)), self.tr("未添加：{}").format(reason)
 
     def _choose_files(self) -> None:
         parent = self._dialog_parent or self
         paths, _ = QFileDialog.getOpenFileNames(
             parent,
-            self._dialog_title or self.tr("选择图片"),
+            self._dialog_title or (self.tr("选择视频") if self._media == "video" else self.tr("选择图片")),
             str(Path.home()),
             self._file_filter or self.tr("所有文件 (*)"),
             options=QFileDialog.Option.DontUseNativeDialog,
@@ -375,7 +505,7 @@ class PathListEditor(QWidget):
         parent = self._dialog_parent or self
         directory = QFileDialog.getExistingDirectory(
             parent,
-            self.tr("选择图片文件夹"),
+            self.tr("选择视频文件夹") if self._media == "video" else self.tr("选择图片文件夹"),
             str(Path.home()),
             QFileDialog.Option.ShowDirsOnly | QFileDialog.Option.DontUseNativeDialog,
         )
@@ -391,12 +521,12 @@ class PathListEditor(QWidget):
         signals.finished.connect(self._on_folder_scan_finished)
         self._folder_scan_signals = signals
         self.add_button.setEnabled(False)
-        self._show_notice(self.tr("正在收集图片…"))
+        self._show_notice(self.tr("正在收集视频…") if self._media == "video" else self.tr("正在收集图片…"))
         root = self._normalize_new(directory)
 
         def task() -> None:
             try:
-                result = snapshot_image_folder(root, recursive=recursive)
+                result = self._snapshot_folder(root, recursive=recursive)
                 error = ""
             except Exception as exc:  # noqa: BLE001 - reported by the editor
                 result = ()
@@ -405,7 +535,7 @@ class PathListEditor(QWidget):
 
         threading.Thread(
             target=task,
-            name="frame2x-image-queue-scan",
+            name=f"frame2x-{self._media}-queue-scan",
             daemon=True,
         ).start()
 
@@ -423,7 +553,7 @@ class PathListEditor(QWidget):
             return
         paths = tuple(map(str, result))
         if not paths:
-            self._show_notice(self.tr("所选文件夹中没有受支持的图片"))
+            self._show_notice(self.tr("所选文件夹中没有受支持的视频") if self._media == "video" else self.tr("所选文件夹中没有受支持的图片"))
             return
         self._rebuild(list(self.paths()) + list(paths))
         self._emit_value()
@@ -436,6 +566,8 @@ class PathListEditor(QWidget):
         self._on_order_changed()
 
     def _on_order_changed(self) -> None:
+        self._clear_item_states()
+        self._restyle_all()
         self._refresh_summary()
         self._emit_value()
 
@@ -450,7 +582,7 @@ class PathListEditor(QWidget):
         buckets: dict[Path, deque[str]] = defaultdict(deque)
         for resolved, raw in pairs:
             buckets[resolved].append(raw)
-        ordered_paths = sort_image_paths((resolved for resolved, _raw in pairs), by=by)
+        ordered_paths = self._sort_paths((resolved for resolved, _raw in pairs), by=by)
         ordered_raw = [buckets[path].popleft() for path in ordered_paths]
         self._rebuild(ordered_raw)
         self._clear_notice()
@@ -494,11 +626,13 @@ class PathListEditor(QWidget):
             return
         if items == before:
             return
+        self._clear_item_states()
         while self.list_widget.count():
             self.list_widget.takeItem(0)
         for item in items:
             self.list_widget.addItem(item)
             item.setSelected(id(item) in selected_ids)
+        self._restyle_all()
         self._refresh_summary()
         self._emit_value()
 
@@ -511,7 +645,7 @@ class PathListEditor(QWidget):
             item.setSelected(True)
         rows = self._selected_rows()
         count = self.list_widget.count()
-        menu = QMenu(self)
+        menu = self._create_menu()
         actions = (
             ("上移", "up", any(row > 0 for row in rows)),
             ("下移", "down", any(row < count - 1 for row in rows)),
