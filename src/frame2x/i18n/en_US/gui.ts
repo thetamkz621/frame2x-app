@@ -573,6 +573,10 @@ The file or directory will be deleted and this cannot be undone.</translation>
         <translation>Delete selected</translation>
     </message>
     <message>
+        <source>搜索节点…</source>
+        <translation>Search nodes…</translation>
+    </message>
+    <message>
         <source>左对齐</source>
         <translation>Align left</translation>
     </message>
@@ -647,6 +651,10 @@ The file or directory will be deleted and this cannot be undone.</translation>
     <message>
         <source>＋ 添加节点</source>
         <translation>+ Add node</translation>
+    </message>
+    <message>
+        <source>运行期间画布为只读，不能修改</source>
+        <translation>The canvas is read-only during a run and cannot be modified.</translation>
     </message>
     <message>
         <source>节点组预设</source>
@@ -1516,6 +1524,10 @@ Node-based video split / interpolation / upscaling / encoding workbench.</transl
         <translation>Output of this node cannot be opened directly</translation>
     </message>
     <message>
+        <source>搜索节点…</source>
+        <translation>Search nodes…</translation>
+    </message>
+    <message>
         <source>退出节点组</source>
         <translation>Exit group</translation>
     </message>
@@ -1689,6 +1701,17 @@ Node-based video split / interpolation / upscaling / encoding workbench.</transl
     <message>
         <source>删除节点</source>
         <translation>Delete node</translation>
+    </message>
+</context>
+<context>
+    <name>NodeSearchPopup</name>
+    <message>
+        <source>搜索节点…</source>
+        <translation>Search nodes…</translation>
+    </message>
+    <message>
+        <source>未找到匹配的节点</source>
+        <translation>No matching nodes</translation>
     </message>
 </context>
 <context>

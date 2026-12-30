@@ -22,6 +22,7 @@ from PySide6.QtCore import (
 from PySide6.QtGui import (
     QColor,
     QContextMenuEvent,
+    QCursor,
     QDesktopServices,
     QKeySequence,
     QPainter,
@@ -113,6 +114,7 @@ class NodeCanvas(QGraphicsView):
     retry_branch_requested = Signal(str)
     reset_failure_requested = Signal(str)
     source_selection_changed = Signal(str)
+    node_search_requested = Signal(object)
 
     def __init__(
         self,
@@ -877,6 +879,13 @@ class NodeCanvas(QGraphicsView):
         )
 
     def add_node(self, node_type: str) -> str | None:
+        return self.add_node_at(node_type)
+
+    def add_node_at(
+        self,
+        node_type: str,
+        scene_pos: QPointF | None = None,
+    ) -> str | None:
         if not self._edit_allowed():
             return
         definition = self.definition_for(node_type)
@@ -886,9 +895,16 @@ class NodeCanvas(QGraphicsView):
             )
             return None
         before = self.snapshot()
-        center = self.mapToScene(self.viewport().rect().center())
+        anchor = (
+            scene_pos
+            if scene_pos is not None
+            else self.mapToScene(self.viewport().rect().center())
+        )
         offset = (len(self.node_items) % 6) * 24.0
-        position = (center.x() - NodeItem.WIDTH / 2 + offset, center.y() - 80.0 + offset)
+        position = (
+            anchor.x() - NodeItem.WIDTH / 2 + offset,
+            anchor.y() - 80.0 + offset,
+        )
         node = self._graph.add_node(
             node_type,
             position=position,
@@ -2451,6 +2467,19 @@ class NodeCanvas(QGraphicsView):
         if isinstance(self.scene().focusItem(), QGraphicsProxyWidget):
             super().keyPressEvent(event)
             return
+        if (
+            event.key() == Qt.Key.Key_K
+            and event.modifiers() == Qt.KeyboardModifier.ControlModifier
+        ):
+            cursor_pos = self.viewport().mapFromGlobal(QCursor.pos())
+            scene_pos = (
+                self.mapToScene(cursor_pos)
+                if self.viewport().rect().contains(cursor_pos)
+                else None
+            )
+            self.node_search_requested.emit(scene_pos)
+            event.accept()
+            return
         if event.key() in {
             Qt.Key.Key_Left,
             Qt.Key.Key_Right,
@@ -2551,8 +2580,16 @@ class NodeCanvas(QGraphicsView):
             painter.drawLines(major_lines)
 
     # ------------------------------------------------------------------ menus
-    def _build_blank_menu(self) -> QMenu:
+    def _build_blank_menu(
+        self, scene_pos: QPointF | None = None
+    ) -> QMenu:
         menu = QMenu(self)
+        if not self._run_locked:
+            search = menu.addAction(self.tr("搜索节点…"))
+            search.triggered.connect(
+                lambda _checked=False: self.node_search_requested.emit(scene_pos)
+            )
+            menu.addSeparator()
         if self._path:
             back = menu.addAction(self.tr("退出节点组"))
             back.setToolTip("Alt+Up")
@@ -2715,7 +2752,7 @@ class NodeCanvas(QGraphicsView):
                 return
             self._build_edge_menu(item).exec(event.globalPos())
             return
-        self._build_blank_menu().exec(event.globalPos())
+        self._build_blank_menu(self.mapToScene(event.pos())).exec(event.globalPos())
 
     def _build_edge_menu(self, item: EdgeItem) -> QMenu:
         menu = QMenu(self)

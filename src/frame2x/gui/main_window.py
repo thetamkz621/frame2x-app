@@ -8,7 +8,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QObject, QPoint, QRect, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QActionGroup, QKeySequence
 from PySide6.QtWidgets import (
     QApplication,
@@ -55,6 +55,7 @@ from ..core.groups import (
 from ..core.history import DELETED, HistoryStore
 from ..core.i18n import tr as core_tr
 from ..core.logging import LOGGER, log_environment, set_context, set_crash_callback
+from ..core.node_search import NodeSearchEntry
 from ..core.pseudo import (
     PseudoPinStore,
     pseudo_pin_owners,
@@ -69,6 +70,7 @@ from . import node_text, theme
 from .canvas import NodeCanvas
 from .elided_label import ElidedLabel
 from .history import HistoryDialog
+from .node_search import NodeSearchPopup
 from .notices import NoticeStack, Toast
 from .preview import PreviewPanel
 from .preview_controller import PreviewController
@@ -160,6 +162,7 @@ class MainWindow(QMainWindow):
         self._node_states: dict[str, str] = {}
         self._last_report: RunReport | None = None
         self._batch_plan: BatchPlan | None = None
+        self._node_search_popup: NodeSearchPopup | None = None
         self._dismissed_failures: set[str] = set()
         self._pending_document_action: tuple[str, object] | None = None
         self._screen_connected = False
@@ -184,6 +187,7 @@ class MainWindow(QMainWindow):
         self.canvas.retry_branch_requested.connect(self.retry_failed_branch)
         self.canvas.reset_failure_requested.connect(self.reset_failure_state)
         self.canvas.source_selection_changed.connect(lambda _node_id: self._update_preview())
+        self.canvas.node_search_requested.connect(self.show_node_search)
         self.canvas.scene().selectionChanged.connect(self._on_selection_changed)
         self.canvas.context_changed.connect(self._on_context_changed)
 
@@ -408,6 +412,13 @@ class MainWindow(QMainWindow):
         self.action_delete_selected = self._action(
             lambda: self.tr("删除选中"), self.canvas.delete_selected
         )
+        self.action_search_nodes = self._action(
+            lambda: self.tr("搜索节点…"), lambda: self.show_node_search()
+        )
+        self.action_search_nodes.setShortcut(QKeySequence("Ctrl+K"))
+        self.action_search_nodes.setShortcutContext(
+            Qt.ShortcutContext.WidgetShortcut
+        )
         self.action_align_left = self._action(
             lambda: self.tr("左对齐"), lambda: self.canvas.align_selected("left")
         )
@@ -596,6 +607,7 @@ class MainWindow(QMainWindow):
         edit_menu.addSeparator()
         edit_menu.addAction(self.action_copy)
         edit_menu.addAction(self.action_paste)
+        edit_menu.addAction(self.action_search_nodes)
         edit_menu.addSeparator()
         edit_menu.addAction(self.action_delete_selected)
         edit_menu.addSeparator()
@@ -678,7 +690,9 @@ class MainWindow(QMainWindow):
         self.add_menu = QMenu(self)
         self.add_menu.aboutToShow.connect(self._populate_add_menu)
         self.add_button.setMenu(self.add_menu)
-        self.add_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.add_button.setPopupMode(
+            QToolButton.ToolButtonPopupMode.InstantPopup
+        )
         toolbar.addWidget(self.add_button)
 
         toolbar.addAction(self.action_fit)
@@ -687,8 +701,92 @@ class MainWindow(QMainWindow):
         toolbar.addAction(self.action_run_selected)
         toolbar.addAction(self.action_cancel)
 
+    def _node_search_entries(self) -> list[NodeSearchEntry]:
+        reserved = {GROUP_INPUT_NODE, GROUP_OUTPUT_NODE}
+        entries = []
+        for definition in self.registry.all():
+            if definition.missing or definition.type in reserved:
+                continue
+            entries.append(
+                NodeSearchEntry(
+                    type_id=definition.type,
+                    name=node_text.translate(definition.label),
+                    category=node_text.translate(definition.category),
+                    description=node_text.translate(definition.description),
+                )
+            )
+        return entries
+
+    def _close_node_search(self) -> None:
+        popup = self._node_search_popup
+        self._node_search_popup = None
+        if popup is not None:
+            try:
+                popup.close()
+            except RuntimeError:
+                pass
+
+    def _insert_search_node(
+        self,
+        node_type: str,
+        scene_pos,
+    ) -> None:
+        if self._running or self.canvas.run_locked:
+            return
+        self.canvas.add_node_at(node_type, scene_pos)
+
+    def _clear_node_search(self, popup: NodeSearchPopup) -> None:
+        if self._node_search_popup is popup:
+            self._node_search_popup = None
+
+    def show_node_search(
+        self,
+        scene_pos=None,
+        *,
+        anchor_widget=None,
+    ) -> None:
+        if self._running or self.canvas.run_locked:
+            self._show_hint(self.tr("运行期间画布为只读，不能修改"), "warning")
+            return
+        self._close_node_search()
+        popup = NodeSearchPopup(self._node_search_entries(), self)
+        popup.node_selected.connect(
+            lambda node_type: QTimer.singleShot(
+                0, lambda: self._insert_search_node(node_type, scene_pos)
+            )
+        )
+        popup.finished.connect(
+            lambda _result, item=popup: self._clear_node_search(item)
+        )
+        self._node_search_popup = popup
+
+        if anchor_widget is not None:
+            anchor = QRect(
+                anchor_widget.mapToGlobal(QPoint(0, 0)),
+                anchor_widget.mapToGlobal(
+                    QPoint(anchor_widget.width(), anchor_widget.height())
+                ),
+            ).normalized()
+        elif scene_pos is not None:
+            viewport_pos = self.canvas.mapFromScene(scene_pos)
+            global_pos = self.canvas.viewport().mapToGlobal(viewport_pos)
+            anchor = QRect(global_pos, global_pos)
+        else:
+            global_pos = self.canvas.viewport().mapToGlobal(
+                self.canvas.viewport().rect().center()
+            )
+            anchor = QRect(global_pos, global_pos)
+        popup.show_near(anchor)
+
     def _populate_add_menu(self) -> None:
         self.add_menu.clear()
+        search = self.add_menu.addAction(self.tr("搜索节点…"))
+        search.triggered.connect(
+            lambda _checked=False: self.show_node_search(
+                anchor_widget=self.add_button
+            )
+        )
+        self.add_menu.addSeparator()
         for category, definitions in self.registry.by_category().items():
             submenu = self.add_menu.addMenu(node_text.translate(category))
             for definition in definitions:
@@ -1057,6 +1155,9 @@ class MainWindow(QMainWindow):
         self.action_pin_manager.setEnabled(editable)
         self.action_cleanup.setEnabled(editable)
         self.action_cleanup_cache.setEnabled(editable)
+        self.action_search_nodes.setEnabled(editable)
+        if locked:
+            self._close_node_search()
         # Settings remain available during a run so the interface language can
         # change without waiting for the workflow to finish.
         self.action_settings.setEnabled(True)
