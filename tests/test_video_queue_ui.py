@@ -73,6 +73,24 @@ def test_video_source_queue_mode_has_compact_info_and_preview_selection(app, tmp
         assert editor.add_menu.parentWidget() is window.canvas
         assert editor.sort_menu.parentWidget() is window.canvas
         editor.set_paths((str(first), str(second)))
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+
+        for button, menu in (
+            (editor.add_button, editor.add_menu),
+            (editor.sort_button, editor.sort_menu),
+        ):
+            assert button.menu() is menu
+            QTest.mouseClick(button, Qt.MouseButton.LeftButton)
+            app.processEvents()
+            desired = editor._menu_position(
+                editor._widget_global_rect(button), menu
+            )
+            assert menu.isVisible()
+            assert abs(menu.x() - desired.x()) <= 2
+            assert abs(menu.y() - desired.y()) <= 2
+            menu.close()
+            app.processEvents()
         editor.list_widget.item(1).setSelected(True)
         panel.refresh()
         assert "1920×1080" in panel.label.text()
@@ -92,6 +110,44 @@ def test_video_source_queue_mode_has_compact_info_and_preview_selection(app, tmp
         assert editor.current_path() == first.resolve()
         window._set_run_edit_lock(False)
         assert editor.add_button.isEnabled()
+    finally:
+        window._dirty = False
+        window.close()
+
+
+def test_image_queue_menus_open_at_the_scaled_button_position(app, tmp_path):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    first = tmp_path / "one.png"
+    second = tmp_path / "two.png"
+    first.write_bytes(b"x")
+    second.write_bytes(b"x")
+    window = MainWindow()
+    window.show()
+    app.processEvents()
+    try:
+        node_id = window.canvas.add_node("image_input")
+        assert node_id is not None
+        window.canvas.set_node_variant(node_id, "queue")
+        item = window.canvas.node_items[node_id]
+        editor = item.param_editor("paths")
+        assert isinstance(editor, PathListEditor)
+        editor.set_paths((str(first), str(second)))
+
+        for button, menu in (
+            (editor.add_button, editor.add_menu),
+            (editor.sort_button, editor.sort_menu),
+        ):
+            QTest.mouseClick(button, Qt.MouseButton.LeftButton)
+            app.processEvents()
+            desired = editor._menu_position(
+                editor._widget_global_rect(button), menu
+            )
+            assert abs(menu.x() - desired.x()) <= 2
+            assert abs(menu.y() - desired.y()) <= 2
+            menu.close()
+            app.processEvents()
     finally:
         window._dirty = False
         window.close()

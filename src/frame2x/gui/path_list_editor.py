@@ -6,9 +6,19 @@ import threading
 from collections import Counter, defaultdict, deque
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import (
+    QObject,
+    QPoint,
+    QPointF,
+    QRect,
+    QSize,
+    Qt,
+    QTimer,
+    Signal,
+)
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QApplication,
     QFileDialog,
     QHBoxLayout,
     QLabel,
@@ -40,6 +50,42 @@ _PATH_ROLE = Qt.ItemDataRole.UserRole
 _RESOLVED_ROLE = Qt.ItemDataRole.UserRole + 1
 _ISSUE_ROLE = Qt.ItemDataRole.UserRole + 2
 _STATE_ROLE = Qt.ItemDataRole.UserRole + 3
+
+
+class _MenuButton(QPushButton):
+    """Button that keeps the menu indicator but uses explicit popup placement."""
+
+    menu_requested = Signal()
+
+    def mousePressEvent(self, event) -> None:
+        if self.menu() is not None and event.button() == Qt.MouseButton.LeftButton:
+            self.setDown(True)
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:
+        if self.menu() is not None and event.button() == Qt.MouseButton.LeftButton:
+            inside = self.rect().contains(event.position().toPoint())
+            self.setDown(False)
+            self.update()
+            if inside:
+                self.menu_requested.emit()
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
+    def keyPressEvent(self, event) -> None:
+        if self.menu() is not None and event.key() in {
+            Qt.Key.Key_Space,
+            Qt.Key.Key_Return,
+            Qt.Key.Key_Enter,
+            Qt.Key.Key_Down,
+        }:
+            self.menu_requested.emit()
+            event.accept()
+            return
+        super().keyPressEvent(event)
 
 
 class _PathListWidget(QListWidget):
@@ -128,7 +174,7 @@ class PathListEditor(QWidget):
         self.list_widget.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.list_widget.customContextMenuRequested.connect(self._show_context_menu)
 
-        self.add_button = QPushButton(self.tr("添加…"))
+        self.add_button = _MenuButton(self.tr("添加…"))
         self.add_menu = self._create_menu()
         self._add_file_action = self.add_menu.addAction(self.tr("添加文件…"))
         self._add_folder_action = self.add_menu.addAction(self.tr("添加文件夹…"))
@@ -143,16 +189,28 @@ class PathListEditor(QWidget):
             lambda _checked=False: self._choose_folder_after_menu(recursive=True)
         )
         self.add_button.setMenu(self.add_menu)
+        self.add_button.menu_requested.connect(
+            lambda: self._popup_menu(self.add_button, self.add_menu)
+        )
+        self.add_button.clicked.connect(
+            lambda _checked=False: self._popup_menu(self.add_button, self.add_menu)
+        )
 
         self.remove_button = QPushButton(self.tr("移除"))
         self.clear_button = QPushButton(self.tr("清空"))
-        self.sort_button = QPushButton(self.tr("排序…"))
+        self.sort_button = _MenuButton(self.tr("排序…"))
         self.sort_menu = self._create_menu()
         self._sort_name_action = self.sort_menu.addAction(self.tr("按文件名排序"))
         self._sort_path_action = self.sort_menu.addAction(self.tr("按路径排序"))
         self._sort_name_action.triggered.connect(lambda: self._sort_entries("name"))
         self._sort_path_action.triggered.connect(lambda: self._sort_entries("path"))
         self.sort_button.setMenu(self.sort_menu)
+        self.sort_button.menu_requested.connect(
+            lambda: self._popup_menu(self.sort_button, self.sort_menu)
+        )
+        self.sort_button.clicked.connect(
+            lambda _checked=False: self._popup_menu(self.sort_button, self.sort_menu)
+        )
         self.remove_button.clicked.connect(self._remove_selected)
         self.clear_button.clicked.connect(self._clear)
 
@@ -180,12 +238,58 @@ class PathListEditor(QWidget):
         self.set_paths(paths)
 
     def _create_menu(self) -> QMenu:
-        # Menus owned by a button inside a QGraphicsProxyWidget are embedded
-        # in that proxy and can be painted below later node sections. Parent
-        # them to the top-level canvas instead so they remain real popups.
         menu = QMenu(self._dialog_parent)
         self.destroyed.connect(menu.deleteLater)
         return menu
+
+    def _widget_global_point(self, widget: QWidget, point: QPoint) -> QPoint:
+        owner = widget.parentWidget()
+        proxy = None
+        while owner is not None:
+            proxy = owner.graphicsProxyWidget()
+            if proxy is not None:
+                break
+            owner = owner.parentWidget()
+        view = self._dialog_parent
+        if proxy is not None and view is not None and hasattr(view, "mapFromScene"):
+            try:
+                root = proxy.widget()
+                scene = proxy.mapToScene(QPointF(widget.mapTo(root, point)))
+                return view.viewport().mapToGlobal(view.mapFromScene(scene))
+            except (AttributeError, RuntimeError, TypeError):
+                pass
+        return widget.mapToGlobal(point)
+
+    def _widget_global_rect(self, widget: QWidget) -> QRect:
+        return QRect(
+            self._widget_global_point(widget, QPoint(0, 0)),
+            self._widget_global_point(
+                widget, QPoint(widget.width(), widget.height())
+            ),
+        ).normalized()
+
+    def _menu_position(self, anchor: QRect, menu: QMenu) -> QPoint:
+        size = menu.sizeHint()
+        screen = QApplication.screenAt(anchor.center()) or QApplication.primaryScreen()
+        available = screen.availableGeometry() if screen is not None else QRect()
+        x = anchor.left()
+        y = anchor.bottom() + 3
+        if not available.isEmpty():
+            x = max(
+                available.left(),
+                min(x, available.right() - size.width() + 1),
+            )
+            if y + size.height() - 1 > available.bottom():
+                above = anchor.top() - size.height() - 2
+                y = (
+                    above
+                    if above >= available.top()
+                    else max(available.top(), available.bottom() - size.height() + 1)
+                )
+        return QPoint(x, y)
+
+    def _popup_menu(self, button: QPushButton, menu: QMenu) -> None:
+        menu.popup(self._menu_position(self._widget_global_rect(button), menu))
 
     def set_read_only(self, read_only: bool) -> None:
         """Keep row selection available while disabling queue mutations."""
@@ -662,7 +766,7 @@ class PathListEditor(QWidget):
             action.triggered.connect(
                 lambda _checked=False, op=operation: self._move_selected(op)
             )
-        menu.exec(self.list_widget.mapToGlobal(position))
+        menu.exec(self._widget_global_point(self.list_widget, position))
         menu.deleteLater()
 
     # ------------------------------------------------------------- removal/value
