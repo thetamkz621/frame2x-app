@@ -1850,6 +1850,10 @@ Common variables: {video} {frames_pattern} {audio} {ffmpeg}</translation>
         <translation>CFR conversion adds or drops frames to preserve A/V sync; preserving the average frame rate keeps the frame count but may cause audio and video to drift apart; rejecting stops with an error.</translation>
     </message>
     <message>
+        <source>列表顺序即处理与导出顺序；新内容追加到末尾，可拖放、右键移动或排序。</source>
+        <translation>List order controls processing and export. New items are appended; drag, right-click, or sort to reorder.</translation>
+    </message>
+    <message>
         <source>VFR 处理</source>
         <translation>VFR handling</translation>
     </message>
@@ -1908,10 +1912,6 @@ Common variables: {video} {frames_pattern} {audio} {ffmpeg}</translation>
     <message>
         <source>输出目录</source>
         <translation>Output directory</translation>
-    </message>
-    <message>
-        <source>列表顺序即处理与导出顺序；可拖放调整。</source>
-        <translation>List order controls processing and export; drag to reorder.</translation>
     </message>
     <message>
         <source>包含子目录</source>
@@ -2349,8 +2349,20 @@ Common variables: {video} {frames_pattern} {audio} {ffmpeg}</translation>
 <context>
     <name>PathListEditor</name>
     <message>
+        <source>添加…</source>
+        <translation>Add…</translation>
+    </message>
+    <message>
         <source>添加文件…</source>
         <translation>Add files…</translation>
+    </message>
+    <message>
+        <source>添加文件夹…</source>
+        <translation>Add folder…</translation>
+    </message>
+    <message>
+        <source>添加文件夹（含子目录）…</source>
+        <translation>Add folder and subfolders…</translation>
     </message>
     <message>
         <source>移除</source>
@@ -2361,12 +2373,100 @@ Common variables: {video} {frames_pattern} {audio} {ffmpeg}</translation>
         <translation>Clear</translation>
     </message>
     <message>
+        <source>排序…</source>
+        <translation>Sort…</translation>
+    </message>
+    <message>
+        <source>按文件名排序</source>
+        <translation>Sort by name</translation>
+    </message>
+    <message>
+        <source>按路径排序</source>
+        <translation>Sort by path</translation>
+    </message>
+    <message>
+        <source>文件不存在</source>
+        <translation>File not found</translation>
+    </message>
+    <message>
+        <source>不是文件</source>
+        <translation>Not a file</translation>
+    </message>
+    <message>
+        <source>不支持的格式</source>
+        <translation>Unsupported format</translation>
+    </message>
+    <message>
+        <source>无法访问</source>
+        <translation>Inaccessible</translation>
+    </message>
+    <message>
+        <source>尚未添加图片</source>
+        <translation>No images added</translation>
+    </message>
+    <message>
+        <source>{} 张图片 · {} 项不可用</source>
+        <translation>{} images · {} unavailable</translation>
+    </message>
+    <message>
+        <source>{} 张图片</source>
+        <translation>{} images</translation>
+    </message>
+    <message>
+        <source>{} 个文件不存在</source>
+        <translation>{} files not found</translation>
+    </message>
+    <message>
+        <source>{} 个项目不是文件</source>
+        <translation>{} items are not files</translation>
+    </message>
+    <message>
+        <source>{} 个文件格式不受支持</source>
+        <translation>{} files use unsupported formats</translation>
+    </message>
+    <message>
+        <source>{} 个项目无法访问</source>
+        <translation>{} items are inaccessible</translation>
+    </message>
+    <message>
+        <source>；</source>
+        <translation>; </translation>
+    </message>
+    <message>
+        <source>已添加 {} 张图片，{} 项未添加</source>
+        <translation>Added {} images; {} items not added</translation>
+    </message>
+    <message>
+        <source>未添加：{}</source>
+        <translation>Not added: {}</translation>
+    </message>
+    <message>
+        <source>未添加图片（{} 项不可用）</source>
+        <translation>No images added ({} unavailable)</translation>
+    </message>
+    <message>
         <source>选择图片</source>
         <translation>Select images</translation>
     </message>
     <message>
         <source>所有文件 (*)</source>
         <translation>All files (*)</translation>
+    </message>
+    <message>
+        <source>选择图片文件夹</source>
+        <translation>Select image folder</translation>
+    </message>
+    <message>
+        <source>正在收集图片…</source>
+        <translation>Collecting images…</translation>
+    </message>
+    <message>
+        <source>无法读取所选文件夹</source>
+        <translation>Unable to read the selected folder</translation>
+    </message>
+    <message>
+        <source>所选文件夹中没有受支持的图片</source>
+        <translation>The selected folder contains no supported images</translation>
     </message>
 </context>
 <context>
@@ -2432,6 +2532,10 @@ Common variables: {video} {frames_pattern} {audio} {ffmpeg}</translation>
         <translation>Directory contains no images</translation>
     </message>
     <message>
+        <source>图片队列中没有可用的图片</source>
+        <translation>No usable images in the queue</translation>
+    </message>
+    <message>
         <source>{} 张图片</source>
         <translation>{} images</translation>
     </message>
@@ -2444,8 +2548,16 @@ Common variables: {video} {frames_pattern} {audio} {ffmpeg}</translation>
         <translation>{} · 1 image</translation>
     </message>
     <message>
+        <source>{} 张可用图片 · 已跳过 {} 项</source>
+        <translation>{} usable images · {} skipped</translation>
+    </message>
+    <message>
         <source>无法生成即时预览</source>
         <translation>Unable to prepare live preview</translation>
+    </message>
+    <message>
+        <source>即时预览 · 跳过 {} 项</source>
+        <translation>Live preview · {} skipped</translation>
     </message>
     <message>
         <source>上次结果</source>

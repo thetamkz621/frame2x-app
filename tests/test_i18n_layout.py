@@ -234,6 +234,7 @@ def test_node_file_dialogs_use_translated_titles_and_filters(
 ):
     open_file_calls: list[tuple] = []
     open_files_calls: list[tuple] = []
+    folder_calls: list[tuple] = []
 
     def fake_open_file(*args, **kwargs):
         open_file_calls.append(args)
@@ -248,6 +249,16 @@ def test_node_file_dialogs_use_translated_titles_and_filters(
     )
     monkeypatch.setattr(
         path_list_editor_module.QFileDialog, "getOpenFileNames", fake_open_files
+    )
+
+    def fake_directory(*args, **kwargs):
+        folder_calls.append(args)
+        return ""
+
+    monkeypatch.setattr(
+        path_list_editor_module.QFileDialog,
+        "getExistingDirectory",
+        fake_directory,
     )
     graph = WorkflowGraph()
     canvas = NodeCanvas(graph, REGISTRY, workspace=tmp_path)
@@ -270,9 +281,12 @@ def test_node_file_dialogs_use_translated_titles_and_filters(
     canvas._scene.addItem(queue_item)
     editor = queue_item._param_widget.findChild(path_list_editor_module.PathListEditor)
     assert editor is not None
-    add_button = editor.findChild(QPushButton)
-    assert add_button is not None
-    add_button.click()
+    editor._add_file_action.trigger()
+    assert not open_files_calls
+    app.processEvents()
+
+    editor._add_recursive_action.trigger()
+    assert not folder_calls
     app.processEvents()
 
     assert open_file_calls[-1][1] == node_text.translate("视频文件")
@@ -283,6 +297,9 @@ def test_node_file_dialogs_use_translated_titles_and_filters(
     assert open_files_calls[-1][3] == node_text.translate(
         "图片文件 (*.png *.jpg *.jpeg *.webp);;所有文件 (*)"
     )
+    assert open_files_calls[-1][0] is canvas
+    assert folder_calls[-1][0] is canvas
+    assert folder_calls[-1][1] == node_text.translate("选择图片文件夹")
 
 
 def test_main_window_layout_fits_pseudo_text_at_minimum_size(app, pseudo):

@@ -14,6 +14,7 @@ from ..core.data_types import DATA_TYPES
 from ..core.executor import PreviewStream
 from ..core.graph import NodeInstance
 from ..core.groups import resolve_group_output
+from ..core.image_queue import ImageQueueIssue, inspect_image_queue, issue_label
 from ..core.media_formats import IMAGE_EXTENSIONS
 from ..core.pseudo import PSEUDO_NODE_TYPE
 from ..core.source_inputs import (
@@ -40,6 +41,7 @@ class SourcePreviewData:
     detail: str = ""
     message: str = ""
     error: bool = False
+    skipped: int = 0
 
 
 @dataclass(frozen=True)
@@ -593,6 +595,29 @@ class PreviewController(QObject):
                     message=self.tr("选择或添加图片后即可预览")
                 )
 
+            skipped = 0
+            if mode == "queue":
+                entries = inspect_image_queue(paths)
+                available = tuple(entry.path for entry in entries if entry.available)
+                skipped = len(entries) - len(available)
+                if entries and not available:
+                    issue_counts: dict[ImageQueueIssue, int] = {}
+                    for entry in entries:
+                        if entry.issue is not None:
+                            issue_counts[entry.issue] = (
+                                issue_counts.get(entry.issue, 0) + 1
+                            )
+                    reasons = " · ".join(
+                        f"{issue_label(issue)} × {count}"
+                        for issue, count in issue_counts.items()
+                    )
+                    return SourcePreviewData(
+                        message=self.tr("图片队列中没有可用的图片"),
+                        detail=reasons,
+                        error=True,
+                    )
+                paths = list(available)
+
             detail = self.tr("{} 张图片").format(len(paths))
             if mode == "folder":
                 detail = self.tr("{} 张图片 · {}").format(
@@ -600,10 +625,15 @@ class PreviewController(QObject):
                 )
             elif len(paths) == 1:
                 detail = self.tr("{} · 1 张图片").format(paths[0].name)
+            if skipped:
+                detail = self.tr("{} 张可用图片 · 已跳过 {} 项").format(
+                    len(paths), skipped
+                )
             return SourcePreviewData(
                 kind="images",
                 paths=tuple(paths),
                 detail=detail,
+                skipped=skipped,
             )
 
         return SourcePreviewData(message=self.tr("该节点暂不支持预览"))
@@ -644,8 +674,12 @@ class PreviewController(QObject):
             label,
             result.paths,
             result.detail,
-            status=self.tr("即时预览"),
-            status_kind="live",
+            status=(
+                self.tr("即时预览 · 跳过 {} 项").format(result.skipped)
+                if result.skipped
+                else self.tr("即时预览")
+            ),
+            status_kind="warning" if result.skipped else "live",
             fps=result.fps if result.kind == "frames" else 0.0,
         )
 

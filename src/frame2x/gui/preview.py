@@ -1695,6 +1695,7 @@ class PreviewPanel(QWidget):
         colors = {
             "live": theme.FOCUS_BORDER,
             "processing": theme.WARNING,
+            "warning": theme.WARNING,
             "final": theme.SUCCESS,
             "stale": theme.WARNING,
             "error": theme.ERROR,

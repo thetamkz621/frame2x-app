@@ -1274,7 +1274,9 @@ def test_node_parameter_help_is_applied_to_controls(app, monkeypatch):
         assert codec_combo.toolTip() == codec_combo.currentText()
 
         images_item = window.canvas.node_items["images"]
-        list_help = node_text.translate("列表顺序即处理与导出顺序；可拖放调整。")
+        list_help = node_text.translate(
+            "列表顺序即处理与导出顺序；新内容追加到末尾，可拖放、右键移动或排序。"
+        )
         paths_editor = images_item.param_editor("paths")
         assert paths_editor.toolTip() == list_help
         assert paths_editor.list_widget.toolTip() == list_help
@@ -1544,6 +1546,129 @@ def test_path_list_editor_emits_reordered_paths(app, tmp_path):
         assert emitted[-1] == editor.paths()
     finally:
         editor.close()
+        editor.deleteLater()
+        app.processEvents()
+
+
+def test_path_list_editor_keeps_missing_and_relative_entries(app, tmp_path):
+    workspace = tmp_path / "workspace"
+    relative = workspace / "images" / "relative.png"
+    relative.parent.mkdir(parents=True)
+    relative.write_bytes(b"image")
+    missing = tmp_path / "gone.jpg"
+    editor = PathListEditor(
+        ("images/relative.png", str(missing)), workspace=workspace
+    )
+    try:
+        assert editor.paths() == ("images/relative.png", str(missing))
+        assert "2 张图片" in editor.summary_label.text()
+        assert "1 项不可用" in editor.summary_label.text()
+        assert editor.list_widget.item(0).icon().isNull() is False
+        assert editor.list_widget.item(1).icon().isNull() is False
+        assert "不是文件" not in editor.list_widget.item(1).text()
+        assert "文件不存在" in editor.list_widget.item(1).text()
+
+        relative.unlink()
+        editor.refresh_statuses()
+        assert "2 项不可用" in editor.summary_label.text()
+    finally:
+        editor.close()
+        editor.deleteLater()
+        app.processEvents()
+
+
+def test_path_list_editor_appends_sorted_files_and_reports_rejections(
+    app, tmp_path
+):
+    existing = tmp_path / "existing.png"
+    photo10 = tmp_path / "photo10.png"
+    photo2 = tmp_path / "photo2.png"
+    unsupported = tmp_path / "archive.bmp"
+    directory = tmp_path / "folder"
+    for path in (existing, photo10, photo2, unsupported):
+        path.write_bytes(b"image")
+    directory.mkdir()
+    editor = PathListEditor((str(existing),))
+    emitted = []
+    editor.value_changed.connect(emitted.append)
+    try:
+        editor._add_paths((str(photo10), str(unsupported), str(directory), str(photo2)))
+
+        assert editor.paths() == tuple(
+            map(str, (existing.resolve(), photo2.resolve(), photo10.resolve()))
+        )
+        assert len(emitted) == 1
+        assert "2 项未添加" in editor.notice_label.text()
+        assert "不受支持" in editor.notice_label.toolTip()
+        assert "不是文件" in editor.notice_label.toolTip()
+        assert editor.summary_label.text() == "3 张图片"
+
+        editor._add_paths((str(photo2),))
+        assert editor.paths().count(str(photo2.resolve())) == 2
+        assert len(emitted) == 2
+    finally:
+        editor.close()
+        editor.deleteLater()
+        app.processEvents()
+
+
+def test_path_list_editor_sorts_and_moves_selection_as_single_edits(
+    app, tmp_path
+):
+    first = tmp_path / "image2.png"
+    second = tmp_path / "image10.png"
+    third = tmp_path / "alpha.png"
+    for path in (first, second, third):
+        path.write_bytes(b"image")
+    editor = PathListEditor((str(second), str(first), str(third)))
+    emitted = []
+    editor.value_changed.connect(emitted.append)
+    try:
+        editor._sort_entries("name")
+        assert editor.paths() == tuple(
+            map(str, (third.resolve(), first.resolve(), second.resolve()))
+        )
+
+        editor.list_widget.item(0).setSelected(True)
+        editor.list_widget.item(2).setSelected(True)
+        editor._move_selected("top")
+        assert editor.paths() == tuple(
+            map(str, (third.resolve(), second.resolve(), first.resolve()))
+        )
+        assert editor._selected_rows() == [0, 1]
+        assert len(emitted) == 2
+    finally:
+        editor.close()
+        editor.deleteLater()
+        app.processEvents()
+
+
+def test_path_list_editor_appends_folder_snapshot_in_background(app, tmp_path):
+    existing = tmp_path / "existing.png"
+    folder = tmp_path / "batch"
+    image10 = folder / "image10.png"
+    image2 = folder / "image2.png"
+    for path in (existing, image10, image2):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"image")
+    editor = PathListEditor((str(existing),))
+    emitted = []
+    editor.value_changed.connect(emitted.append)
+    try:
+        editor._start_folder_scan(folder, recursive=False)
+        assert not editor.add_button.isEnabled()
+        assert wait_until(
+            app,
+            lambda: len(editor.paths()) == 3 and editor.add_button.isEnabled(),
+        )
+        assert editor.paths() == tuple(
+            map(str, (existing.resolve(), image2.resolve(), image10.resolve()))
+        )
+        assert len(emitted) == 1
+    finally:
+        editor.close()
+        editor.deleteLater()
+        app.processEvents()
 
 
 def test_selection_updates_preview(app, tmp_path):

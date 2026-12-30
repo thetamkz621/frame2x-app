@@ -7,6 +7,7 @@ from pathlib import Path
 from ..core.data import DataError, ImageSet
 from ..core.executor import ExecutionContext, NodeExecutor
 from ..core.i18n import tr
+from ..core.image_queue import inspect_image_queue, unavailable_message
 from ..core.registry import (
     CATEGORY_COLORS,
     IMAGE_SET,
@@ -54,6 +55,10 @@ class ImageInputExecutor(NodeExecutor):
             raise DataError(tr("未知的图片输入模式: {}", mode))
         if not paths:
             raise DataError(tr("图片集为空，请选择图片"))
+        if mode == "queue":
+            entries = inspect_image_queue(paths)
+            if any(not entry.available for entry in entries):
+                raise DataError(unavailable_message(entries))
         images = ImageSet.from_paths(paths)
         ctx.progress(1.0)
         ctx.log(tr("已载入图片集: {}", images.summary()))
@@ -95,7 +100,7 @@ REGISTRY.register(
                         default=(),
                         file_filter=IMAGE_FILTER,
                         required=True,
-                        help="列表顺序即处理与导出顺序；可拖放调整。",
+                        help="列表顺序即处理与导出顺序；新内容追加到末尾，可拖放、右键移动或排序。",
                     ),
                 ),
             ),

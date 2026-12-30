@@ -317,6 +317,11 @@ def image_path_sort_key(path: str | Path):
     return _sort_key(Path(path))
 
 
+def image_path_parts_sort_key(path: str | Path):
+    """Natural ordering for complete paths, including directory names."""
+    return tuple((*_sort_key(Path(part)), part) for part in Path(path).parts)
+
+
 def scan_image_files(
     directory: str | Path,
     *,
@@ -332,13 +337,10 @@ def scan_image_files(
     ]
     if recursive:
         files.sort(
-            key=lambda path: tuple(
-                _sort_key(Path(part))
-                for part in path.relative_to(directory).parts
-            )
+            key=lambda path: image_path_parts_sort_key(path.relative_to(directory))
         )
     else:
-        files.sort(key=image_path_sort_key)
+        files.sort(key=image_path_parts_sort_key)
     return files
 
 

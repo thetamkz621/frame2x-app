@@ -589,6 +589,8 @@ class NodeItem(QGraphicsObject):
         if param.kind == "path_list":
             editor = PathListEditor(
                 self._value(param),
+                workspace=self.canvas.workspace,
+                dialog_parent=self.canvas,
                 file_filter=(
                     node_text.translate(param.file_filter)
                     if param.file_filter

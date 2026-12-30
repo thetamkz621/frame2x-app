@@ -1110,6 +1110,57 @@ def test_main_window_connects_selection_and_immediate_preview(app, tmp_path):
         close_window(window)
 
 
+def test_image_queue_preview_skips_unavailable_entries_and_warns(app, tmp_path):
+    available = make_png(tmp_path / "available.png", "#336699")
+    missing = tmp_path / "missing.png"
+    window = MainWindow()
+    try:
+        window.show()
+        graph = WorkflowGraph()
+        node = graph.add_node("image_input", node_id="queue")
+        node.variant = "queue"
+        node.parameters = {"paths": [str(missing), str(available)]}
+        window.canvas.set_graph(graph)
+        window.canvas.node_items["queue"].setSelected(True)
+
+        assert wait_until(
+            app,
+            lambda: window.preview_panel.status.text()
+            == "即时预览 · 跳过 1 项",
+        )
+        assert "1 张可用图片 · 已跳过 1 项" in window.preview_panel.detail.text()
+        assert window.preview_panel.status.property("kind") == "warning"
+        assert window.canvas.node_outputs == {}
+    finally:
+        close_window(window)
+
+
+def test_image_queue_preview_explains_when_no_entry_is_usable(app, tmp_path):
+    missing = tmp_path / "missing.png"
+    unsupported = tmp_path / "archive.bmp"
+    unsupported.write_bytes(b"not an image")
+    window = MainWindow()
+    try:
+        window.show()
+        graph = WorkflowGraph()
+        node = graph.add_node("image_input", node_id="queue")
+        node.variant = "queue"
+        node.parameters = {"paths": [str(missing), str(unsupported)]}
+        window.canvas.set_graph(graph)
+        window.canvas.node_items["queue"].setSelected(True)
+
+        assert wait_until(
+            app,
+            lambda: window.preview_panel.image.text()
+            == "图片队列中没有可用的图片",
+        )
+        detail = window.preview_panel.detail.text()
+        assert "文件不存在 × 1" in detail
+        assert "不支持的格式 × 1" in detail
+    finally:
+        close_window(window)
+
+
 def test_main_window_hide_preview_and_delete_node_release_media(app, tmp_path):
     video = tmp_path / "clip.mp4"
     video.write_bytes(b"video")

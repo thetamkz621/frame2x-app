@@ -107,7 +107,6 @@ CATALOG = (
     QT_TRANSLATE_NOOP("NodeText", "把图片集复制到持久目录，并按顺序安全命名。"),
     QT_TRANSLATE_NOOP("NodeText", "文件名包含序号"),
     QT_TRANSLATE_NOOP("NodeText", "输出目录"),
-    QT_TRANSLATE_NOOP("NodeText", "列表顺序即处理与导出顺序；可拖放调整。"),
     QT_TRANSLATE_NOOP("NodeText", "包含子目录"),
     QT_TRANSLATE_NOOP("NodeText", "单张图片"),
     QT_TRANSLATE_NOOP("NodeText", "图片文件"),
@@ -189,6 +188,7 @@ CATALOG = (
     QT_TRANSLATE_NOOP("NodeText", "每行一条命令；不经过 shell。\n常用变量：{video} {frames_pattern} {audio} {ffmpeg}"),
     QT_TRANSLATE_NOOP("NodeText", "自动使用默认 Vulkan 设备。"),
     QT_TRANSLATE_NOOP("NodeText", "转为 CFR 会增删帧以保持音画同步；保留平均帧率不增删帧，但可能导致音画不同步；拒绝则直接报错。"),
+    QT_TRANSLATE_NOOP("NodeText", "列表顺序即处理与导出顺序；新内容追加到末尾，可拖放、右键移动或排序。"),
 )
 
 
